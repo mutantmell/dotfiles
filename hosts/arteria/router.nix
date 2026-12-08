@@ -8,6 +8,7 @@
   net = pkgs.mmell.lib.data.network;
   ds = net.mkDualStackRules;
   h = net.hosts;
+  operatorVpnZones = ["management" "trusted" "lab" "netmgmt" "app" "cluster"];
   bindings = {
     management = false;
     netmgmt = false;
@@ -109,6 +110,11 @@
     }
   ];
 in {
+  arteria.tailscale = {
+    subnetZones = operatorVpnZones;
+    inputTCPPorts = [22];
+    inputEcho = true;
+  };
   router6 = {
     enable = true;
     ulaPrefix = "fdc6:55f2:0a5e::/48";
@@ -200,23 +206,21 @@ in {
         # Permit direct administration of arteria from the operator VPN,
         # without exposing SSH to all traffic arriving over transit.
         inputRules = map (rule: rule // {tcp.dport = 22;}) adminVPN;
-        forwardRules = {
-          # VPN administration and DMZ service flows arrive with original IPs.
-          management =
-            adminVPN
-            ++ upstreamFlow net.networks.dmz h.basel [443] "DMZ ACME"
-            ++ upstreamFlow net.networks.dmz h.tharbad [3100 8427] "DMZ telemetry";
-          trusted = adminVPN;
-          lab = adminVPN;
-          netmgmt = adminVPN;
-          app =
-            adminVPN
-            ++ upstreamFlow net.networks.dmz h.creil [22 443] "DMZ Forgejo"
-            ++ upstreamFlow net.networks.dmz h.zeiss [443] "DMZ Attic"
-            ++ upstreamFlow net.networks.dmz h.oracion [443] "DMZ media"
-            ++ upstreamFlow net.wireguardNetworks."wg-media" h.oracion [443] "Media VPN";
-          cluster = adminVPN;
-        };
+        forwardRules =
+          lib.genAttrs operatorVpnZones (_: adminVPN)
+          // {
+            # VPN administration and DMZ service flows arrive with original IPs.
+            management =
+              adminVPN
+              ++ upstreamFlow net.networks.dmz h.basel [443] "DMZ ACME"
+              ++ upstreamFlow net.networks.dmz h.tharbad [3100 8427] "DMZ telemetry";
+            app =
+              adminVPN
+              ++ upstreamFlow net.networks.dmz h.creil [22 443] "DMZ Forgejo"
+              ++ upstreamFlow net.networks.dmz h.zeiss [443] "DMZ Attic"
+              ++ upstreamFlow net.networks.dmz h.oracion [443] "DMZ media"
+              ++ upstreamFlow net.wireguardNetworks."wg-media" h.oracion [443] "Media VPN";
+          };
       };
     };
   };

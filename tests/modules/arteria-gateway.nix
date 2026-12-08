@@ -24,6 +24,7 @@ in
         services.openssh.enable = true;
         # A simulated tunnel exercises local policy without a hosted tailnet.
         services.tailscale.enable = lib.mkForce false;
+        arteria.tailscale.subnetZones = lib.mkForce ["management"];
         arteria.tailscale.subnetHosts.creil.tcpPorts = [443];
         # Deliberately permissive fallback rules test the separate tunnel guard.
         router6.firewall.extraInputRules = [
@@ -104,7 +105,7 @@ in
       ruleset = router.succeed("nft list ruleset")
       assert "snat" not in ruleset
       masquerade = [rule for rule in ruleset.splitlines() if "masquerade" in rule]
-      assert len(masquerade) == 2 and all('iifname "tailscale0"' in rule for rule in masquerade)
+      assert len(masquerade) == 4 and all('iifname "tailscale0"' in rule for rule in masquerade)
       for vid in [11, 12, 20, 21, 50, 51, 255]:
           router.succeed(f"ip -d link show uplink.{vid} | grep 'id {vid}'")
 
@@ -209,7 +210,7 @@ in
           cluster.fail(f"ping -c 1 -W 2 {address}")
       cluster.fail("nc -z -w 2 10.97.51.1 22")
       # Administrative VLAN can reach the gateway over the same physical trunk.
-      vlan(app, 11, ["10.97.11.90/24"])
+      vlan(app, 11, ["10.97.11.90/24", "fdc6:55f2:a5e:100b::90/64"])
       app.succeed("ping -c 1 -W 3 10.97.11.1")
       router.wait_for_unit("sshd.service")
       app.succeed("nc -z -w 3 10.97.11.1 22")
@@ -226,14 +227,18 @@ in
       router.succeed("ip -n tailpeer route add default via 100.64.0.1; ip -n tailpeer -6 route add default via fd7a:115c:a1e0::1")
 
       def check_tunnel_policy():
-          for allowed, unlisted, gateway in [
-              ("10.97.50.53", "10.97.50.31", "10.97.11.1"),
-              ("fdc6:55f2:a5e:1032::35", "fdc6:55f2:a5e:1032::1f", "fdc6:55f2:a5e:100b::1"),
+          for allowed, unlisted, gateway, managed, upstream_addr in [
+              ("10.97.50.53", "10.97.50.31", "10.97.11.1", "10.97.11.90", "10.255.255.1"),
+              ("fdc6:55f2:a5e:1032::35", "fdc6:55f2:a5e:1032::1f", "fdc6:55f2:a5e:100b::1", "fdc6:55f2:a5e:100b::90", "fdc6:55f2:a5e:ffff::1"),
           ]:
               router.succeed(f"ip netns exec tailpeer nc -z -w 3 {allowed} 443")
               router.fail(f"ip netns exec tailpeer nc -z -w 2 {allowed} 9000")
               router.fail(f"ip netns exec tailpeer nc -z -w 2 {unlisted} 443")
-              router.fail(f"ip netns exec tailpeer nc -z -w 2 {gateway} 22")
+              router.succeed(f"ip netns exec tailpeer nc -z -w 3 {gateway} 22")
+              router.succeed(f"ip netns exec tailpeer ping -c 1 -W 2 {gateway}")
+              router.succeed(f"ip netns exec tailpeer nc -z -w 3 {managed} 9000")
+              router.fail(f"ip netns exec tailpeer nc -z -w 2 {gateway} 53")
+              router.fail(f"ip netns exec tailpeer ping -c 1 -W 2 {upstream_addr}")
 
       check_tunnel_policy()
       router.succeed("systemctl reload nftables.service")

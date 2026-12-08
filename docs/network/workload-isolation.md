@@ -15,29 +15,34 @@ Dated pre-Arteria deployment observations are in [BT8 observed state](bt8-observ
 ## Arteria operator Tailscale pilot
 
 Hosted Tailscale runs on Arteria as a subnet router. Verify that Arteria
-owns the live lab routes before enabling pilot access. The pilot starts with
-no advertised routes or router-local service ports.
+owns the live lab routes before enabling pilot access. The pilot advertises
+the management, trusted, lab, netmgmt, app, and cluster networks in both
+address families. These match the existing operator WireGuard forwarding
+policy at Arteria. SSH and echo requests to Arteria itself are allowed.
+Access to thebeyond-side networks and internet egress still uses WireGuard.
 
-1. Configure `arteria.tailscale.subnetHosts` with the network registry host
-   names and the required `tcpPorts` or `udpPorts`. Arteria derives host routes
-   and firewall rules from those entries. Use `inputTCPPorts` and
-   `inputUDPPorts` under the same option prefix for services on Arteria itself.
+1. Review the routes derived from `arteria.tailscale.subnetZones`. In the
+   hosted tailnet, replace any default or overlapping wildcard grant or
+   legacy ACL before approving routes. Allow only the operator identity to
+   reach those subnets. Scope access to Arteria's tailnet address separately.
 2. Sign in to a hosted Tailscale tailnet you administer. Enroll the operator
-   device using Tailscale 1.106 or newer. Generate a short-lived, single-use
-   auth key for Arteria and provision it as a `root:root` file with mode
+   device using Tailscale 1.106 or newer. Generate a short-lived, single-use,
+   non-ephemeral auth key with a dedicated Arteria device tag and provision
+   it as a `root:root` file with mode
    `0600` outside the Nix store, such as `/run/tailscale-arteria-authkey`. Set
    `arteria.tailscale.authKeyFile` to that path and switch the configuration.
    After confirming enrollment, clear the option and switch again before
    deleting the file. Arteria retains its identity in `/var/lib/tailscale`.
-3. Create tailnet grants for the approved operator identity, destinations,
-   and ports. Approve Arteria's advertised routes in the admin console and
+3. Approve Arteria's advertised routes in the admin console and
    enable subnet route acceptance on the operator device.
 4. Test from outside the lab with WireGuard disconnected on the test device.
-   After sending traffic, verify that `tailscale status --json` reports
+   After sending traffic, verify on Arteria that `tailscale status --json` reports
    `Protocol: wg-v1-ts-pqh-v1` for the Arteria peer. Check an allowed
-   destination, an unlisted host, an unlisted port, and access to Arteria
-   itself. Repeat for IPv6 if enabled. Reconnect WireGuard and verify the
-   fallback path, then check route selection with both tunnels active.
+   subnet, a destination outside the advertised subnets, and Arteria's SSH
+   and blocked local services. Repeat for IPv6. Reconnect WireGuard and
+   disable Tailscale subnet route acceptance on the test client to verify
+   fallback to the same lab destination. Then check route selection with
+   both tunnels active.
 
 Keep enrollment credentials in the private operator secret store. If Arteria
 loses its node state or you revoke the node, generate a fresh enrollment key.

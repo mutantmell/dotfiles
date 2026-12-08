@@ -8,6 +8,7 @@
   nft = import ../../lib/nftables.nix {inherit lib;};
   net = pkgs.mmell.lib.data.network;
   tunnel = "tailscale0";
+  zones = map (name: net.networks.${name}) cfg.subnetZones;
   hosts =
     lib.mapAttrsToList (name: ports: let
       host = net.hosts.${name} or (throw "Arteria Tailscale: unknown host '${name}'");
@@ -28,11 +29,35 @@
           verdict = "accept";
         }))
     ports);
-  inputRules = portRules {iifname = tunnel;} {
-    tcp = cfg.inputTCPPorts;
-    udp = cfg.inputUDPPorts;
-  };
-  forwardRules = lib.concatMap ({
+  inputRules =
+    portRules {iifname = tunnel;} {
+      tcp = cfg.inputTCPPorts;
+      udp = cfg.inputUDPPorts;
+    }
+    ++ lib.optionals cfg.inputEcho [
+      {
+        iifname = tunnel;
+        icmp.type = "echo-request";
+        verdict = "accept";
+      }
+      {
+        iifname = tunnel;
+        icmpv6.type = "echo-request";
+        verdict = "accept";
+      }
+    ];
+  zoneRules = lib.concatMap (zone:
+    net.mkDualStackRules {
+      iifname = tunnel;
+      oifname = "uplink.${toString zone.vlanId}";
+      daddr = {
+        ipv4 = zone.subnet4;
+        ipv6 = zone.subnet6;
+      };
+      verdict = "accept";
+    })
+  zones;
+  hostRules = lib.concatMap ({
     host,
     interface,
     ports,
@@ -48,6 +73,7 @@
       daddr = host;
     }))
   hosts;
+  forwardRules = zoneRules ++ hostRules;
   natRules = map (rule: (removeAttrs rule ["verdict"]) // {masquerade = true;}) forwardRules;
   tunnelGuard = allowed:
     nft.rulesToStringIndented "  " ([
@@ -66,7 +92,9 @@
       acceptDNS = false;
       acceptRoutes = false;
       advertiseExitNode = false;
-      advertiseRoutes = lib.concatMap ({host, ...}: ["${host.ipv4}/32" "${host.ipv6}/128"]) hosts;
+      advertiseRoutes =
+        lib.concatMap (zone: [zone.subnet4 zone.subnet6]) zones
+        ++ lib.concatMap ({host, ...}: ["${host.ipv4}/32" "${host.ipv6}/128"]) hosts;
       disableSNAT = true;
       netfilterMode = "off";
       remoteConfig = false;
@@ -78,6 +106,11 @@
     }));
 in {
   options.arteria.tailscale = {
+    subnetZones = lib.mkOption {
+      type = lib.types.listOf (lib.types.enum (lib.attrNames net.networks));
+      default = [];
+      description = "Directly routed Arteria zones whose IPv4 and IPv6 subnets are available to authorized tailnet operators.";
+    };
     subnetHosts = lib.mkOption {
       type = lib.types.attrsOf (lib.types.submodule {
         options = {
@@ -90,6 +123,7 @@ in {
     };
     inputTCPPorts = portList // {description = "TCP ports on Arteria itself available from Tailscale.";};
     inputUDPPorts = portList // {description = "UDP ports on Arteria itself available from Tailscale.";};
+    inputEcho = lib.mkEnableOption "ICMP echo requests to Arteria from Tailscale";
     authKeyFile = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
@@ -114,6 +148,14 @@ in {
         message = "Arteria Tailscale: '${name}' must be a directly routed lab-side host with an explicit TCP or UDP port.";
       })
       hosts
+      ++ map (name: {
+        assertion =
+          name
+          != "transit"
+          && (config.router6.topology.uplink.vlans."uplink.${toString net.networks.${name}.vlanId}".network.zone or null) == name;
+        message = "Arteria Tailscale: '${name}' must be a directly routed lab-side zone.";
+      })
+      cfg.subnetZones
       ++ [
         {
           assertion =
