@@ -7,10 +7,36 @@
   cfg = config.services.git-pages;
   format = pkgs.formats.toml {};
   configuration = format.generate "git-pages.toml" cfg.settings;
+  gitPagesVersion = "0.9.1";
 in {
   options.services.git-pages = {
     enable = lib.mkEnableOption "git-pages static site publishing";
-    package = lib.mkPackageOption pkgs "git-pages" {};
+    package = lib.mkOption {
+      type = lib.types.package;
+      defaultText = lib.literalMD "git-pages ${gitPagesVersion}";
+      description = "Git Pages server package.";
+      # Keep this pin until the replacement accepts our config and the
+      # git-pages test verifies that owner tokens require push permission.
+      # Hashes come from nixpkgs 885ba4d038f10c3d17d7a92e8c3cc185b99c9158.
+      default = pkgs.git-pages.overrideAttrs {
+        version = gitPagesVersion;
+        src = pkgs.fetchFromCodeberg {
+          owner = "git-pages";
+          repo = "git-pages";
+          tag = "v${gitPagesVersion}";
+          hash = "sha256-4yQ3RRJbOfMaqjJJ6CRRN7TuaYY8ScLXxMZPd4tWPwk=";
+        };
+        patches = [
+          (pkgs.fetchpatch {
+            name = "mkdirall-parent-dir-create.patch";
+            url = "https://codeberg.org/git-pages/git-pages/commit/507e57edbcfc0ec933a877bf26b1756ca0a61870.patch";
+            hash = "sha256-1CjU4yGmDOmYsxo3U44Cg2xLJkrmUOX5ZXTycdLs6OE=";
+          })
+        ];
+        vendorHash = "sha256-NNIkzgRki2rtCVUnnhT44rEBcMZYiJPmsXySpxiHYR0=";
+        ldflags = ["-s" "-X main.versionOverride=v${gitPagesVersion}"];
+      };
+    };
     settings = lib.mkOption {
       inherit (format) type;
       default = {};

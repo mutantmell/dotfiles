@@ -1,9 +1,10 @@
 # Internal Forgejo Pages
 
-Creil runs git-pages from the pinned nixpkgs revision (currently 0.9.1), with
-filesystem storage and a shared Caddy HTTPS frontend. New repositories do not
-need DNS records, host configuration, a Pages branch, or a service account on
-Creil. CI publishes the output directory directly over HTTPS.
+Creil pins git-pages to 0.9.1, with filesystem storage and a shared Caddy HTTPS
+frontend. Before upgrading, verify the server configuration and the
+per-repository push-permission checks, including for owner tokens. New
+repositories do not need DNS records, host configuration, a Pages branch, or a
+service account on Creil. CI publishes the output directory directly over HTTPS.
 
 Sites can be used to preview changes internally before publishing externally.
 
