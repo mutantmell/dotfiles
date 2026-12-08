@@ -9,6 +9,9 @@
   programs.prettier.enable = true;
   programs.ruff.enable = true;
   programs.shellcheck.enable = true;
-  programs.shfmt.enable = true;
+  programs.shfmt = {
+    enable = true;
+    indent_size = 2;
+  };
   programs.statix.enable = true;
 }
