@@ -26,6 +26,7 @@
   environment.persistence.${config.common.impermanence.persistDir}.directories = [
     "/var/lib/private/kea"
     "/var/lib/knot-resolver"
+    "/var/lib/tailscale"
   ];
 
   # Restore the console password on every boot without bind-mounting shadow,

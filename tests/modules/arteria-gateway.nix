@@ -14,7 +14,7 @@ in
     name = "arteria-gateway";
     nodes = {
       router = {lib, ...}: {
-        imports = [base ../../modules/router6 ../../hosts/arteria/router.nix];
+        imports = [base ../../modules/router6 ../../hosts/arteria/router.nix ../../hosts/arteria/tailscale.nix];
         # The VM has a separate test-driver NIC. Rename only its trunk NIC.
         systemd.network.links."10-trunk" = {
           matchConfig.OriginalName = "eth1";
@@ -22,6 +22,22 @@ in
         };
         networking.firewall.enable = lib.mkForce false;
         services.openssh.enable = true;
+        # A simulated tunnel exercises local policy without a hosted tailnet.
+        services.tailscale.enable = lib.mkForce false;
+        arteria.tailscale.subnetHosts.creil.tcpPorts = [443];
+        # Deliberately permissive fallback rules test the separate tunnel guard.
+        router6.firewall.extraInputRules = [
+          {
+            iifname = "tailscale0";
+            verdict = "accept";
+          }
+        ];
+        router6.firewall.extraForwardRules = [
+          {
+            iifname = "tailscale0";
+            verdict = "accept";
+          }
+        ];
         router6.dns.localRecords = {
           "override.pages.internal".addresses = ["192.0.2.42"];
           "nested.pages.internal" = {
@@ -85,8 +101,10 @@ in
       router.wait_until_succeeds("ip -4 addr show uplink.255 | grep 10.255.255.2")
       router.succeed("ip -4 route show default | grep 'via 10.255.255.1 dev uplink.255'")
       router.succeed("ip -6 route show default | grep 'via fdc6:55f2:a5e:ffff::1 dev uplink.255'")
-      assert "masquerade" not in router.succeed("nft list ruleset")
-      assert "snat" not in router.succeed("nft list ruleset")
+      ruleset = router.succeed("nft list ruleset")
+      assert "snat" not in ruleset
+      masquerade = [rule for rule in ruleset.splitlines() if "masquerade" in rule]
+      assert len(masquerade) == 2 and all('iifname "tailscale0"' in rule for rule in masquerade)
       for vid in [11, 12, 20, 21, 50, 51, 255]:
           router.succeed(f"ip -d link show uplink.{vid} | grep 'id {vid}'")
 
@@ -196,5 +214,29 @@ in
       router.wait_for_unit("sshd.service")
       app.succeed("nc -z -w 3 10.97.11.1 22")
       cluster.fail("ping -c 1 -W 2 10.97.11.90")
+
+      # Route a disposable tunnel peer through the real Arteria firewall.
+      router.succeed("ip netns add tailpeer")
+      router.succeed("ip link add tailscale0 address 02:00:00:00:50:01 type veth peer name peer0 address 02:00:00:00:50:02 netns tailpeer")
+      router.succeed("ip addr add 100.64.0.1/24 dev tailscale0; ip addr add fd7a:115c:a1e0::1/64 dev tailscale0 nodad; ip link set tailscale0 up")
+      router.succeed("ip -n tailpeer link set peer0 up; ip -n tailpeer addr add 100.64.0.2/24 dev peer0; ip -n tailpeer addr add fd7a:115c:a1e0::2/64 dev peer0 nodad")
+      # The veth stand-in uses layer-2 neighbors, while the real tunnel does not.
+      router.succeed("ip -6 neigh add fd7a:115c:a1e0::2 lladdr 02:00:00:00:50:02 dev tailscale0 nud permanent")
+      router.succeed("ip -n tailpeer -6 neigh add fd7a:115c:a1e0::1 lladdr 02:00:00:00:50:01 dev peer0 nud permanent")
+      router.succeed("ip -n tailpeer route add default via 100.64.0.1; ip -n tailpeer -6 route add default via fd7a:115c:a1e0::1")
+
+      def check_tunnel_policy():
+          for allowed, unlisted, gateway in [
+              ("10.97.50.53", "10.97.50.31", "10.97.11.1"),
+              ("fdc6:55f2:a5e:1032::35", "fdc6:55f2:a5e:1032::1f", "fdc6:55f2:a5e:100b::1"),
+          ]:
+              router.succeed(f"ip netns exec tailpeer nc -z -w 3 {allowed} 443")
+              router.fail(f"ip netns exec tailpeer nc -z -w 2 {allowed} 9000")
+              router.fail(f"ip netns exec tailpeer nc -z -w 2 {unlisted} 443")
+              router.fail(f"ip netns exec tailpeer nc -z -w 2 {gateway} 22")
+
+      check_tunnel_policy()
+      router.succeed("systemctl reload nftables.service")
+      check_tunnel_policy()
     '';
   }

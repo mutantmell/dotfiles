@@ -1,5 +1,5 @@
 {pkgs, ...}: {
-  imports = [./hardware-configuration.nix ./disk.nix ./router.nix];
+  imports = [./hardware-configuration.nix ./disk.nix ./router.nix ./tailscale.nix];
 
   networking.hostName = "arteria";
   common.internal-pki.enable = true;
