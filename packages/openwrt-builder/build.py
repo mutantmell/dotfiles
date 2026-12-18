@@ -296,9 +296,23 @@ def imagebuilder_workspace(cached_ib_dir):
             shutil.rmtree(workspace, ignore_errors=True)
             shutil.copytree(cached_ib_dir, workspace, symlinks=True)
         patch_env_shebangs(workspace)
+        patch_apk_abi_suffix(workspace)
         yield workspace
     finally:
         shutil.rmtree(workspace_root, ignore_errors=True)
+
+
+def patch_apk_abi_suffix(workspace):
+    # Backport OpenWrt 2781973f3424 for release ImageBuilders still using
+    # the old parser. apk prints multiple tags on one line.
+    makefile = workspace / "Makefile"
+    if not makefile.is_file():
+        return
+    old = """| grep openwrt:abiversion | awk -F= '{print $$2; exit}'"""
+    new = r"""| tr ' ' '\n' | grep '^openwrt:abiversion=' | cut -d= -f2"""
+    source = makefile.read_text()
+    if old in source:
+        makefile.write_text(source.replace(old, new))
 
 
 def patch_env_shebangs(workspace):
