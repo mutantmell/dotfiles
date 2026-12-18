@@ -121,10 +121,10 @@ in {
           dnsIfaceAddrs =
             lib.concatMap getEffectiveAddresses
             (filter (i: let
-              z = i.network.zone or null;
-            in
-              z != null && hasAttr z cfg.zones && zoneAllowsDns z)
-            flattenTopology);
+                z = i.network.zone or null;
+              in
+                z != null && hasAttr z cfg.zones && zoneAllowsDns z)
+              flattenTopology);
         in {
           v4 =
             if dnsIntercept.target != null

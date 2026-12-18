@@ -1153,11 +1153,12 @@ in {
           flattenTopology
         );
         # All WireGuard listen ports declared in the topology
-        wgPorts = lib.concatMap (name: let
-          port = cfg.topology.${name}.wireguard.port or null;
-        in
-          lib.optional (port != null) port)
-        (attrNames (filterAttrs (_: v: v.wireguard != null) cfg.topology));
+        wgPorts =
+          lib.concatMap (name: let
+            port = cfg.topology.${name}.wireguard.port or null;
+          in
+            lib.optional (port != null) port)
+          (attrNames (filterAttrs (_: v: v.wireguard != null) cfg.topology));
         # A rule is "WireGuard-shaped" if it accepts UDP on a WireGuard port only
         isWgAccept = rule:
           lib.isAttrs rule

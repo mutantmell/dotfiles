@@ -10,7 +10,10 @@
 # imageSize is the initial qcow2 size (just large enough for the NixOS closure).
 # Incus grows the disk to limits.disk at runtime, and boot.growPartition +
 # systemd-growfs expand the partition and filesystem on boot.
-{disk ? "/dev/vda", ...}: {
+{
+  disk ? "/dev/vda",
+  ...
+}: {
   disko.devices.disk.main = {
     type = "disk";
     device = disk;

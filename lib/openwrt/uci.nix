@@ -74,7 +74,7 @@
   }:
     flatten (mapAttrsToList (
         key: value:
-        # Skip null values and secret markers (secrets injected separately)
+          # Skip null values and secret markers (secrets injected separately)
           if value == null || isSecret value
           then []
           else renderOption {inherit config section key value;}

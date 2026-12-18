@@ -28,17 +28,18 @@
       verdict = "accept";
     }
   ];
-  forwardRules = lib.concatMap (zone:
-    net.mkDualStackRules {
-      iifname = tunnel;
-      oifname = "uplink.${toString zone.vlanId}";
-      daddr = {
-        ipv4 = zone.subnet4;
-        ipv6 = zone.subnet6;
-      };
-      verdict = "accept";
-    })
-  zones;
+  forwardRules =
+    lib.concatMap (zone:
+      net.mkDualStackRules {
+        iifname = tunnel;
+        oifname = "uplink.${toString zone.vlanId}";
+        daddr = {
+          ipv4 = zone.subnet4;
+          ipv6 = zone.subnet6;
+        };
+        verdict = "accept";
+      })
+    zones;
   natRules = map (rule: (removeAttrs rule ["verdict"]) // {masquerade = true;}) forwardRules;
   tunnelGuard = allowed:
     nft.rulesToStringIndented "  " ([

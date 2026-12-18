@@ -153,8 +153,8 @@
       gateway = "bt8gw";
       # dev-1 = .10 … dev-16 = .25
       hosts = builtins.listToAttrs (lib.genList (i:
-        lib.nameValuePair "dev-${toString (i + 1)}" (10 + i))
-      16);
+          lib.nameValuePair "dev-${toString (i + 1)}" (10 + i))
+        16);
     };
     # BT8-gw-side network-gear management VLAN (parallel of network/10 on
     # thebeyond's side). Populated by a follow-up plan when wired-to-BT8-gw

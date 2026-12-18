@@ -56,4 +56,3 @@
 #   # a malformed hash makes Authelia reject every login with `invalid_client`
 #   # (and logs a client-secret-format warning at authelia-main startup).
 #   authelia-oidc-perses-secret-hash  : $pbkdf2-sha512$…(digest only)
-

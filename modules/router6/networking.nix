@@ -236,18 +236,19 @@ in {
                     // optionalAttrs (iface.wireguard.port != null) {
                       ListenPort = iface.wireguard.port;
                     };
-                  wireguardPeers = map (peer:
-                    {
-                      PublicKey = peer.publicKey;
-                      AllowedIPs = peer.allowedIPs;
-                    }
-                    // optionalAttrs (peer.endpoint != null) {
-                      Endpoint = peer.endpoint;
-                    }
-                    // optionalAttrs (peer.persistentKeepalive != null) {
-                      PersistentKeepalive = peer.persistentKeepalive;
-                    })
-                  iface.wireguard.peers;
+                  wireguardPeers =
+                    map (peer:
+                      {
+                        PublicKey = peer.publicKey;
+                        AllowedIPs = peer.allowedIPs;
+                      }
+                      // optionalAttrs (peer.endpoint != null) {
+                        Endpoint = peer.endpoint;
+                      }
+                      // optionalAttrs (peer.persistentKeepalive != null) {
+                        PersistentKeepalive = peer.persistentKeepalive;
+                      })
+                    iface.wireguard.peers;
                 };
               }
               else null
