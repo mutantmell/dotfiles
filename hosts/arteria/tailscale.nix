@@ -19,6 +19,18 @@
     }
     {
       iifname = tunnel;
+      ip.daddr = net.networks.management.gateway4;
+      udp.dport = 53;
+      verdict = "accept";
+    }
+    {
+      iifname = tunnel;
+      ip.daddr = net.networks.management.gateway4;
+      tcp.dport = 53;
+      verdict = "accept";
+    }
+    {
+      iifname = tunnel;
       icmp.type = "echo-request";
       verdict = "accept";
     }

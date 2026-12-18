@@ -24,13 +24,7 @@ in
         services.openssh.enable = true;
         # A simulated tunnel exercises local policy without a hosted tailnet.
         services.tailscale.enable = lib.mkForce false;
-        # Deliberately permissive fallback rules test the separate tunnel guard.
-        router6.firewall.extraInputRules = [
-          {
-            iifname = "tailscale0";
-            verdict = "accept";
-          }
-        ];
+        # Deliberately permissive forwarding tests the separate tunnel guard.
         router6.firewall.extraForwardRules = [
           {
             iifname = "tailscale0";
@@ -240,11 +234,17 @@ in
               app.wait_until_succeeds("grep 'listening on' /tmp/tail-snat")
               router.succeed(f"ip netns exec tailpeer nc -z -w 3 {managed} 9000")
               app.wait_until_succeeds(f"grep -F '{gateway}.' /tmp/tail-snat")
-              router.fail(f"ip netns exec tailpeer nc -z -w 2 {gateway} 53")
               router.fail(f"ip netns exec tailpeer ping -c 1 -W 2 {upstream_addr}")
+
+          # DNS is served only on the management IPv4 address from the tunnel.
+          for transport in ["", "+tcp"]:
+              router.succeed(f"ip netns exec tailpeer dig {transport} @10.97.11.1 edith.internal A +short +time=2 +tries=1 | grep -Fx 10.97.21.42")
+              router.fail(f"ip netns exec tailpeer dig {transport} @10.97.51.1 edith.internal A +short +time=2 +tries=1")
 
       check_tunnel_policy()
       router.succeed("systemctl reload nftables.service")
+      # The early guard still restricts DNS if the main input chain is widened.
+      router.succeed('nft insert rule inet filter input iifname "tailscale0" accept')
       check_tunnel_policy()
     '';
   }

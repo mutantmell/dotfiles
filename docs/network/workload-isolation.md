@@ -18,7 +18,8 @@ Hosted Tailscale runs on Arteria as a subnet router. Verify that Arteria
 owns the live lab routes before enabling pilot access. The pilot advertises
 the management, trusted, lab, netmgmt, app, and cluster networks in both
 address families. These match the existing operator WireGuard forwarding
-policy at Arteria. SSH and echo requests to Arteria itself are allowed.
+policy at Arteria. SSH and echo requests to Arteria itself are allowed. DNS is allowed on
+Arteria’s management IPv4 address, `10.97.11.1`, over UDP and TCP.
 Access to thebeyond-side networks and internet egress still uses WireGuard.
 
 1. Review the routes derived from `hosts/arteria/operator-vpn-zones.nix`. In the
@@ -44,6 +45,14 @@ Access to thebeyond-side networks and internet egress still uses WireGuard.
    disable Tailscale subnet route acceptance on the test client to verify
    fallback to the same lab destination. Then check route selection with
    both tunnels active.
+
+To resolve lab names through Tailscale, approve the management IPv4 route
+(`10.97.11.0/24`) and allow the operator to query `10.97.11.1` on TCP and
+UDP port 53 in the tailnet policy. In the Tailscale DNS settings, use
+`10.97.11.1` as a restricted nameserver for `internal` and
+`internal.mutantmell.net`. Enable Tailscale DNS on the operator client.
+With WireGuard disconnected, use `dig @10.97.11.1 edith.internal` to test
+the resolver directly, then `dig edith.internal` to test split DNS.
 
 Keep enrollment credentials in the private operator secret store. If Arteria
 loses its node state or you revoke the node, generate a fresh enrollment key.
