@@ -21,7 +21,7 @@ address families. These match the existing operator WireGuard forwarding
 policy at Arteria. SSH and echo requests to Arteria itself are allowed.
 Access to thebeyond-side networks and internet egress still uses WireGuard.
 
-1. Review the routes derived from `arteria.tailscale.subnetZones`. In the
+1. Review the routes derived from `hosts/arteria/operator-vpn-zones.nix`. In the
    hosted tailnet, replace any default or overlapping wildcard grant or
    legacy ACL before approving routes. Allow only the operator identity to
    reach those subnets. Scope access to Arteria's tailnet address separately.
@@ -30,14 +30,15 @@ Access to thebeyond-side networks and internet egress still uses WireGuard.
    non-ephemeral auth key with a dedicated Arteria device tag and provision
    it as a `root:root` file with mode
    `0600` outside the Nix store, such as `/run/tailscale-arteria-authkey`. Set
-   `arteria.tailscale.authKeyFile` to that path and switch the configuration.
-   After confirming enrollment, clear the option and switch again before
+   `authKeyFile` in `hosts/arteria/tailscale.nix` to that quoted path and switch
+   the configuration.
+   After confirming enrollment, set it back to `null` and switch again before
    deleting the file. Arteria retains its identity in `/var/lib/tailscale`.
 3. Approve Arteria's advertised routes in the admin console and
    enable subnet route acceptance on the operator device.
 4. Test from outside the lab with WireGuard disconnected on the test device.
    After sending traffic, verify on Arteria that `tailscale status --json` reports
-   `Protocol: wg-v1-ts-pqh-v1` for the Arteria peer. Check an allowed
+   `Protocol: wg-v1-ts-pqh-v1` for the operator client peer. Check an allowed
    subnet, a destination outside the advertised subnets, and Arteria's SSH
    and blocked local services. Repeat for IPv6. Reconnect WireGuard and
    disable Tailscale subnet route acceptance on the test client to verify
@@ -47,9 +48,10 @@ Access to thebeyond-side networks and internet egress still uses WireGuard.
 Keep enrollment credentials in the private operator secret store. If Arteria
 loses its node state or you revoke the node, generate a fresh enrollment key.
 With subnet SNAT, a destination sees Arteria's address as the source. The
-router6 policy limits which traffic can reach it from `tailscale0`. To suspend the pilot,
-withdraw route approval and disable the Tailscale service in Arteria's
-configuration. Existing WireGuard access is available for recovery.
+router6 policy limits traffic from `tailscale0`. An earlier nftables table
+drops traffic outside the same allowlist even if router6 gains broader rules.
+To suspend the pilot, withdraw route approval and disable the Tailscale service
+in Arteria's configuration. Existing WireGuard access is available for recovery.
 
 ## Media VPN destination routes
 

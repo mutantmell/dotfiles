@@ -24,8 +24,6 @@ in
         services.openssh.enable = true;
         # A simulated tunnel exercises local policy without a hosted tailnet.
         services.tailscale.enable = lib.mkForce false;
-        arteria.tailscale.subnetZones = lib.mkForce ["management"];
-        arteria.tailscale.subnetHosts.creil.tcpPorts = [443];
         # Deliberately permissive fallback rules test the separate tunnel guard.
         router6.firewall.extraInputRules = [
           {
@@ -105,7 +103,7 @@ in
       ruleset = router.succeed("nft list ruleset")
       assert "snat" not in ruleset
       masquerade = [rule for rule in ruleset.splitlines() if "masquerade" in rule]
-      assert len(masquerade) == 4 and all('iifname "tailscale0"' in rule for rule in masquerade)
+      assert len(masquerade) == 12 and all('iifname "tailscale0"' in rule for rule in masquerade)
       for vid in [11, 12, 20, 21, 50, 51, 255]:
           router.succeed(f"ip -d link show uplink.{vid} | grep 'id {vid}'")
 
@@ -226,17 +224,22 @@ in
       router.succeed("ip -n tailpeer -6 neigh add fd7a:115c:a1e0::1 lladdr 02:00:00:00:50:01 dev peer0 nud permanent")
       router.succeed("ip -n tailpeer route add default via 100.64.0.1; ip -n tailpeer -6 route add default via fd7a:115c:a1e0::1")
 
+      # Make upstream replies routable so a failed ping proves filtering.
+      upstream.succeed("ip route add 100.64.0.2/32 via 10.255.255.2")
+      upstream.succeed("ip -6 route add fd7a:115c:a1e0::2/128 via fdc6:55f2:a5e:ffff::2")
+
       def check_tunnel_policy():
-          for allowed, unlisted, gateway, managed, upstream_addr in [
-              ("10.97.50.53", "10.97.50.31", "10.97.11.1", "10.97.11.90", "10.255.255.1"),
-              ("fdc6:55f2:a5e:1032::35", "fdc6:55f2:a5e:1032::1f", "fdc6:55f2:a5e:100b::1", "fdc6:55f2:a5e:100b::90", "fdc6:55f2:a5e:ffff::1"),
+          for allowed, gateway, managed, upstream_addr in [
+              ("10.97.50.53", "10.97.11.1", "10.97.11.90", "10.255.255.1"),
+              ("fdc6:55f2:a5e:1032::35", "fdc6:55f2:a5e:100b::1", "fdc6:55f2:a5e:100b::90", "fdc6:55f2:a5e:ffff::1"),
           ]:
               router.succeed(f"ip netns exec tailpeer nc -z -w 3 {allowed} 443")
-              router.fail(f"ip netns exec tailpeer nc -z -w 2 {allowed} 9000")
-              router.fail(f"ip netns exec tailpeer nc -z -w 2 {unlisted} 443")
               router.succeed(f"ip netns exec tailpeer nc -z -w 3 {gateway} 22")
               router.succeed(f"ip netns exec tailpeer ping -c 1 -W 2 {gateway}")
+              app.succeed(f"tcpdump -lni eth1.11 -c 1 'tcp and dst host {managed} and dst port 9000' > /tmp/tail-snat 2>&1 &")
+              app.wait_until_succeeds("grep 'listening on' /tmp/tail-snat")
               router.succeed(f"ip netns exec tailpeer nc -z -w 3 {managed} 9000")
+              app.wait_until_succeeds(f"grep -F '{gateway}.' /tmp/tail-snat")
               router.fail(f"ip netns exec tailpeer nc -z -w 2 {gateway} 53")
               router.fail(f"ip netns exec tailpeer ping -c 1 -W 2 {upstream_addr}")
 

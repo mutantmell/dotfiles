@@ -6,7 +6,7 @@ office Ethernet bridge into a new 5 GHz 802.11s/BATMAN mesh on the existing
 `bt8bridge`.
 `bt8gw` is disconnected during cutover. `thebeyond` remains the Internet gateway
 and NAT owner.
-There is no NAT on arteria.
+Arteria masquerades only permitted Tailscale subnet traffic.
 
 The switch's current firmware, management address, and physical port assignments
 must be checked on site. Historical switch notes disagree with the registry;

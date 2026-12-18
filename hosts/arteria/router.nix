@@ -8,7 +8,7 @@
   net = pkgs.mmell.lib.data.network;
   ds = net.mkDualStackRules;
   h = net.hosts;
-  operatorVpnZones = ["management" "trusted" "lab" "netmgmt" "app" "cluster"];
+  operatorVpnZones = import ./operator-vpn-zones.nix;
   bindings = {
     management = false;
     netmgmt = false;
@@ -110,11 +110,6 @@
     }
   ];
 in {
-  arteria.tailscale = {
-    subnetZones = operatorVpnZones;
-    inputTCPPorts = [22];
-    inputEcho = true;
-  };
   router6 = {
     enable = true;
     ulaPrefix = "fdc6:55f2:0a5e::/48";
