@@ -4,7 +4,7 @@ This file is the model-neutral operating guide for AI coding agents working in t
 
 ## Repository Shape
 
-This is a Nix flake for a homelab fleet: NixOS hosts, a router module, microVM/Incus guests, OpenWrt device configuration, deployment scripts, and a locked-down KubeVirt dev-machine environment for AI-assisted development.
+This is a Nix flake for a homelab fleet: NixOS hosts, a router module, microVM/Incus guests, OpenWrt fleet operations, deployment scripts, and a locked-down KubeVirt dev-machine environment for AI-assisted development.
 
 Important directories:
 
@@ -62,16 +62,6 @@ nix-instantiate --eval --strict tests/lib/<file>.nix
 # Run a VM test interactively.
 nix build .#checks.x86_64-linux.<name>.driverInteractive
 ./result/bin/nixos-test-driver
-```
-
-OpenWrt commands:
-
-```bash
-nix build .#openwrtConfigurations.<device-name>
-nix run .#openwrt-build -- <device-name>
-nix run .#openwrt-build -- <device-name> --no-secrets
-nix run .#openwrt-show-config -- <device-name>
-nix run .#openwrt-deploy -- <device-name> <device-ip>
 ```
 
 Guest setup commands:

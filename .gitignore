@@ -8,7 +8,7 @@ result*
 *.key
 # Ignore temp data
 temp/
-# OpenWrt build artifacts (may contain secrets)
+# Legacy local OpenWrt images may contain embedded secrets
 openwrt-images/
 # Claude Code per-user local settings (machine-specific, not shared)
 .claude/settings.local.json

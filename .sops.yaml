@@ -128,13 +128,6 @@ creation_rules:
           - *admin
           - *sv_arcus
 
-  # OpenWrt
-  - path_regex: hosts/openwrt/secrets/[^/]+\.yaml$
-    key_groups:
-      - age:
-          - *admin
-        # OpenWrt devices don't need keys - secrets are pushed via SSH at deploy time
-
   # Users
   - path_regex: home/hosts/edith/secrets/[^/]+\.yaml$
     key_groups:

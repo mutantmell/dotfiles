@@ -35,7 +35,6 @@ convention:
 | Bare-metal (impermanence) | `/persist/var/lib/sops-nix/key.txt` | Placed by `deploy-nixos-anywhere.sh` via `--extra-files`; on `/persist` (`neededForBoot`) |
 | microVM / Incus guest     | `/static/var/lib/sops-nix/key.txt`  | On the parent at `/persist/guests/<g>/static/…`, exposed via the virtiofs `/static` share |
 | arcus (no impermanence)   | `/var/lib/sops-nix/key.txt`         | Persists directly on its normal root filesystem                                           |
-| OpenWrt                   | — (no on-device key)                | Secrets are pushed at deploy time; only the admin recipient decrypts them                 |
 
 Each host's PQC identity is backed up in `passage` at `hosts/<host>/age.key`
 (the admin identity's source of truth is `passage:sops/key` itself).
@@ -92,9 +91,7 @@ it is not duplicated here (the PQC recipients are ~600-character `age1pq1…` st
 
 - The `keys:` section declares each anchor: `&admin` (the workstation/admin
   identity) and one `&sv_<host>` per host.
-- Each `creation_rule` maps a secrets path to `[*admin, *sv_<host>]`, except
-  `hosts/openwrt/secrets/…`, which is encrypted to `*admin` only (OpenWrt devices
-  hold no on-device decryption key).
+- Each `creation_rule` maps a secrets path to the authorized admin and host recipients.
 
 To see the current set:
 

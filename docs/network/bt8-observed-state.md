@@ -2,10 +2,7 @@
 
 Status: observations recorded during May–June 2026, not a fresh device audit. Use [fleet capture procedures](../openwrt-operations.md) before deriving or deploying configuration. The old LuCI runbooks have been retired; unresolved work is in the issues.
 
-Snapshot of BT8-gateway's deployed state, kept here as the operator
-reference until Phase 4 codifies the same shape into the image-builder
-pipeline (see [`wip/dual-gateway-followups-plan.md`](https://forgejo.internal/mutantmell-net/dotfiles/src/commit/087f4f92dbe5b50479ff77065e7ecac33d7fa2a5/llm-notes/wip/dual-gateway-followups-plan.md)
-§B.1). Updated in place whenever live UCI diverges from what's recorded.
+This snapshot records the former BT8 gateway. See the [Arteria decision](../arteria-gateway.md) for current gateway and OpenWrt management ownership.
 
 Source dumps live in `temp/`:
 
@@ -26,25 +23,18 @@ Source dumps live in `temp/`:
 
 This file captures (a) deltas from
 [`guides/bt8-gateway-luci-runbook.md`](https://forgejo.internal/mutantmell-net/dotfiles/src/commit/087f4f92dbe5b50479ff77065e7ecac33d7fa2a5/llm-notes/guides/bt8-gateway-luci-runbook.md),
-(b) implementation choices that worked in production and should be the
-default for Phase 4 image-builder codification, and (c) loose ends that
-need follow-up.
+(b) implementation choices observed in production, and (c) gaps in the historical capture.
 
 ## Deltas from Runbook B
 
 ### Mesh radio on 6 GHz (radio2), not 5 GHz
 
 Runbook 5.A presumed the 5 GHz radio (radio1) for the mesh. As-built uses
-radio2 (6 GHz, EHT160, channel 57, country GB). Reasons (verify with
-operator before Phase 4): MT7988A 6 GHz radio is unloaded, gives mesh
+radio2 (6 GHz, EHT160, channel 57, country GB). The recorded rationale was that the MT7988A 6 GHz radio is unloaded, gives mesh
 its own band without competing with client APs on 2.4/5 GHz, and EHT160
 provides headroom for batman-adv overhead.
 
 Mesh wifi-iface device path is `phy0.2-mesh0` (radio index 2), matching.
-
-**Phase 4 implication:** image-builder `meshAP` / `gateway` types should
-default mesh to radio2, not radio1. Document the rationale in
-`lib/openwrt/types/<role>.nix`.
 
 ### Trunk port architecture: `br0` + `bridge-vlan` filtering, not per-VLAN `<TRUNK>.<vid>` netdevs
 
@@ -64,10 +54,6 @@ Advantages:
 - `lan3` is configured as an untagged access port for HOME/20 (operator
   workstation) without needing a separate `lan3` device block.
 - Mirrors OpenWrt 22.03+ DSA-style switch config; future-proof.
-
-**Phase 4 implication:** generate `br0` + `bridge-vlan` per trunk port,
-not per-VLAN 8021q sub-devices. The `gateway` type in `lib/openwrt/`
-should emit this pattern.
 
 ### VLANs 11 / 20 / 21 trunked early (deviation from Phase 2 scope)
 
@@ -116,10 +102,6 @@ config, and L2 frames bridge via the `br-v<vid>` bridge regardless of
 what the `config interface` block points at. Inconsistent with DMZ /
 GUEST / ADU which correctly point at `br-v<vid>`.
 
-**Phase 4 implication:** normalize. All L2-passthrough interfaces
-should `option device 'br-v<vid>'`. Pure cosmetic / Nix-consistency win;
-no behavior change.
-
 ### ULA prefix mismatch in `network.globals.ula_prefix`
 
 ```
@@ -130,14 +112,13 @@ This is OpenWrt's auto-generated default. Project ULA is
 `fdc6:55f2:0a5e::/48`. The mismatch is benign — actual interface
 addresses are hardcoded via `list ip6addr 'fdc6:55f2:0a5e:...'` and the
 globals value is only used when `ip6assign` auto-derives, which we
-don't rely on. Worth aligning in Phase 4 for consistency.
+did not rely on.
 
-## Implementation choices worth preserving (Phase 4 defaults)
+## Observed implementation choices
 
 - `dnsmasq.ednspacket_max '1232'` — modern EDNS payload size, avoids
-  fragmentation issues. Keep as default.
+  fragmentation issues.
 - `dnsmasq.cachesize '1000'` — sensible default for a small fleet.
-  Configurable in the gateway type.
 - `dnsmasq.local '/internal/'` + `option domain 'internal'` —
   consistent with thebeyond's `dns.localDomain = "internal"`.
 - `dnsmasq.noresolv '1'` + single `server '10.255.255.1'` — forces all
@@ -152,16 +133,14 @@ don't rely on. Worth aligning in Phase 4 for consistency.
   point-to-point with no RA; without it BT8-gateway has no default v6
   route via transit.
 - batman-adv `hop_penalty '30'` on `bat0`. Worth documenting / setting
-  as the gateway type default. Higher penalty = batman prefers fewer
-  hops; relevant when multiple BT8-mesh APs add hop options.
+  when comparing path selection across BT8 mesh APs. A higher penalty
+  favors paths with fewer hops.
 - **`ra_default '1'` on every L3-terminated VLAN's dhcp block.**
   **Required for ULA-only setups.** odhcpd's default heuristic
   suppresses the default-router advertisement in RAs when no GUA
   prefix is delegated. ULA-only deployments fail the check — clients
   get a SLAAC address but no IPv6 default route. As-built `dhcp.app`
   is missing this (latent bug; no APP clients to expose it yet).
-  Phase 4's gateway type should emit `ra_default '1'` for every
-  L3-terminated VLAN by default.
 - `mesh_fwding '0'` on the wifi-iface mesh node — disables native 802.11s
   forwarding so batman-adv handles forwarding (avoids double-forwarding
   loops). **Required**.
@@ -276,17 +255,8 @@ Only the two allowlisted hosts answer; the _other_ app hosts time out — so the
 Phase-5.A broad-`cluster→app`-accept risk did **NOT** materialize (this extends
 D.7, which only tested mgmt unreachability, to the other-app-hosts case).
 
-**One residual — verbatim capture is DEFERRED to flake codification, not
-hand-captured here.** The _behaviour_ above is proven; what is unrecorded is the
-mechanism (plain §2 per-rule accepts vs the §2b nft config-include with explicit
-drop) and the exact UCI delta. Rather than take another manual `uci show
-firewall` / `nft list ruleset` snapshot into this note — this hand-maintained
-as-built has been a recurring source of confusion — that detail is **deferred to
-[`wip/dual-gateway-followups-plan.md`](https://forgejo.internal/mutantmell-net/dotfiles/src/commit/087f4f92dbe5b50479ff77065e7ecac33d7fa2a5/llm-notes/wip/dual-gateway-followups-plan.md)
-§B.1** (codify BT8-gateway in the Image Builder). When the bt8gw config becomes
-flake-managed, the cluster zone + egress rules are in-repo and snapshot-tested,
-so the enforcing mechanism is the source itself and the residual dissolves. No
-bt8gw shell touch is wanted in the interim.
+The test recorded the observed traffic behavior. The exact UCI delta and
+firewall mechanism were not captured.
 
 ### Per-slot DHCP reservations (2026-06-10) — stable dev-slot IPs
 
@@ -349,6 +319,5 @@ UCI therefore ships the plain per-rule form **plus a `§2b` nft config-include
 fallback** that enforces the three-flow allowlist with an explicit drop. **The
 acceptance test now passes (2026-06-10):** `nc 10.97.50.52:443` (oracion) from
 VLAN 51 times out while creil/zeiss answer — see the enforcement table above — so
-the allowlist _is_ restricting as intended. **Which** of the two mechanisms (plain
-§2 vs §2b nft include) is doing the restricting is left to fall out of flake
-codification (§B.1 of the dual-gateway-followups plan), not captured by hand here.
+the allowlist restricted traffic as intended. The capture did not establish
+which mechanism enforced the allowlist.

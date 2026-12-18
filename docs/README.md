@@ -12,7 +12,7 @@ remaining work in Forgejo and update operator guidance as changes ship.
 
 ## Operator guides
 
-- [Deployment and installation](deployment.md), [router deployment](router-deployment.md), [OpenWrt deployment](openwrt-deployment.md)
+- [Deployment and installation](deployment.md), [router deployment](router-deployment.md), [OpenWrt prebuilt firmware deployment](openwrt-deployment.md)
 - [OpenWrt fleet capture and staged management](openwrt-operations.md)
 - [Monitoring and dashboards](observability.md)
 - [Recurring external WAN audit](network/wan-audit.md)

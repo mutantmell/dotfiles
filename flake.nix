@@ -98,20 +98,6 @@
           pkgs = pkgsFor nixpkgs system;
         });
     treefmtEval = forAllSystems (sys: treefmt-nix.lib.evalModule sys.pkgs ./treefmt.nix);
-    openwrtModules = import ./hosts/openwrt;
-    openwrtPkgs = pkgsFor nixpkgs "x86_64-linux";
-    openwrtEvaluations =
-      builtins.mapAttrs
-      (_: module:
-        self.lib.mk-openwrt {
-          pkgs = openwrtPkgs;
-          modules = [module];
-        })
-      openwrtModules;
-    openwrtDevices =
-      builtins.mapAttrs
-      (_: eval: eval.config.openwrt.deviceInfo)
-      openwrtEvaluations;
     net = import ./lib/common/data/network.nix {inherit (nixpkgs) lib;};
   in {
     devShells = forAllSystems ({
@@ -182,35 +168,6 @@
           outputHash = "sha256-b4OG+4i+ssaaJFj0SWyzI+dHWLk5XQCiq1TVMhIo/10=";
         });
       });
-      openwrt-builder = import ./packages/openwrt-builder {
-        inherit
-          (pkgs)
-          lib
-          stdenv
-          makeWrapper
-          python3
-          sops
-          gnumake
-          gnutar
-          coreutils
-          getopt
-          findutils
-          gnugrep
-          gawk
-          gnused
-          perl
-          patch
-          diffutils
-          file
-          unzip
-          bzip2
-          which
-          ncurses
-          rsync
-          wget
-          xz
-          ;
-      };
       openwrt-deployer = import ./packages/openwrt-deployer {
         inherit (pkgs) lib stdenv makeWrapper openssh coreutils jq;
       };
@@ -261,7 +218,6 @@
 
     lib = {
       common = import ./lib/common {inherit (nixpkgs) lib;};
-      openwrt = import ./lib/openwrt {inherit (nixpkgs) lib;};
       diskoProfiles = {
         tmpfs = import ./profiles/disko/tmpfs.nix;
         btrfs = import ./profiles/disko/btrfs.nix;
@@ -341,24 +297,6 @@
               }
             ]
             ++ self.lib.commonModules;
-        };
-      mk-openwrt = args @ {
-        pkgs ? pkgsFor nixpkgs "x86_64-linux",
-        modules,
-        ...
-      }: let
-        owrtData = import ./lib/common/data/openwrt.nix {inherit (nixpkgs) lib;};
-      in
-        nixpkgs.lib.evalModules {
-          specialArgs = {
-            inherit pkgs owrtData;
-            openwrtLib = self.lib.openwrt;
-          };
-          modules =
-            [
-              ./hosts/openwrt/modules
-            ]
-            ++ modules;
         };
     };
 
@@ -489,86 +427,10 @@
       };
     };
 
-    # Per-device config build artifacts (derivations bundling all config files)
-    # Text-only outputs — system choice doesn't affect content
-    openwrtConfigurations = let
-      pkgs = openwrtPkgs;
-      owrtData = import ./lib/common/data/openwrt.nix {inherit (nixpkgs) lib;};
-
-      # Returns a pkgs.fetchurl derivation for the Image Builder tarball for the
-      # given device, or null if the hash isn't registered yet.
-      mkImageBuilderFetcher = device: let
-        release = device.release or owrtData.defaultRelease;
-        targetKey = "${device.target}/${device.subtarget}";
-        hashes = owrtData.imageBuilderHashes.${release} or {};
-        hash = hashes.${targetKey} or null;
-        ibName = "openwrt-imagebuilder-${release}-${device.target}-${device.subtarget}.Linux-x86_64";
-      in
-        if hash == null || hash == ""
-        then null
-        else
-          pkgs.fetchurl {
-            name = "${ibName}.tar.zst";
-            url = "https://downloads.openwrt.org/releases/${release}/targets/${device.target}/${device.subtarget}/${ibName}.tar.zst";
-            inherit hash;
-          };
-      withBuilderTarball = name: eval: let
-        cfg = eval.config.openwrt;
-        ibTarball = mkImageBuilderFetcher cfg.image;
-      in
-        (self.lib.mk-openwrt {
-          inherit pkgs;
-          modules = [
-            openwrtModules.${name}
-            {
-              openwrt.image.builderTarball = ibTarball;
-            }
-          ];
-        }).config.openwrt.build.configDir;
-    in
-      builtins.mapAttrs withBuilderTarball openwrtEvaluations;
-
-    # Per-device VM manifests reuse declarative UCI/packages/keys but pin the
-    # armsr/armv8 Image Builder in Nix rather than overriding build fields at
-    # runtime. This keeps VM tests on the same manifest-only trust boundary.
-    openwrtVmConfigurations = let
-      pkgs = openwrtPkgs;
-      owrtData = import ./lib/common/data/openwrt.nix {inherit (nixpkgs) lib;};
-      release = owrtData.defaultRelease;
-      hash = owrtData.imageBuilderHashes.${release}."armsr/armv8";
-      name = "openwrt-imagebuilder-${release}-armsr-armv8.Linux-x86_64";
-      tarball = pkgs.fetchurl {
-        name = "${name}.tar.zst";
-        url = "https://downloads.openwrt.org/releases/${release}/targets/armsr/armv8/${name}.tar.zst";
-        inherit hash;
-      };
-      mkVmConfig = _: module:
-        (self.lib.mk-openwrt {
-          inherit pkgs;
-          modules = [
-            module
-            ({lib, ...}: {
-              openwrt.image = {
-                target = lib.mkForce "armsr";
-                subtarget = lib.mkForce "armv8";
-                profile = lib.mkForce "generic";
-                builderTarball = lib.mkForce tarball;
-              };
-            })
-          ];
-        }).config.openwrt.build.configDir;
-    in
-      builtins.mapAttrs mkVmConfig openwrtModules;
-
-    # Apps for OpenWrt management
     apps = nixpkgs.lib.genAttrs ["x86_64-linux"] (system: let
       pkgs = pkgsFor nixpkgs system;
     in
-      import ./apps {
-        inherit pkgs;
-        inherit openwrtDevices;
-        inherit (self) openwrtConfigurations openwrtVmConfigurations;
-      });
+      import ./apps {inherit pkgs;});
 
     # deploy-rs deployment configurations
     deploy = {
@@ -613,7 +475,6 @@
       })
       // {
         formatting = treefmtEval.${system}.config.build.check self;
-        openwrt-builder = self.packages.${system}.openwrt-builder;
       }
       // (nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
         perses-dashboards =

@@ -32,13 +32,6 @@ declare -A PURE_EVAL_CHECKS=(
   ["router6-assertions"]=1
   ["router6-firewall-properties"]=1
   ["router6-zone-system"]=1
-  ["openwrt-config"]=1
-)
-
-declare -A EXTERNAL_CHECKS=(
-  ["openwrt-vm-smoke"]=1
-  ["openwrt-deployer-vm"]=1
-  ["openwrt-native-image-check"]=1
 )
 
 usage() {
@@ -229,9 +222,6 @@ if [[ ${#CHECKS[@]} -eq 0 ]]; then
       2>/dev/null
   )
   mapfile -t CHECKS < <(printf '%s\n' "$CHECKS_TEXT" | grep -v '^$')
-  CHECKS+=(openwrt-vm-smoke)
-  CHECKS+=(openwrt-deployer-vm)
-  CHECKS+=(openwrt-native-image-check)
 fi
 
 if [[ -n $SHARD_SPEC ]]; then
@@ -270,9 +260,7 @@ echo ""
 
 run_check() {
   local check="$1"
-  if [[ -n ${EXTERNAL_CHECKS[$check]+x} ]]; then
-    nix run "${FLAKE_REF}#${check}"
-  elif [[ $EVAL_ONLY_PURE -eq 1 && -n ${PURE_EVAL_CHECKS[$check]+x} ]]; then
+  if [[ $EVAL_ONLY_PURE -eq 1 && -n ${PURE_EVAL_CHECKS[$check]+x} ]]; then
     nix eval "${FLAKE_REF}#checks.${SYSTEM}.${check}.drvPath" --raw
   else
     nix build "${FLAKE_REF}#checks.${SYSTEM}.${check}" --print-build-logs
@@ -330,31 +318,6 @@ else
   }
 
   for check in "${CHECKS[@]}"; do
-    # ImageBuilder checks create multi-gigabyte mutable workspaces beside the SDK cache.
-    # Running more than one of them—or an unrelated VM build alongside one—can
-    # exhaust the CI runner's ephemeral disk. Drain the parallel queue and run
-    # each external check alone while retaining parallelism for normal checks.
-    if [[ -n ${EXTERNAL_CHECKS[$check]+x} ]]; then
-      while [[ $RUNNING -gt 0 ]]; do
-        reap_one
-      done
-      log="${LOG_DIR}/${check}.log"
-      if run_check "$check" >"$log" 2>&1; then
-        echo "  PASS  ${check}"
-        CHECK_STATUS["$check"]="passed"
-        CHECK_LOG["$check"]=""
-        rm -f "$log"
-        PASSED=$((PASSED + 1))
-      else
-        echo "  FAIL  ${check}  (log: ${log})"
-        CHECK_STATUS["$check"]="failed"
-        CHECK_LOG["$check"]="$log"
-        FAILED=$((FAILED + 1))
-        FAILED_NAMES+=("${check}")
-      fi
-      continue
-    fi
-
     while [[ $RUNNING -ge $MAX_PARALLEL ]]; do
       reap_one
     done

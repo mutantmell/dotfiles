@@ -1,6 +1,6 @@
 # NixOS homelab flake
 
-This repository is the source of truth for a NixOS-based homelab: routers, VM hosts, microVM/Incus guests, OpenWrt device configuration, shared network data, deployment tooling, and the locked-down KubeVirt dev-machine used for agentic development.
+This repository is the source of truth for a NixOS-based homelab: routers, VM hosts, microVM/Incus guests, OpenWrt fleet operations, shared network data, deployment tooling, and the locked-down KubeVirt dev-machine used for agentic development.
 
 Start here:
 

@@ -99,7 +99,6 @@ quick)
     router6-assertions
     router6-firewall-properties
     router6-zone-system
-    openwrt-config
   )
   echo "==> running quick checks: ${quick_checks[*]}"
   # These checks throw during eval on failure. In CI they run under gVisor, where
