@@ -98,7 +98,6 @@
           pkgs = pkgsFor nixpkgs system;
         });
     treefmtEval = forAllSystems (sys: treefmt-nix.lib.evalModule sys.pkgs ./treefmt.nix);
-    net = import ./lib/common/data/network.nix {inherit (nixpkgs) lib;};
   in {
     devShells = forAllSystems ({
       system,
@@ -453,17 +452,6 @@
 
             # Test activation before making it boot default
             # This allows rollback if something goes wrong
-            magicRollback = true;
-            autoRollback = true;
-          };
-        };
-
-        arcus = {
-          hostname = net.wireguardNetworks."wg-media".hosts.arcus.ipv4;
-          profiles.system = {
-            sshUser = "root";
-            user = "root";
-            path = deploy-rs.lib.x86_64-linux.activate.nixos self.nixosConfigurations.arcus;
             magicRollback = true;
             autoRollback = true;
           };

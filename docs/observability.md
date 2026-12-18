@@ -12,7 +12,7 @@ Remaining exporters, firewall/certificate alerts, audit views, and live phone ac
 
 ## Notification subscriptions and access
 
-Use server URL **`https://ntfy.internal`** in the ntfy app or web client, from the home network or the intended `wg-vpn` path. The client must resolve that name and trust the internal CA. Do not bypass TLS verification to work around missing trust.
+Use server URL **`https://ntfy.internal`** in the ntfy app or web client, from the home network or the operator Tailscale path. The client must resolve that name and trust the internal CA. Do not bypass TLS verification to work around missing trust.
 
 The current [ntfy module](../hosts/calvard/microvm/guests/tharbad/modules/ntfy.nix) defaults to deny-all, seeds an `admin` account, and grants anonymous **write-only** access to these four topics. Reading/subscribing requires an authenticated account with read access. Obtain credentials through the operator secret workflow, not from issue attachments or pasted shell commands. For a phone, prefer a dedicated subscriber account rather than sharing the admin account.
 
@@ -88,7 +88,7 @@ unset test_instance test_started test_expires
 
 Confirm the test is no longer active and observe the resolved notification; delivery can wait for the configured five-minute group interval. If it is absent, inspect the effective receiver's `send_resolved` setting and delivery logs rather than assuming resolution delivery works. If the shell is lost, the original ten-minute `endsAt` bounds firing; verify expiry before repeating the test. Leave real alerts, silences and routing unchanged. Historical test messages can remain in the normal ntfy cache; no persistent rule was added to remove.
 
-Repeat the phone check away from the LAN over `wg-vpn`, including VPN disconnect/reconnect, and record actual delivery and resolution times. This tests **Alertmanager → ntfy → subscriber**, bypassing VictoriaMetrics/VictoriaLogs rule evaluation. Full pipeline acceptance additionally needs a controlled input that causes the relevant vmalert rule to fire and resolve; record that separately.
+Repeat the phone check away from the LAN over Tailscale, including disconnect and reconnect, and record actual delivery and resolution times. This tests **Alertmanager → ntfy → subscriber**, bypassing VictoriaMetrics/VictoriaLogs rule evaluation. Full pipeline acceptance additionally needs a controlled input that causes the relevant vmalert rule to fire and resolve; record that separately.
 
 ## Kubernetes coverage and bootstrap diagnosis
 

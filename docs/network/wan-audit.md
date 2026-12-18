@@ -4,7 +4,7 @@ Run after changes to WAN input/forwarding, WireGuard exposure, public ingress or
 
 ## Establish the expected surface first
 
-Review the deployed commit's `hosts/thebeyond/router.nix`, the generated rules from `modules/router6/firewall.nix`, any other router modules, and the live ISP/CPE forwarding configuration. Record the deployed SHA and known intentional differences. At this checkout the external zone has no general input/forward access, echo is disabled, and **wg-vpn UDP 59362** plus **wg-media UDP 51820** request `openFirewall`. Do not copy the retired three-tunnel port list: 38506 still appears in an outbound egress allowlist, which does not itself create an inbound listener. Recompute this inventory when configuration changes.
+Review the deployed commit's `hosts/thebeyond/router.nix`, the generated rules from `modules/router6/firewall.nix`, any other router modules, and the live ISP/CPE forwarding configuration. Record the deployed SHA and known intentional differences. The external zone has no general input or forwarding allowance and echo is disabled. The retired WireGuard ports should no longer have listeners or WAN input allowances. Recompute this inventory when the configuration changes.
 
 Inventory both router-local and forwarded exposure. IPv6 control traffic needed for neighbor discovery/error handling/PMTU is distinct from echo or application services; do not disable required ICMPv6 to make a scan appear silent. A wildcard listener is not automatically WAN-reachable, and a denied scan is not proof no listener exists.
 
@@ -25,13 +25,13 @@ sudo nmap -sU -Pn -p 59362,51820 --max-retries 1 -T3 \
 ping -c 5 -W 2 "$audit_target"
 ```
 
-If IPv6 is in scope, repeat against each explicitly authorized GUA using `nmap -6` and `ping -6`, with distinct `*-v6.txt` outputs. Repeat the explicit UDP-port scan with the actual approved WireGuard ports if they change; keep it separate from the top-ports scan. Do not scan a whole delegated prefix.
+If IPv6 is in scope, repeat against each explicitly authorized GUA using `nmap -6` and `ping -6`, with distinct `*-v6.txt` outputs. Repeat the explicit UDP-port scan with the former WireGuard ports if they change; keep it separate from the top-ports scan. Do not scan a whole delegated prefix.
 
 Compare results with the expected surface. With the current no-public-TCP policy, an open TCP port or an unexpected responding UDP service is a finding that must be explained before acceptance. `closed`, `filtered`, and `open|filtered` express different observations; investigate unexpected responses against the intended reject/drop policy, but do not equate silence with demonstrated security. In particular, an unauthenticated WireGuard probe cannot distinguish a working silent listener from a dropped packet. Echo loss is expected under the current policy but proves neither application filtering nor functional IPv6 error handling.
 
 ## Prove authorized access and inspect the router
 
-After the unauthenticated scans, use an authorized WireGuard peer to verify a fresh handshake and an intended routed destination, then test that an unrelated destination remains denied. Test each enabled tunnel using its own peer; a wg-vpn success does not accept wg-media. Exercise IPv6 routing if supported. If the test device's tunnel was initially disconnected, restore its original state afterward.
+After the unauthenticated scans, confirm the retired WireGuard listeners and input rules are absent on the router. Test operator Tailscale access to the intended lab destinations and verify unrelated destinations are denied. Exercise IPv6 routing if supported.
 
 From an operator session on the router, capture the listening socket inventory and active ruleset to private files:
 

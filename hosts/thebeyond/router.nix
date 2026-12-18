@@ -22,14 +22,12 @@
   ...
 }: let
   net = pkgs.mmell.lib.data.network;
-  wg = net.wireguardNetworks;
   ds = net.mkDualStackRules;
   inherit (net.forHost "thebeyond") host;
   inherit (net.hosts) phantasma;
   inherit (net.hosts) bt8bridge;
   inherit (net.hosts) basel;
   inherit (net.hosts) tharbad;
-  inherit (net.hosts) oracion;
 
   # Maps registry subnet name → { bridgeName, zone, enableDhcp?, enableDhcp6? }.
   # The subnet name is the key into net.networks and determines IP addressing
@@ -316,44 +314,6 @@ in {
         inputRules = [];
       };
 
-      media = {
-        # Consumer media access: Jellyfin, Navidrome, Retrom (future game streaming)
-        # Authenticated via WireGuard — only keyed devices reach this zone
-        icmpEcho = "enable";
-        accessTo = [];
-        # oracion routed via transit since Phase 5.A — it lives in APP on
-        # BT8-gateway, no longer in thebeyond-local DMZ. BT8-gateway's fw4
-        # gates the transit→app side of the same flow.
-        forwardRules.transit = ds {
-          daddr = oracion;
-          tcp.dport = 443;
-          verdict = "accept";
-          comment = "media -> oracion (Jellyfin/Navidrome/Retrom) [via BT8-gateway]";
-        };
-        inputRules = [
-          {
-            udp.dport = 53;
-            verdict = "accept";
-            comment = "DNS";
-          }
-        ];
-      };
-
-      wg-vpn = {
-        # Authenticated VPN-in for operator devices (laptop, mobile). Pre-Phase-3
-        # this zone was "lab" (admin/dev access to lab hosts + management
-        # services). Post-Phase-3 those destinations are bt8gw-side, so reach is
-        # via transit (cross-gateway) plus the thebeyond-resident dmz + external.
-        icmpEcho = "enable";
-        accessTo = ["dmz" "external" "transit"];
-        inputRules = [
-          {
-            verdict = "accept";
-            comment = "Full router service access";
-          }
-        ];
-      };
-
       # APP services VLAN. Defined here so cross-zone references can name it,
       # but no interface on thebeyond binds to this zone — APP terminates on
       # BT8-gateway. Zone gets activated when services migrate in Phase 5.
@@ -615,12 +575,6 @@ in {
             verdict = "accept";
             comment = "HTTPS";
           }
-          # WireGuard
-          {
-            udp.dport = [38506 59362 51820];
-            verdict = "accept";
-            comment = "WireGuard";
-          }
         ]
         # fluent-bit-agent: thebeyond originates log/metric pushes to tharbad
         # (calvard, management/11 → 10.97.11.5 via BT8-gateway). These are
@@ -680,64 +634,6 @@ in {
           };
           network.type = "disabled";
           vlans = allBat0Vlans;
-        };
-
-        # WireGuard - VPN for mobile devices
-        "wg-vpn" = {
-          kind = "wireguard";
-          network = {
-            type = "static";
-            addresses = [
-              "${wg."wg-vpn".gateway4}/24"
-              "${wg."wg-vpn".gateway6}/64"
-            ];
-            zone = "wg-vpn";
-            required = false;
-          };
-          wireguard = {
-            privateKeyFile = config.sops.secrets."wg-vpn-privatekey".path;
-            port = 59362;
-            openFirewall = true;
-            peers = [
-              {
-                publicKey = "8g4r9czA23tS/XTOajuIa/BNfDE2x4GwdXXi+udE6gY=";
-                allowedIPs = let h = wg."wg-vpn".hosts.laptop; in [h.cidr4 h.cidr6];
-              }
-              {
-                publicKey = "sqPuQAWAKJzTice+L2kedo9X7Hx5WsMT/A6QXJVL/nA=";
-                allowedIPs = let h = wg."wg-vpn".hosts.mobile; in [h.cidr4 h.cidr6];
-              }
-              {
-                publicKey = "Wye6CHQRAhHi0S/ja9S4e2PEjkJ8CSYywRN5LiISLAc=";
-                allowedIPs = let h = wg."wg-vpn".hosts.tablet; in [h.cidr4 h.cidr6];
-              }
-            ];
-          };
-        };
-
-        # WireGuard - media consumer access (Steam Deck, etc.)
-        "wg-media" = {
-          kind = "wireguard";
-          network = {
-            type = "static";
-            addresses = [
-              "${wg."wg-media".gateway4}/24"
-              "${wg."wg-media".gateway6}/64"
-            ];
-            zone = "media";
-            required = false;
-          };
-          wireguard = {
-            privateKeyFile = config.sops.secrets."wg-media-privatekey".path;
-            port = 51820;
-            openFirewall = true;
-            peers = [
-              {
-                publicKey = "dB9PoHBScKhwWtJpZztxOLDCC6faUdKbCsy8M0iQKzU=";
-                allowedIPs = let h = wg."wg-media".hosts.arcus; in [h.cidr4 h.cidr6];
-              }
-            ];
-          };
         };
       }
       // allBridges;

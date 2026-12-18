@@ -56,7 +56,6 @@ in {
     wget
     batctl
     git
-    wireguard-tools
   ];
 
   common.openssh = {

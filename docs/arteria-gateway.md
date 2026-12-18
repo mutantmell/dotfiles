@@ -171,7 +171,7 @@ MAC/IP reservations on VLAN 51. VLANs 11 and 12 use static IPv4 addresses.
 IPv6 RA/DNS runs on all six office VLANs; APP/50 uses stateful DHCPv6 as recorded
 in the gateway reference, while the others use SLAAC. Confirm the live network's
 IPv6 expectations before cutover. Arteria's SSH accepts the configured operator
-keys from management/trusted/lab and the operator VPN, not from cluster or APP.
+keys from management, trusted, lab, and the operator tailnet.
 
 ## Internal DNS on both sides of the mesh
 
@@ -237,17 +237,15 @@ it is not a dump of the live fw4 rules. In particular, it replaces the old
 documented broad APP-to-management and transit-to-APP accepts with explicit
 service flows. Verify application behavior before accepting the cutover.
 
-| Source                   | Permitted destinations                                                        |
-| ------------------------ | ----------------------------------------------------------------------------- |
-| Management               | Trusted, APP, netmgmt, and transit                                            |
-| Trusted                  | Management, lab, APP, netmgmt, and transit                                    |
-| Lab                      | Management, APP, cluster, and transit                                         |
-| APP                      | Transit; basel TCP 443; tharbad TCP 3100/8427; oracion to messeldam TCP 3890  |
-| Cluster                  | Creil TCP 22/443; zeiss/saint-arkh TCP 443; public Internet over transit      |
-| Netmgmt                  | Gateway DNS and ping; no forwarded egress                                     |
-| Operator VPN via transit | Office VLANs and gateway SSH                                                  |
-| DMZ via transit          | Basel TCP 443; tharbad TCP 3100/8427; creil TCP 22/443; zeiss/oracion TCP 443 |
-| Media VPN via transit    | Oracion TCP 443                                                               |
+| Source          | Permitted destinations                                                        |
+| --------------- | ----------------------------------------------------------------------------- |
+| Management      | Trusted, APP, netmgmt, and transit                                            |
+| Trusted         | Management, lab, APP, netmgmt, and transit                                    |
+| Lab             | Management, APP, cluster, and transit                                         |
+| APP             | Transit; basel TCP 443; tharbad TCP 3100/8427; oracion to messeldam TCP 3890  |
+| Cluster         | Creil TCP 22/443; zeiss/saint-arkh TCP 443; public Internet over transit      |
+| Netmgmt         | Gateway DNS and ping; no forwarded egress                                     |
+| DMZ via transit | Basel TCP 443; tharbad TCP 3100/8427; creil TCP 22/443; zeiss/oracion TCP 443 |
 
 Thebeyond continues to enforce its own policy on transit traffic. A permission
 on arteria does not bypass that upstream firewall. Established replies are

@@ -109,7 +109,7 @@
       vlanId = 100;
       gateway = "thebeyond";
       hosts = {
-        trista = 51; # NixOS workstation / dev environment, SSH over wg-ba in DMZ (erebonia Incus VM)
+        trista = 51; # NixOS workstation / dev environment, DMZ (erebonia Incus VM)
         langport = 41; # Reverse proxy (calvard)
       };
     };
@@ -325,49 +325,6 @@
         lib.mapAttrs (_: hostId: mkHost zoneName net.vlanId hostId) net.hosts
     )
     networks;
-
-  # WireGuard tunnel subnets.
-  # All WG tunnels share the 10.100.x.x IPv4 space and fdc6:55f2:0a5e:64xx:: ULA space.
-  # subnetId is both the IPv4 third octet and the lower two hex digits of the IPv6 segment.
-  #   wg-vpn:   subnetId=10 → 10.100.10.x/24, fdc6:55f2:0a5e:640a::/64
-  #   wg-media: subnetId=20 → 10.100.20.x/24, fdc6:55f2:0a5e:6414::/64
-  rawWgNetworks = {
-    "wg-vpn" = {
-      subnetId = 10;
-      hosts = {
-        laptop = 20;
-        mobile = 21;
-        tablet = 22;
-      };
-    };
-    "wg-media" = {
-      subnetId = 20;
-      hosts = {arcus = 10;};
-    };
-  };
-
-  wireguardNetworks =
-    lib.mapAttrs (_: raw: let
-      subnetHex = lib.fixedWidthString 2 "0" (lib.toLower (lib.toHexString raw.subnetId));
-      prefix4 = "10.100.${toString raw.subnetId}";
-      prefix6 = "${ulaPrefix}:64${subnetHex}";
-    in {
-      gateway4 = "${prefix4}.1";
-      gateway6 = "${prefix6}::1";
-      subnet4 = "${prefix4}.0/24";
-      subnet6 = "${prefix6}::/64";
-      hosts =
-        lib.mapAttrs (_: id: {
-          ipv4 = "${prefix4}.${toString id}";
-          iface4 = "${prefix4}.${toString id}/24"; # interface address (with subnet prefix)
-          cidr4 = "${prefix4}.${toString id}/32"; # peer allowedIPs (host route)
-          ipv6 = "${prefix6}::${hostHex id}";
-          iface6 = "${prefix6}::${hostHex id}/64"; # interface address (with subnet prefix)
-          cidr6 = "${prefix6}::${hostHex id}/128"; # peer allowedIPs (host route)
-        })
-        raw.hosts;
-    })
-    rawWgNetworks;
 
   # Hosts that run fluent-bit-agent and push metrics/logs to tharbad.
   # Add a host here when enabling fluent-bit-agent in its NixOS config.
@@ -607,7 +564,6 @@
 in {
   inherit
     networks
-    wireguardNetworks
     ulaPrefix
     ulaSubnetHex
     gateways

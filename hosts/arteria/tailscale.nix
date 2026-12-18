@@ -7,7 +7,7 @@
   nft = import ../../lib/nftables.nix {inherit lib;};
   net = pkgs.mmell.lib.data.network;
   tunnel = "tailscale0";
-  operatorVpnZones = import ./operator-vpn-zones.nix;
+  operatorVpnZones = ["management" "trusted" "lab" "netmgmt" "app" "cluster"];
   zones = map (name: net.networks.${name}) operatorVpnZones;
   # Temporarily set this to the root-only enrollment key file.
   authKeyFile = null;

@@ -252,10 +252,8 @@ in {
   # tssh/tsshd (Phase 6 mobile access) carries its session over UDP: after the
   # initial SSH login, tssh starts a per-session tsshd that picks a UDP port in
   # this range and the session roams over it. 61001-61999 is tsshd's default
-  # range (TsshdPort) and matches the wg-vpn->cluster bt8gw rule the isolation
-  # plan opens, so the guest firewall never drops a session the router allowed (a
-  # narrower guest range would). A client that pins a narrower TsshdPort can ride
-  # a correspondingly narrower hole, but the default keeps zero-config working.
+  # range (TsshdPort). Keep the guest firewall aligned with that default so
+  # clients using the operator tailnet can reconnect without setting a custom port.
   networking.firewall.allowedUDPPortRanges = lib.mkIf isDevMachine [
     {
       from = 61001;

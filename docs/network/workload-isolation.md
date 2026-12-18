@@ -17,12 +17,12 @@ Dated pre-Arteria deployment observations are in [BT8 observed state](bt8-observ
 Hosted Tailscale runs on Arteria as a subnet router. Verify that Arteria
 owns the live lab routes before enabling pilot access. The pilot advertises
 the management, trusted, lab, netmgmt, app, and cluster networks in both
-address families. These match the existing operator WireGuard forwarding
-policy at Arteria. SSH and echo requests to Arteria itself are allowed. DNS is allowed on
+address families. SSH and echo requests to Arteria itself are allowed. DNS is allowed on
 Arteria’s management IPv4 address, `10.97.11.1`, over UDP and TCP.
-Access to thebeyond-side networks and internet egress still uses WireGuard.
+The pilot provides lab access. Remote administration of thebeyond, direct
+DMZ access, and home internet egress are outside this configuration.
 
-1. Review the routes derived from `hosts/arteria/operator-vpn-zones.nix`. In the
+1. Review the routes derived from the zone list in `hosts/arteria/tailscale.nix`. In the
    hosted tailnet, replace any default or overlapping wildcard grant or
    legacy ACL before approving routes. Allow only the operator identity to
    reach those subnets. Scope access to Arteria's tailnet address separately.
@@ -37,21 +37,17 @@ Access to thebeyond-side networks and internet egress still uses WireGuard.
    deleting the file. Arteria retains its identity in `/var/lib/tailscale`.
 3. Approve Arteria's advertised routes in the admin console and
    enable subnet route acceptance on the operator device.
-4. Test from outside the lab with WireGuard disconnected on the test device.
-   After sending traffic, verify on Arteria that `tailscale status --json` reports
-   `Protocol: wg-v1-ts-pqh-v1` for the operator client peer. Check an allowed
-   subnet, a destination outside the advertised subnets, and Arteria's SSH
-   and blocked local services. Repeat for IPv6. Reconnect WireGuard and
-   disable Tailscale subnet route acceptance on the test client to verify
-   fallback to the same lab destination. Then check route selection with
-   both tunnels active.
+4. Test from outside the lab. After sending traffic, verify on Arteria that
+   `tailscale status --json` reports `Protocol: wg-v1-ts-pqh-v1` for the
+   operator client peer. Check an allowed subnet, a destination outside the
+   advertised subnets, Arteria SSH, and a blocked local port. Repeat for IPv6.
 
 To resolve lab names through Tailscale, approve the management IPv4 route
 (`10.97.11.0/24`) and allow the operator to query `10.97.11.1` on TCP and
 UDP port 53 in the tailnet policy. In the Tailscale DNS settings, use
 `10.97.11.1` as a restricted nameserver for `internal` and
 `internal.mutantmell.net`. Enable Tailscale DNS on the operator client.
-With WireGuard disconnected, use `dig @10.97.11.1 edith.internal` to test
+From the tailnet, use `dig @10.97.11.1 edith.internal` to test
 the resolver directly, then `dig edith.internal` to test split DNS.
 
 Keep enrollment credentials in the private operator secret store. If Arteria
@@ -60,16 +56,13 @@ With subnet SNAT, a destination sees Arteria's address as the source. The
 router6 policy limits traffic from `tailscale0`. An earlier nftables table
 drops traffic outside the same allowlist even if router6 gains broader rules.
 To suspend the pilot, withdraw route approval and disable the Tailscale service
-in Arteria's configuration. Existing WireGuard access is available for recovery.
+in Arteria's configuration. Before retiring the WireGuard listeners on
+thebeyond, confirm a local recovery path and test any offsite services you
+rely on, such as phone alerts. Use local access or a previous system
+generation if the Tailscale path is unavailable during the cutover.
 
-## Media VPN destination routes
+## Media devices
 
-Arcus already has a wg-media client and both gateways permit HTTPS to Oracion.
-The current client allowedIPs still includes DMZ and management destinations but
-omits APP, where Oracion now resides. [The remaining VPN task](https://forgejo.internal/mutantmell-net/dotfiles/issues/235)
-is to correct registry-derived destination routes and validate access, not enroll
-the client again. The configured endpoint is LAN-local (`10.97.30.1:51820`) and
-DNS uses the local DHCP resolver; offsite use would require a separate endpoint
-and DNS design. Angbar has no repository-managed WireGuard client, although its
-server-side laptop peer exists; [client setup](https://forgejo.internal/mutantmell-net/dotfiles/issues/237)
-remains distinct from this media VPN.
+The unused Arcus WireGuard tunnel is retired with the operator tunnel.
+Arcus can still be updated locally. Scoped remote media access is tracked
+separately in [issue #302](https://forgejo.internal/mutantmell-net/dotfiles/issues/302).

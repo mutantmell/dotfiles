@@ -8,7 +8,6 @@
   net = pkgs.mmell.lib.data.network;
   ds = net.mkDualStackRules;
   h = net.hosts;
-  operatorVpnZones = import ./operator-vpn-zones.nix;
   bindings = {
     management = false;
     netmgmt = false;
@@ -75,14 +74,6 @@
       verdict = "accept";
       inherit comment;
     };
-  adminVPN = ds {
-    saddr = {
-      ipv4 = net.wireguardNetworks."wg-vpn".subnet4;
-      ipv6 = net.wireguardNetworks."wg-vpn".subnet6;
-    };
-    verdict = "accept";
-    comment = "Authenticated operator VPN";
-  };
   upstreamFlow = source: host: ports: comment:
     ds {
       saddr = {
@@ -198,24 +189,15 @@ in {
       transit = {
         icmpEcho = "enable";
         accessTo = [];
-        # Permit direct administration of arteria from the operator VPN,
-        # without exposing SSH to all traffic arriving over transit.
-        inputRules = map (rule: rule // {tcp.dport = 22;}) adminVPN;
-        forwardRules =
-          lib.genAttrs operatorVpnZones (_: adminVPN)
-          // {
-            # VPN administration and DMZ service flows arrive with original IPs.
-            management =
-              adminVPN
-              ++ upstreamFlow net.networks.dmz h.basel [443] "DMZ ACME"
-              ++ upstreamFlow net.networks.dmz h.tharbad [3100 8427] "DMZ telemetry";
-            app =
-              adminVPN
-              ++ upstreamFlow net.networks.dmz h.creil [22 443] "DMZ Forgejo"
-              ++ upstreamFlow net.networks.dmz h.zeiss [443] "DMZ Attic"
-              ++ upstreamFlow net.networks.dmz h.oracion [443] "DMZ media"
-              ++ upstreamFlow net.wireguardNetworks."wg-media" h.oracion [443] "Media VPN";
-          };
+        forwardRules = {
+          management =
+            upstreamFlow net.networks.dmz h.basel [443] "DMZ ACME"
+            ++ upstreamFlow net.networks.dmz h.tharbad [3100 8427] "DMZ telemetry";
+          app =
+            upstreamFlow net.networks.dmz h.creil [22 443] "DMZ Forgejo"
+            ++ upstreamFlow net.networks.dmz h.zeiss [443] "DMZ Attic"
+            ++ upstreamFlow net.networks.dmz h.oracion [443] "DMZ media";
+        };
       };
     };
   };

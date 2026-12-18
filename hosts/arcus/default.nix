@@ -1,16 +1,10 @@
 {
-  config,
   pkgs,
   lib,
   ...
-}: let
-  net = pkgs.mmell.lib.data.network;
-  wg = net.wireguardNetworks;
-  myWg = wg."wg-media".hosts.arcus;
-in {
+}: {
   imports = [
     ./disko.nix
-    ./sops.nix
   ];
 
   networking.hostName = "arcus";
@@ -101,33 +95,8 @@ in {
   # Compressed swap — helps when gaming workloads push memory limits
   zramSwap.enable = true;
 
-  # SSH server required for deploy-rs remote deployments
+  # Key-based SSH for local administration
   common.openssh.enable = true;
-
-  # WireGuard tunnel for homelab service access.
-  # wg-quick manages the tunnel independently of NetworkManager, so WiFi is unaffected.
-  networking.wg-quick.interfaces.wg-media = {
-    address = [myWg.iface4 myWg.iface6];
-    privateKeyFile = config.sops.secrets."wg-media-privatekey".path;
-    # No DNS config here — resolved's DefaultRoute behaviour causes wg-media to
-    # intercept all queries when its DNS server is unreachable. .internal names
-    # resolve fine via the untrusted VLAN DHCP DNS, which kresd handles.
-    peers = [
-      {
-        publicKey = "/CHzA3VNzlRoPJi8F3p2QVNIIxpmnjRdHRka7aj/BiY=";
-        allowedIPs = [
-          wg."wg-media".subnet4
-          net.networks.dmz.subnet4
-          net.networks.management.subnet4
-          wg."wg-media".subnet6
-          net.networks.dmz.subnet6
-          net.networks.management.subnet6
-        ];
-        endpoint = "10.97.30.1:51820"; # Router's untrusted VLAN gateway
-        persistentKeepalive = 25;
-      }
-    ];
-  };
 
   # Disable KDE screen lock — this is a gaming device, lock screen on resume is unwanted.
   # Placed in /etc/xdg/ as a system-wide default; user config in ~/.config/ would override.
