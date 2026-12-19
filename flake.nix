@@ -301,6 +301,12 @@
     };
 
     nixosConfigurations = {
+      bpi-r4-pilot = self.lib.mk-nixos {
+        inherit nixpkgs;
+        system = "aarch64-linux";
+        modules = [./hosts/bpi-r4-pilot];
+      };
+
       arteria = self.lib.mk-nixos {
         inherit nixpkgs;
         system = "x86_64-linux";

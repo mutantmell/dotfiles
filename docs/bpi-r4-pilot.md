@@ -1,0 +1,152 @@
+# BPI-R4 pilot
+
+The BE14 provides three WPA3-SAE test SSIDs (`r4-pilot-2g`, `r4-pilot-5g`,
+and `r4-pilot-6g`) and optional 5 GHz SAE 802.11s backhaul. Track pilot
+acceptance in [issue #309](https://forgejo.internal/mutantmell-net/dotfiles/issues/309).
+
+## Image and recovery
+
+On an ARM-capable builder, build the image with:
+
+```bash
+nix build .#nixosConfigurations.bpi-r4-pilot.config.system.build.sdImage
+```
+
+The result is `result/sd-image/bpi-r4-pilot.img.zst`. Flash the decompressed disk
+image to a verified spare microSD, then select SD boot and attach 3.3 V serial
+at 115200 baud. Keep a separate boot-tested vendor recovery card. The image has
+a 1 GiB tmpfs root and an 8 GiB ext4 partition for `/persist`, the Nix store,
+and extlinux generations. If more space is needed for updates, grow the final
+partition and its filesystem offline.
+
+The default recovery path is direct Ethernet on `lan3` at `192.168.77.1/24`.
+Set a static address such as `192.168.77.2/24` on the attached computer and
+use the repository's deploy key or an admin certificate. A root console password hash is
+optional and can be supplied offline via `/persist/secrets/root-password`.
+The default `lan1` trunk expects tagged Ethernet. Verify port names and
+switch VLAN membership before connecting it to production. The test SSIDs
+use the guest VLAN. For a wired bench uplink, add `"untrusted"` to
+`transitVlans` in `hosts/bpi-r4-pilot/network.nix` and allow the guest VLAN
+on the switch port. Provide DHCP and RA on the client VLAN upstream.
+
+## Provision the SOPS identity
+
+After flashing the base image, mount its ext4 partition labeled
+`BPI-R4-PERSIST` on a trusted operator workstation. Verify that the mount
+belongs to the pilot card. Generate a dedicated host identity, back it up to
+Passage, and install it before the first boot. Run these commands as the
+operator, using `sudo` only for writes to the mounted card.
+
+```bash
+(
+  set -eu
+  umask 077
+  card=/mnt/bpi-r4-persist  # Verified mount point of the SD partition.
+  test "$(findmnt --mountpoint "$card" --noheadings --output LABEL)" = BPI-R4-PERSIST
+  sudo test ! -e "$card/var/lib/sops-nix/key.txt"
+  key_dir=$(mktemp -d "${XDG_RUNTIME_DIR:?}/bpi-r4-age.XXXXXX")
+  trap 'rm -f "$key_dir/age.key"; rmdir "$key_dir"' EXIT
+
+  age-keygen -pq -o "$key_dir/age.key"
+  passage insert -m hosts/bpi-r4-pilot/age.key < "$key_dir/age.key"
+  sudo install -d -m 0700 -o root -g root "$card/var/lib/sops-nix"
+  sudo install -m 0400 -o root -g root \
+    "$key_dir/age.key" "$card/var/lib/sops-nix/key.txt"
+  age-keygen -y "$key_dir/age.key"
+)
+```
+
+Use the printed public recipient and the admin recipient to encrypt
+`wireless.sops.yaml`. Follow the [repository SOPS conventions](secrets.md)
+for the recipient rule. For a reflash, restore the same identity from
+`passage show hosts/bpi-r4-pilot/age.key` into a private temporary file and
+install it at the same path. Use a different identity for each board. Unmount
+the card before removing it.
+
+At runtime, SOPS reads `/persist/var/lib/sops-nix/key.txt` directly. Keep
+the private identity off the builder and out of the flake and Nix store.
+An SD card containing the identity and encrypted secrets grants access to
+those secrets to anyone who can read the card. Treat a lost card as a
+credential compromise and rotate the affected wireless passphrases.
+
+## Wireless settings and secrets
+
+Save the wireless settings outside the checkout as `/path/to/wireless.nix`.
+Use the installation country and match the primary channel and mesh ID to
+the peer for live transit.
+
+```nix
+{
+  countryCode = "GB";
+  meshId = "bench-mesh";
+  meshChannel = 36;
+  secretsFile = ./wireless.sops.yaml;
+}
+```
+
+Omit `meshId` for AP-only testing. Choose a permitted 5 GHz primary channel
+from 36, 40, 44, or 48. The AP and mesh share that HE80 channel.
+
+On the base image, use `iw phy` to check that the BE14 is `phy0` and lists
+2.4, 5, and 6 GHz. Set `wiphyIndex` in `wireless.nix` if the index differs.
+
+The SOPS-encrypted YAML needs `bpi-r4-client-password` for the three test
+SSIDs and `bpi-r4-mesh-password` when mesh is configured. Both values are
+single-line passphrases. Use the existing peer's SAE passphrase for
+interoperability.
+
+From the repository root, build with the wireless configuration:
+
+```bash
+nix build --impure --expr '
+  let
+    flake = builtins.getFlake ("path:" + toString ./.);
+    pilot = flake.nixosConfigurations.bpi-r4-pilot.extendModules {
+      modules = [
+        (import ./hosts/bpi-r4-pilot/radio.nix (import /path/to/wireless.nix))
+        {
+          nixpkgs.hostPlatform = "aarch64-linux";
+          nixpkgs.buildPlatform = "x86_64-linux";
+        }
+      ];
+    };
+  in pilot.config.system.build.sdImage
+'
+```
+
+The platform settings cross-build from x86_64. Omit that module on a native
+ARM builder. Omit the radio module to cross-build the wired-only base image.
+
+For an existing SD card, replace `pilot.config.system.build.sdImage` with
+`pilot.config.system.build.toplevel` in that command. Then copy the closure
+and activate it from the connected recovery laptop:
+
+```bash
+system_path=$(readlink -f result)
+nix copy --to ssh-ng://root@192.168.77.1 "$system_path"
+ssh root@192.168.77.1 \
+  "nix-env --profile /nix/var/nix/profiles/system --set '$system_path' &&
+   '$system_path/bin/switch-to-configuration' switch"
+```
+
+After activating the wireless generation, check
+`systemctl status sops-install-secrets.service` on the R4.
+
+## BATMAN validation
+
+The mesh interface is a hard interface of `bat0` with BATMAN V, 1536-byte
+hard-interface MTU, and native mesh forwarding disabled. Ordinary tagged
+Ethernet on the trunk is bridged per VLAN to `bat0`, including Arteria's
+transit VLAN 255. Keep only one path between the same bridge domains during
+the swap. Verify the mesh peer, BATMAN neighbor, VLAN membership and traffic
+before using the R4 for live transit.
+
+```bash
+iw dev r4-mesh get mesh_param mesh_fwding
+iw dev r4-mesh station dump
+batctl meshif bat0 interface
+batctl meshif bat0 neighbors
+bridge link
+```
+
+See [Arteria gateway](arteria-gateway.md) for transit and recovery procedures.
