@@ -534,7 +534,7 @@ in {
           oifname = "brTRANSIT";
           ip.saddr = net.networks.untrusted.subnet4;
           ip.daddr = net.arteriaVpn.ipv4;
-          udp.dport = net.arteriaVpn.port;
+          udp.dport = net.arteriaVpn.tailscalePort;
           verdict = "accept";
           comment = "Guest WiFi to Arteria Tailscale";
         }

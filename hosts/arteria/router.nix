@@ -120,6 +120,14 @@ in {
           };
         };
     };
+    # Shared local address for VPN listeners. Each service owns its input rule.
+    topology.vpn0 = {
+      kind = "dummy";
+      network = {
+        type = "static";
+        addresses = ["${net.arteriaVpn.ipv4}/32"];
+      };
+    };
     routes = [
       {
         destination = "0.0.0.0/0";
@@ -130,6 +138,14 @@ in {
         destination = "::/0";
         gateway = net.networks.transit.gateway6;
         interface = "uplink.255";
+      }
+      # Wildcard UDP sockets must reply from the service address for
+      # thebeyond to match the guest's original conntrack entry.
+      {
+        destination = net.networks.untrusted.subnet4;
+        gateway = net.networks.transit.gateway4;
+        interface = "uplink.255";
+        preferredSource = net.arteriaVpn.ipv4;
       }
     ];
     dns = {

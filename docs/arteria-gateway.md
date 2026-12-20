@@ -274,7 +274,12 @@ inaccessible directly from guest clients. Tailscale grants and the separate
 tunnel firewall still control access after authentication.
 
 Arteria declares `router6.topology.vpn0` with `kind = "dummy"` to hold the
-static service address. Dummy interfaces have no firewall zone, VLANs or
+shared VPN service address. The address and guest return route remain in
+place when Tailscale is disabled. Arteria then closes its UDP 41641 input
+exception. Thebeyond retains its forwarding rule. Each additional VPN
+listener needs explicit firewall rules on both gateways.
+
+Dummy interfaces have no firewall zone, VLANs or
 bridge membership. Filter packets on the interface they arrive through.
 Thebeyond's existing `10.97.0.0/16` route covers this /32. Keep it out of
 Tailscale subnet advertisements. Arteria accepts UDP on `uplink.255` only for the service
@@ -308,7 +313,8 @@ select their own source address when sending to guests.
    with `tcpdump -ni uplink.255 udp port 41641` on Arteria. Verify authorized
    SSH and split DNS, guest isolation with Tailscale off, and roaming to
    cellular and back.
-4. To roll back, restore thebeyond's previous generation first to stop new
+4. To roll back to a generation predating the shared VPN endpoint,
+   restore thebeyond's previous generation first to stop new
    guest connections. Then restore Arteria's previous generation. Existing
    tracked flows may persist until expiry.
 

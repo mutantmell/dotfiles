@@ -91,7 +91,7 @@ in {
   services.tailscale = {
     enable = lib.mkDefault true;
     interfaceName = tunnel;
-    port = net.arteriaVpn.port;
+    port = net.arteriaVpn.tailscalePort;
     openFirewall = false;
     disableTaildrop = true;
     extraDaemonFlags = ["--config=${daemonConfig}"];
@@ -119,26 +119,6 @@ in {
     bindsTo = ["nftables.service"];
     partOf = ["nftables.service"];
   };
-  # Keep the VPN endpoint independent of the transit link and advertised subnets.
-  router6.topology.vpn0 = lib.mkIf config.services.tailscale.enable {
-    kind = "dummy";
-    network = {
-      type = "static";
-      addresses = ["${net.arteriaVpn.ipv4}/32"];
-    };
-  };
-
-  # tailscaled uses a wildcard UDP socket. Replies from the transit IP would
-  # miss thebeyond's conntrack entry for the guest's original datagram.
-  router6.routes = lib.mkIf config.services.tailscale.enable [
-    {
-      destination = net.networks.untrusted.subnet4;
-      gateway = net.networks.transit.gateway4;
-      interface = "uplink.255";
-      preferredSource = net.arteriaVpn.ipv4;
-    }
-  ];
-
   router6.firewall = {
     extraInputRules =
       inputRules

@@ -94,6 +94,11 @@ in
       router.wait_until_succeeds("ip -4 addr show uplink.255 | grep 10.255.255.2")
       router.succeed("ip -4 route show default | grep 'via 10.255.255.1 dev uplink.255'")
       router.succeed("ip -6 route show default | grep 'via fdc6:55f2:a5e:ffff::1 dev uplink.255'")
+      # Tailscale is disabled here. The shared VPN endpoint and guest route
+      # persist, while the service-specific UDP exception must be absent.
+      router.wait_until_succeeds("ip -4 route get 10.91.30.5 | grep -F 'via 10.255.255.1 dev uplink.255 src 10.97.60.1'", timeout=45)
+      router.succeed("ip -4 addr show dev vpn0 | grep -F 'inet 10.97.60.1/32 '")
+      assert "udp dport 41641" not in router.succeed("nft -n list chain inet filter input")
       ruleset = router.succeed("nft list ruleset")
       assert "snat" not in ruleset
       masquerade = [rule for rule in ruleset.splitlines() if "masquerade" in rule]
