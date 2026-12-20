@@ -470,6 +470,7 @@ in {
           Destination = r.destination;
           Gateway = r.gateway;
         }
+        // lib.optionalAttrs (r.preferredSource != null) {PreferredSource = r.preferredSource;}
         // lib.optionalAttrs (r.metric != null) {Metric = r.metric;};
     in {
       systemd.network.networks =

@@ -28,8 +28,8 @@ Application guests must remain isolated, with host-enforced VLAN membership
 limited to their required networks. Restrict host administration to designated
 operator paths. Calvard maintenance or failure will interrupt office routing
 as well as its hosted services; accept that shared failure domain and retain
-direct local-console recovery. Thebeyond remains the Internet gateway, NAT
-owner, and VPN endpoint.
+direct local-console recovery. Thebeyond remains the Internet gateway and NAT
+owner. Arteria terminates the operator VPN.
 
 Run the gateway microVM directly under NixOS/systemd, independently of calvard's
 future k3s cluster. Keep its boot artifacts and writable storage local, start
@@ -263,6 +263,58 @@ attach to their respective VLANs; moving the gateway does not flatten them.
 The NUC's gigabit link carries aggregate routed traffic. Traffic between VLANs
 may cross that wire in both directions; traffic within a VLAN normally stays
 on the switch. Do not expect the temporary gateway to provide 10 Gb/s routing.
+
+## Direct Tailscale from guest WiFi
+
+Guest WiFi can reach Arteria's encrypted UDP listener at `10.97.60.1:41641`.
+Thebeyond permits this one IPv4 flow from `brGUEST` (`10.91.30.0/24`) through
+`brTRANSIT`. The shared untrusted zone also includes ADU, GAME and IOT, which
+do not inherit the exception. Keep transit addresses and homelab subnets
+inaccessible directly from guest clients. Tailscale grants and the separate
+tunnel firewall still control access after authentication.
+
+The service address lives on Arteria's `vpn0` dummy interface. Thebeyond's
+existing `10.97.0.0/16` route covers this /32. Keep it out of Tailscale subnet
+advertisements. Arteria accepts UDP on `uplink.255` only for the service
+address and listener port. The guest route prefers the service address for
+locally generated replies. Otherwise Linux can send replies from the transit
+address and thebeyond drops them because they miss the original conntrack
+entry. This source preference also affects other local sockets that do not
+select their own source address when sending to guests.
+
+### Verification and rollback
+
+1. Before deployment record the phone's direct or relay status on WiFi and
+   cellular. Keep independent management access to both gateways.
+2. Apply Arteria first. Check the following after boot and after a restart.
+
+   ```sh
+   ip -4 addr show dev vpn0
+   ip -4 route get 10.91.30.5
+   ip -4 route get 10.91.40.5
+   ss -lunp | grep 41641
+   nft list chain inet filter input
+   ```
+
+   Expect `10.97.60.1/32` on `vpn0` and `via 10.255.255.1 dev uplink.255 src 10.97.60.1`
+   for the guest. The IoT lookup should still use `src 10.255.255.2`.
+
+3. Apply thebeyond and inspect `nft list chain inet filter forward`. From a
+   guest WiFi tailnet client run `tailscale ping arteria` or check the mobile
+   peer status. Allow time for an initial relay to upgrade. Expect a direct
+   path via `10.97.60.1:41641`. If it stays relayed, check both directions
+   with `tcpdump -ni uplink.255 udp port 41641` on Arteria. Verify authorized
+   SSH and split DNS, guest isolation with Tailscale off, and roaming to
+   cellular and back.
+4. To roll back, restore thebeyond's previous generation first to stop new
+   guest connections. Then restore Arteria's previous generation. Check the
+   forwarding exception, guest-specific route and service address are gone.
+   Existing tracked flows may persist until expiry.
+
+Run `./scripts/run-checks.sh arteria-guest-vpn arteria-gateway` for the
+offline checks. The first uses a wildcard UDP responder to exercise source
+selection and both gateway firewalls. Live peer discovery and authentication
+require an enrolled device.
 
 ## Switch port plan
 

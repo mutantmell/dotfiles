@@ -230,7 +230,7 @@ in {
       };
 
       untrusted = {
-        # Guest/IoT: DNS + DHCP only, internet only, no lateral movement
+        # Internet only except the guest VPN transport in extraForwardRules.
         icmpEcho = "enable";
         accessTo = ["external"];
         inputRules = [
@@ -526,6 +526,19 @@ in {
     firewall = {
       icmpRateLimit = "30/second burst 60 packets";
       logDropped = true;
+
+      # Only guest WiFi may initiate this flow. ADU, GAME and IOT share its zone.
+      extraForwardRules = [
+        {
+          iifname = "brGUEST";
+          oifname = "brTRANSIT";
+          ip.saddr = net.networks.untrusted.subnet4;
+          ip.daddr = net.arteriaVpn.ipv4;
+          udp.dport = net.arteriaVpn.port;
+          verdict = "accept";
+          comment = "Guest WiFi to Arteria Tailscale";
+        }
+      ];
 
       egressPolicy = "drop";
       egressRules =

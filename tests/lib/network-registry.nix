@@ -198,6 +198,10 @@
 
   allTests = {
     # networks
+    "Arteria VPN address is outside VLAN prefixes" =
+      lib.all
+      (network: !(lib.hasPrefix "${network.prefix4}." net.arteriaVpn.ipv4))
+      (builtins.attrValues net.networks);
     "management subnet4" = mgmtSubnet4;
     "management subnet6 (bt8gw group 1)" = mgmtSubnet6;
     "management gateway4" = mgmtGateway4;

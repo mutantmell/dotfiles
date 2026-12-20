@@ -562,6 +562,12 @@
     )
     rules;
 in {
+  # Routed service address on Arteria's dummy interface, outside its VLANs.
+  arteriaVpn = {
+    ipv4 = "${gateways.bt8gw.prefix4}.60.1";
+    port = 41641;
+  };
+
   inherit
     networks
     ulaPrefix

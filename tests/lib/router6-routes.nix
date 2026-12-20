@@ -132,6 +132,7 @@
       gateway = "10.0.10.254";
       interface = "brLAN";
       metric = 200;
+      preferredSource = "10.0.10.1";
     }
   ];
   metricRoutes = (evalConfig metricCfg).systemd.network.networks."10-brLAN".routes;
@@ -171,6 +172,13 @@
     (assertEq "v6 route Gateway matches"
       (builtins.elemAt transitRoutes 1).Gateway
       "fdc6:55f2:0a5e:ffff::2")
+
+    (assertTrue "no PreferredSource emitted when null"
+      (!(builtins.elemAt transitRoutes 0 ? PreferredSource)))
+
+    (assertEq "PreferredSource emitted when set"
+      (builtins.elemAt metricRoutes 0).PreferredSource
+      "10.0.10.1")
 
     (assertTrue "no Metric emitted when null"
       (!(builtins.elemAt transitRoutes 0 ? Metric)))

@@ -91,6 +91,7 @@ in {
   services.tailscale = {
     enable = lib.mkDefault true;
     interfaceName = tunnel;
+    port = net.arteriaVpn.port;
     openFirewall = false;
     disableTaildrop = true;
     extraDaemonFlags = ["--config=${daemonConfig}"];
@@ -118,8 +119,44 @@ in {
     bindsTo = ["nftables.service"];
     partOf = ["nftables.service"];
   };
+  # Keep the VPN endpoint independent of the transit link and advertised subnets.
+  systemd.network = lib.mkIf config.services.tailscale.enable {
+    netdevs."30-vpn0".netdevConfig = {
+      Kind = "dummy";
+      Name = "vpn0";
+    };
+    networks."30-vpn0" = {
+      matchConfig.Name = "vpn0";
+      address = ["${net.arteriaVpn.ipv4}/32"];
+      networkConfig = {
+        ConfigureWithoutCarrier = true;
+        LinkLocalAddressing = "no";
+        IPv6AcceptRA = false;
+      };
+    };
+  };
+
+  # tailscaled uses a wildcard UDP socket. Replies from the transit IP would
+  # miss thebeyond's conntrack entry for the guest's original datagram.
+  router6.routes = lib.mkIf config.services.tailscale.enable [
+    {
+      destination = net.networks.untrusted.subnet4;
+      gateway = net.networks.transit.gateway4;
+      interface = "uplink.255";
+      preferredSource = net.arteriaVpn.ipv4;
+    }
+  ];
+
   router6.firewall = {
-    extraInputRules = inputRules;
+    extraInputRules =
+      inputRules
+      ++ lib.optional config.services.tailscale.enable {
+        iifname = "uplink.255";
+        ip.daddr = net.arteriaVpn.ipv4;
+        udp.dport = config.services.tailscale.port;
+        verdict = "accept";
+        comment = "Tailscale direct peer connectivity";
+      };
     extraForwardRules = forwardRules;
     extraNatPostroutingRules = builtins.filter (rule: rule ? ip) natRules;
     extraNat6PostroutingRules = builtins.filter (rule: rule ? ip6) natRules;

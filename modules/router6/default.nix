@@ -350,6 +350,11 @@ in {
             '';
             example = "brTRANSIT";
           };
+          preferredSource = mkOption {
+            type = types.nullOr types.str;
+            default = null;
+            description = "Local source address to prefer for traffic originating on this router to the destination prefix.";
+          };
           metric = mkOption {
             type = types.nullOr types.int;
             default = null;
