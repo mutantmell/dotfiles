@@ -84,6 +84,14 @@ in
       direct = f"{probe} 10.97.60.1 41641"
 
       def check_endpoint():
+          # The IoT probe changes both ingress and source. Require each
+          # restriction on the same live rule, even if the other blocks it.
+          forward = upstream.succeed("nft -n list chain inet filter forward")
+          rules = [line for line in forward.splitlines()
+                   if "ip daddr 10.97.60.1 " in line and "udp dport 41641 accept" in line]
+          assert len(rules) == 1, forward
+          assert 'iifname "brGUEST"' in rules[0], rules[0]
+          assert "ip saddr 10.91.30.0/24 " in rules[0], rules[0]
           router.wait_for_unit("udp-echo.service")
           router.wait_until_succeeds("ip -4 route get 10.91.30.5 | grep 'via 10.255.255.1 dev uplink.255 src 10.97.60.1'", timeout=45)
           router.succeed("ip -4 route get 10.91.40.5 | grep 'src 10.255.255.2'")

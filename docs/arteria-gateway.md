@@ -307,9 +307,17 @@ select their own source address when sending to guests.
    SSH and split DNS, guest isolation with Tailscale off, and roaming to
    cellular and back.
 4. To roll back, restore thebeyond's previous generation first to stop new
-   guest connections. Then restore Arteria's previous generation. Check the
-   forwarding exception, guest-specific route and service address are gone.
-   Existing tracked flows may persist until expiry.
+   guest connections. Then restore Arteria's previous generation. Existing
+   tracked flows may persist until expiry.
+
+   A live rollback can leave `vpn0` behind when networkd removes its
+   configuration. On Arteria, inspect `ip -d link show dev vpn0` and
+   `networkctl status vpn0` if the interface still exists. Only if it is the
+   dummy created for this endpoint and the restored generation no longer
+   manages it, run `sudo networkctl delete vpn0`. If ownership is uncertain,
+   reboot into the previous generation instead. Verify the forwarding
+   exception on thebeyond and the guest-specific route and service address
+   on Arteria are gone.
 
 Run `./scripts/run-checks.sh arteria-guest-vpn arteria-gateway` for the
 offline checks. The first uses a wildcard UDP responder to exercise source
