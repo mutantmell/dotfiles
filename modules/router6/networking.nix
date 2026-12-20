@@ -30,10 +30,12 @@
     ;
 
   # Numeric prefix for a device network file name.
-  # 10- for regular devices, 40- for wireguard, 21- for VLAN sub-devices.
+  # 10- for regular devices, 21- for VLANs, 30- for dummy, 40- for wireguard.
   devicePrefix = device:
     if device.kind == "wireguard"
     then "40-"
+    else if device.kind == "dummy"
+    then "30-"
     else "10-";
 
   # Network file name for a given interface name. Used to find the
@@ -218,6 +220,14 @@ in {
           )
           cfg.topology);
 
+        dummyDevs = mapAttrs (name: device: {
+          name = "${devicePrefix device}${name}";
+          value.netdevConfig = {
+            Name = name;
+            Kind = "dummy";
+          };
+        }) (devicesByKind "dummy");
+
         # Wireguard netdevs - 30- prefix
         wgDevs = filterAttrs (n: v: v != null) (mapAttrs (
             name: iface:
@@ -256,7 +266,7 @@ in {
           cfg.topology);
       in
         lib.listToAttrs (
-          mapAttrsToList (n: v: v) (bondDevs // bridgeDevs // vlanDevs // batmanDevs // wgDevs)
+          mapAttrsToList (n: v: v) (bondDevs // bridgeDevs // vlanDevs // batmanDevs // dummyDevs // wgDevs)
         );
     }
 
@@ -317,14 +327,14 @@ in {
                   else "no";
                 IPv6AcceptRA = network.type == "dhcp" || (network.ipv6PrefixDelegation.enable or false);
                 LinkLocalAddressing =
-                  if network.type == "disabled"
+                  if network.type == "disabled" || kind == "dummy"
                   then "no"
                   else if network.type == "dhcp"
                   then "yes"
                   else "ipv6";
               }
-              // optionalAttrs (network.type == "static" && length effectiveAddrs > 0) {
-                # Address = effectiveAddrs;
+              // optionalAttrs (kind == "dummy") {
+                ConfigureWithoutCarrier = true;
               }
               // optionalAttrs (network.gateway != null) {
                 Gateway = network.gateway;

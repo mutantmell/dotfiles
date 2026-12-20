@@ -269,7 +269,8 @@ in {
         - inputRules: nftables rules for traffic from this zone to the router itself
         - icmpEcho: whether the zone can ping the router
 
-        Networks reference zones via their `zone` field (required on every network).
+        Networks reference zones via their `zone` field. Dummy interfaces hold
+        local service addresses and have no ingress zone.
       '';
       default = {};
       type = types.attrsOf (types.submodule ({name, ...}: {
@@ -374,7 +375,7 @@ in {
       }: {
         options = {
           kind = mkOption {
-            type = types.enum ["physical" "bond" "bridge" "batman" "wireguard"];
+            type = types.enum ["physical" "bond" "bridge" "batman" "wireguard" "dummy"];
             default =
               if config.mac != null || config.hardwareName != null
               then "physical"
@@ -382,7 +383,7 @@ in {
                 throw ''
                   Device '${name}' must specify 'kind'.
 
-                  Valid kinds: "bond", "bridge", "batman", "wireguard"
+                  Valid kinds: "physical", "bond", "bridge", "batman", "wireguard", "dummy"
                   (Physical interfaces with mac/hardwareName auto-default to "physical")
                 '';
             description = ''
@@ -393,6 +394,8 @@ in {
               - "bridge": Layer 2 bridge (requires members)
               - "batman": Batman-adv mesh device (requires batman config)
               - "wireguard": WireGuard VPN tunnel (requires wireguard config)
+              - "dummy": Standalone interface for static local service addresses.
+                Leave network.zone unset. Filter traffic on the ingress interface.
             '';
           };
 
@@ -1087,6 +1090,38 @@ in {
         assertion = !(iface.wireguard.openFirewall or false) || (iface.wireguard.port or null) != null;
         message = "Wireguard interface ${name}: openFirewall requires port to be set";
       }) (filterAttrs (n: v: v.wireguard != null) cfg.topology))
+      # Dummy devices own addresses without participating in an L2 network.
+      ++ lib.concatLists (mapAttrsToList (name: device: let
+        net = device.network;
+      in [
+        {
+          assertion = net.type == "static" && net.addresses != [] && net.zone == null;
+          message = "router6: dummy '${name}' requires static addresses and no firewall zone";
+        }
+        {
+          assertion =
+            !net.dhcp.enable
+            && !net.dhcp6.enable
+            && !net.ipv6PrefixDelegation.enable
+            && net.pdSubnetId == null
+            && !net.nat.enable
+            && net.gateway == null
+            && !net.defaultRoute;
+          message = "router6: dummy '${name}' cannot provide DHCP, RA, prefix delegation, NAT or a gateway";
+        }
+        {
+          assertion =
+            (device.members == [])
+            && device.vlans == {}
+            && net.bridge == null
+            && !(r6lib.isMember "bridge" name)
+            && device.hardwareName == null
+            && device.mac == null
+            && device.batman == null
+            && device.wireguard == null;
+          message = "router6: dummy '${name}' must be standalone without hardware matching, VLANs, members, bridge membership, Batman or WireGuard";
+        }
+      ]) (devicesByKind "dummy"))
       # Bond member validation
       ++ flatten (mapAttrsToList (
         bondName: bond:

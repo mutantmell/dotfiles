@@ -273,9 +273,11 @@ do not inherit the exception. Keep transit addresses and homelab subnets
 inaccessible directly from guest clients. Tailscale grants and the separate
 tunnel firewall still control access after authentication.
 
-The service address lives on Arteria's `vpn0` dummy interface. Thebeyond's
-existing `10.97.0.0/16` route covers this /32. Keep it out of Tailscale subnet
-advertisements. Arteria accepts UDP on `uplink.255` only for the service
+Arteria declares `router6.topology.vpn0` with `kind = "dummy"` to hold the
+static service address. Dummy interfaces have no firewall zone, VLANs or
+bridge membership. Filter packets on the interface they arrive through.
+Thebeyond's existing `10.97.0.0/16` route covers this /32. Keep it out of
+Tailscale subnet advertisements. Arteria accepts UDP on `uplink.255` only for the service
 address and listener port. The guest route prefers the service address for
 locally generated replies. Otherwise Linux can send replies from the transit
 address and thebeyond drops them because they miss the original conntrack

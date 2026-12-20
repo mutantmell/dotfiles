@@ -94,6 +94,9 @@ in
           assert "ip saddr 10.91.30.0/24 " in rules[0], rules[0]
           router.wait_for_unit("udp-echo.service")
           router.wait_until_succeeds("ip -4 route get 10.91.30.5 | grep 'via 10.255.255.1 dev uplink.255 src 10.97.60.1'", timeout=45)
+          router.succeed("ip -d link show dev vpn0 | grep -w dummy")
+          router.succeed("ip -4 addr show dev vpn0 | grep -F 'inet 10.97.60.1/32 '")
+          router.fail("ip -6 addr show dev vpn0 | grep inet6")
           router.succeed("ip -4 route get 10.91.40.5 | grep 'src 10.255.255.2'")
           client.wait_until_succeeds(direct, timeout=15)
 

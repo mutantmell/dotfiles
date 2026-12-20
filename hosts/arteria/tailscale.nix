@@ -120,19 +120,11 @@ in {
     partOf = ["nftables.service"];
   };
   # Keep the VPN endpoint independent of the transit link and advertised subnets.
-  systemd.network = lib.mkIf config.services.tailscale.enable {
-    netdevs."30-vpn0".netdevConfig = {
-      Kind = "dummy";
-      Name = "vpn0";
-    };
-    networks."30-vpn0" = {
-      matchConfig.Name = "vpn0";
-      address = ["${net.arteriaVpn.ipv4}/32"];
-      networkConfig = {
-        ConfigureWithoutCarrier = true;
-        LinkLocalAddressing = "no";
-        IPv6AcceptRA = false;
-      };
+  router6.topology.vpn0 = lib.mkIf config.services.tailscale.enable {
+    kind = "dummy";
+    network = {
+      type = "static";
+      addresses = ["${net.arteriaVpn.ipv4}/32"];
     };
   };
 

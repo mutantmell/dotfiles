@@ -83,6 +83,13 @@
         hardwareName = "eth2";
         network.type = "disabled";
       };
+      service = {
+        kind = "dummy";
+        network = {
+          type = "static";
+          addresses = ["192.0.2.1/32" "2001:db8::1/128"];
+        };
+      };
       brTRANSIT = {
         kind = "bridge";
         members = ["transitPhy"];
@@ -122,6 +129,7 @@
   ];
 
   goodConfig = evalConfig goodCfg;
+  serviceNet = goodConfig.systemd.network.networks."30-service";
   transitNet = goodConfig.systemd.network.networks."10-brTRANSIT" or null;
   transitRoutes = transitNet.routes or [];
 
@@ -149,6 +157,20 @@
   tests = [
     (assertTrue "good cfg evaluates with no assertion failures"
       ((evalFailures goodCfg) == []))
+
+    (assertEq "dummy netdev"
+      goodConfig.systemd.network.netdevs."30-service".netdevConfig.Kind "dummy")
+    (assertEq "dummy static service addresses"
+      serviceNet.address ["192.0.2.1/32" "2001:db8::1/128"])
+    (assertTrue "dummy configured without carrier, DHCP, link-local addresses or RA"
+      (with serviceNet.networkConfig;
+        ConfigureWithoutCarrier
+        && DHCP == "no"
+        && LinkLocalAddressing == "no"
+        && !IPv6AcceptRA
+        && !(serviceNet.networkConfig.IPv6SendRA or false)))
+    (assertTrue "dummy has no automatic firewall rules"
+      (!(lib.hasInfix "\"service\"" goodConfig.networking.nftables.ruleset)))
 
     (assertTrue "brTRANSIT network file exists"
       (transitNet != null))

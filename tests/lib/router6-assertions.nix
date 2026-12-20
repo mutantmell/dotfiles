@@ -85,7 +85,51 @@
     topology = baseTopology;
   };
 
+  # Evaluate the invalid dummy devices together to exercise each guard
+  # without evaluating another NixOS system for every rejected setting.
+  dummy = {
+    kind = "dummy";
+    network = {
+      type = "static";
+      addresses = ["192.0.2.1/32"];
+    };
+  };
+  invalidDummies = {
+    noAddress.network.addresses = [];
+    dynamic.network.type = "dhcp";
+    zoned.network.zone = "trusted";
+    server.network.dhcp.enable = true;
+    ra.network.dhcp6 = {
+      enable = true;
+      dnsAddress = "2001:db8::1";
+    };
+    prefix.network.ipv6PrefixDelegation.enable = true;
+    nat.network.nat.enable = true;
+    vlan.vlans.tagged = {
+      tag = 12;
+      network.type = "disabled";
+    };
+    bridged = {};
+    wg.wireguard.privateKeyFile = "/run/secrets/wg-key";
+  };
+  dummyFailures = evalAssertions (baseConfig
+    // {
+      topology =
+        baseTopology
+        // lib.mapAttrs (_: lib.recursiveUpdate dummy) invalidDummies
+        // {
+          br0 = {
+            kind = "bridge";
+            members = ["bridged"];
+          };
+        };
+    });
+
   tests = [
+    (assertTrue "reject incompatible dummy interface configurations"
+      (lib.all (name: lib.any (a: contains "router6: dummy '${name}'" a.message) dummyFailures)
+        (builtins.attrNames invalidDummies)))
+
     # 1. WireGuard openFirewall without port
     (assertFiresWith "WG openFirewall without port" "openFirewall requires port" (
       baseConfig
