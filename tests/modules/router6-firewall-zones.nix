@@ -384,12 +384,24 @@ in
       router.wait_for_unit("network-online.target")
       router.wait_for_unit("nftables.service")
 
-      mgmt.wait_until_succeeds("ip addr show eth1 | grep '10.0.10.100'")
-      trusted.wait_until_succeeds("ip addr show eth1 | grep '10.0.20.100'")
-      guest.wait_until_succeeds("ip addr show eth1 | grep '10.0.30.100'")
-      isolated.wait_until_succeeds("ip addr show eth1 | grep '10.0.40.100'")
-      netgear.wait_until_succeeds("ip addr show eth1 | grep '10.0.50.100'")
-      attacker.wait_until_succeeds("ip addr show eth1 | grep '203.0.113.100'")
+      # The nspawn clients use a one-shot address unit. If it missed eth1
+      # during boot, polling alone cannot bring back the static address.
+      # Reapply the declared client configuration once, never the router's.
+      def check_client(machine, address):
+          machine.wait_for_unit("network.target", timeout=60)
+          machine.wait_until_succeeds("ip link show dev eth1", timeout=30)
+          check = f"ip -4 -o addr show dev eth1 | grep -F 'inet {address}/24 '"
+          if machine.execute(check)[0] != 0:
+              print(machine.succeed("ip -br addr; journalctl -b -u network-addresses-eth1.service --no-pager"))
+              machine.succeed("systemctl restart network-addresses-eth1.service", timeout=30)
+          machine.succeed(check)
+
+      check_client(mgmt, "10.0.10.100")
+      check_client(trusted, "10.0.20.100")
+      check_client(guest, "10.0.30.100")
+      check_client(isolated, "10.0.40.100")
+      check_client(netgear, "10.0.50.100")
+      check_client(attacker, "203.0.113.100")
 
       # Wait for DNS to be ready
       router.wait_until_succeeds("ss -tuln | grep ':53 '")
