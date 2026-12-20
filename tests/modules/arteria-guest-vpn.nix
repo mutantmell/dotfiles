@@ -65,7 +65,10 @@ in
             };
         };
       };
-      client = base;
+      client = {
+        imports = [base];
+        environment.systemPackages = [pkgs.nftables];
+      };
     };
     testScript = ''
       start_all()
@@ -120,7 +123,14 @@ in
 
       upstream.succeed("systemctl reload nftables")
       router.succeed("systemctl reload nftables")
+      # Observe delivery before the connected UDP socket filters unexpected
+      # senders. The working service reply is a positive control for this hook.
+      client.succeed("nft add table ip observe")
+      client.succeed("nft 'add chain ip observe input { type filter hook input priority 0; policy accept; }'")
+      client.succeed("nft add rule ip observe input ip saddr 10.97.60.1 udp sport 41641 counter")
+      client.succeed("nft add rule ip observe input ip saddr 10.255.255.2 udp sport 41641 counter")
       check_endpoint()
+      client.succeed("nft -n list chain ip observe input | grep -E '10[.]97[.]60[.]1 udp sport 41641 counter packets [1-9]'")
 
       # Without the preferred source the transit reply misses conntrack.
       router.succeed("ip route del 10.91.30.0/24")
@@ -128,6 +138,7 @@ in
       upstream.succeed("nft insert rule inet filter forward ip saddr 10.255.255.2 udp sport 41641 counter")
       client.fail(direct)
       upstream.succeed("nft list chain inet filter forward | grep 'udp sport 41641 counter packets 1 '")
+      client.succeed("nft -n list chain ip observe input | grep -F '10.255.255.2 udp sport 41641 counter packets 0 '")
       router.shutdown()
       router.start()
       check_endpoint()

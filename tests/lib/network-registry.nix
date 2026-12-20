@@ -10,6 +10,18 @@
   lib ? pkgs.lib,
 }: let
   net = import ../../lib/common/data/network.nix {inherit lib;};
+  inherit (import ../../modules/router6/lib.nix {
+    inherit lib;
+    cfg = {};
+  }) parseCIDR ipv4ToInt;
+
+  # Integer division discards the host bits, including partial octets.
+  containsIPv4 = cidr: address: let
+    inherit (parseCIDR cidr) ip prefix;
+    size = builtins.foldl' (acc: _: acc * 2) 1 (lib.range 1 (32 - prefix));
+    networkId = value: builtins.div (ipv4ToInt value) size;
+  in
+    networkId ip == networkId address;
 
   assertEq = name: a: b:
     if a == b
@@ -200,8 +212,11 @@
     # networks
     "Arteria VPN address is outside VLAN prefixes" =
       lib.all
-      (network: !(lib.hasPrefix "${network.prefix4}." net.arteriaVpn.ipv4))
+      (network: !(containsIPv4 network.subnet4 net.arteriaVpn.ipv4))
       (builtins.attrValues net.networks);
+    "IPv4 containment spans octets" = containsIPv4 "10.97.56.0/21" "10.97.60.1";
+    "IPv4 containment excludes next subnet" = !(containsIPv4 "10.97.56.0/21" "10.97.64.0");
+    "IPv4 containment distinguishes adjacent /30s" = !(containsIPv4 "10.97.60.4/30" "10.97.60.1");
     "management subnet4" = mgmtSubnet4;
     "management subnet6 (bt8gw group 1)" = mgmtSubnet6;
     "management gateway4" = mgmtGateway4;
