@@ -61,8 +61,9 @@
   jovian.devices.steamdeck = {
     enable = true;
     autoUpdate = false; # hardwareupdater.py crash-loops without libhidapi; revisit later
-    enableVendorDrivers = true;
   };
+
+  jovian.steamos.enableVendorMesa = true;
 
   # Decky Loader plugin support
   jovian.decky-loader.enable = true;

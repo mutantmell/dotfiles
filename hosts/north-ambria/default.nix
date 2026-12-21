@@ -134,7 +134,7 @@ in {
     git
     htop
     jq
-    nvtopPackages.amd
+    nvtop
     podman-compose
     # Host Python is for small diagnostics/scripts only. ComfyUI/PyTorch/ROCm
     # runtimes should stay in mutable Podman images while the stack is volatile.

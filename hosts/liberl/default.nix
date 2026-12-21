@@ -229,9 +229,13 @@ in {
   };
   node-exporter-client.enable = true;
 
-  services.avahi.enable = true;
-  services.avahi.publish.enable = true;
-  services.avahi.publish.addresses = true;
+  services.avahi = {
+    enable = true;
+    settings.publish = {
+      disable-publishing = false;
+      publish-addresses = true;
+    };
+  };
 
   common.openssh = {
     enable = true;
