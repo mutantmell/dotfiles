@@ -1,8 +1,8 @@
 _: {
-  common.incus = {
-    enable = true;
-    guestDir = ./guests;
-  };
+  # Keep the daemon, bridge settings and persistent state for live inventory
+  # and cleanup (#260). With no managed guests, no ensure/update units run.
+  common.incus.enable = true;
+  incus-manager.enable = true;
 
   # Preseed via NixOS built-in — storage pool and profiles
   virtualisation.incus.preseed = {
@@ -22,22 +22,6 @@ _: {
           "limits.cpu" = "4";
           "limits.memory" = "4GB";
           "security.privileged" = "false";
-        };
-        devices = {
-          root = {
-            path = "/";
-            pool = "default";
-            type = "disk";
-            size = "50GB";
-          };
-        };
-      }
-      {
-        name = "dmz-vm";
-        description = "DMZ virtual machine profile";
-        config = {
-          "limits.cpu" = "4";
-          "limits.memory" = "4GB";
         };
         devices = {
           root = {

@@ -12,7 +12,6 @@ inline with "→".
 VM HOSTS (Countries)
 ├── erebonia          (GP / dynamic-compute host)
 │   ├── saint-arkh    (microVM) — Woodpecker CI server; build execution moves into k3s
-│   ├── trista        (Incus VM) — NixOS dev workstation; SSH over wg-ba in DMZ  → KubeVirt VM
 │   ├── k3s-server    (unused name) — retired proposal — k3s runs on erebonia itself
 │   ├── heimdallr     (reserved)
 │   ├── ordis         (reserved)

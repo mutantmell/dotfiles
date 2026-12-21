@@ -109,7 +109,6 @@
       vlanId = 100;
       gateway = "thebeyond";
       hosts = {
-        trista = 51; # NixOS workstation / dev environment, DMZ (erebonia Incus VM)
         langport = 41; # Reverse proxy (calvard)
       };
     };
@@ -135,7 +134,7 @@
     #
     # Dev-machine identity = static named SLOTS, dynamic occupancy. dev-1..dev-16
     # are 16 fixed registry hosts (→ mkUnboundLocalData → phantasma authoritative
-    # `dev-N.internal` DNS, the same path trista/saint-arkh use). They are NOT one
+    # `dev-N.internal` DNS, the same path saint-arkh uses). They are NOT one
     # machine each: the Phase D launcher assigns a *free* slot's IP/MAC to each
     # ephemeral KubeVirt dev VM at create time, so spinning machines up/down needs
     # no registry edit — the names are stable, the occupancy is dynamic. 16 ≈ max

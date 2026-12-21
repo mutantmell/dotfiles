@@ -70,7 +70,7 @@ in {
       ${phantasma.ipv4} phantasma phantasma.internal.mutantmell.net phantasma.internal
       ${phantasma.ipv6} phantasma.internal.mutantmell.net phantasma.internal
     ''
-    + net.mkExtraHosts ["messeldam" "basel" "langport" "oracion" "trista" "creil"];
+    + net.mkExtraHosts ["messeldam" "basel" "langport" "oracion" "creil"];
 
   common.internal-pki.enable = true;
 

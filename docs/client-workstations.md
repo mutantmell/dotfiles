@@ -2,7 +2,7 @@
 
 Angbar (laptop), kernviter (WSL) and arcus (Steam Deck) are client systems; host names and roles are listed in [hostnames](hostnames.md). The laptop/WSL installation sequences are historical, but Angbar’s VPN setup and remote acceptance remain unverified; the router peer declaration does not establish a working client. Keep hardware/WSL details in the active host modules and follow current Authelia SSH-certificate guidance rather than their Keycloak-era commands.
 
-Edith and trista remain Incus guests in this checkout. Incus image building uses the repository's disko integration; old disk-full recovery stories are not instructions to recreate a healthy guest. Back up state and identify the current backing disk/filesystem before any rescue operation. A move to persistent KubeVirt VMs remains proposed and must preserve their full mutable-workstation behavior. See [deferred decisions](design/deferred-decisions.md) and the workstation issues.
+Edith on Calvard is the only Incus guest declared in this checkout. Incus image building uses the repository's disko integration; old disk-full recovery stories are not instructions to recreate a healthy guest. Back up state and identify the current backing disk/filesystem before any rescue operation. A move to a persistent KubeVirt VM remains proposed and must preserve Edith’s mutable state and workflows. See [deferred decisions](design/deferred-decisions.md) and the workstation issues.
 
 Do not remove Incus modules, images, secrets or provisioning support until both workload and recovery consumers are retired. Guest identities remain independent of the intended substrate; operator private keys must not enter generated images or issue attachments.
 
@@ -10,10 +10,41 @@ Do not remove Incus modules, images, secrets or provisioning support until both 
 
 The persistent workstation migration follows the [selected ownership and private bootstrap contract](design/workstation-lifecycle.md), including explicitly enrolled in-guest Comin and old/new instance safeguards.
 
+## Retiring Trista on Erebonia
+
+The operator confirmed Trista has no users or data to preserve. Removing the
+declaration stops host reconciliation after deployment. Incus stores its own
+autostart setting and retains existing instances, images and profiles.
+
+1. On Erebonia, verify the local Incus remote and project. Check
+   `incus list --all-projects`, `incus info trista` and
+   `incus config show trista --expanded` privately. Confirm the VM, its
+   snapshots, disks, static mount and any external automation. Stop if the
+   target is ambiguous or resources are shared. If already absent, check
+   residual resources and skip instance commands.
+2. With the old ensure and update jobs idle, set
+   `incus config set trista boot.autostart=false`. Deploy the reviewed
+   Erebonia configuration and verify that `incus-ensure-instances.service`
+   and `incus-update-instances.service` are absent. Confirm autostart remains
+   disabled. Booting an older host generation can recreate or restart Trista.
+3. Stop the running VM with `incus stop trista`. Confirm it is stopped before
+   running `incus delete trista`. This discards the root disk and snapshots.
+   Check the `trista` image alias, image fingerprint, `dmz-vm` profile and
+   any custom volumes for other users before removing dedicated resources.
+   Preserve the shared storage pool, `dev` profile and VLAN infrastructure.
+4. Retire the dedicated `/var/lib/incus/.image-source-trista` marker and
+   `/persist/guests/trista/static` identity tree after checking mounts.
+   Account for operator-held SSH, age and enrollment keys and certificates.
+   Roll out updated DNS, host and trust records to their consumers before
+   reusing any address or identity.
+5. Verify the VM stays absent after host reconciliation or reboot and other
+   guests remain healthy. Record the deployed revision, checks and outstanding
+   items without secrets in [#259](https://forgejo.internal/mutantmell-net/dotfiles/issues/259).
+
 ## Incus guest recovery while Incus remains in service
 
 Use this only for a guest that cannot be repaired in place, on its actual parent
-(calvard for edith, erebonia for trista). Identify the backing disk/filesystem,
+(Calvard for Edith). Identify the backing disk/filesystem,
 current deployed configuration and all mutable state first. Recreating an instance
 loses its root disk, including homes, databases and logs. `/home` alone is not a
 complete backup. Preserve required additional state and verify restoration from

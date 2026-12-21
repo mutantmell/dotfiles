@@ -1,6 +1,6 @@
 # Proposed persistent workstation lifecycle
 
-Status: selected design for edith/trista migration; not implemented or live-accepted. The existing workstations remain Incus guests. These rules preserve the original migration's ownership and private bootstrap boundaries.
+The operator selected this design for Edith’s migration. Edith remains configured as an Incus VM pending implementation and live acceptance. These rules preserve the original migration's ownership and private bootstrap boundaries.
 
 ## Ownership
 
@@ -28,4 +28,4 @@ The [fleet release contract](fleet-delivery.md) applies only after explicit work
 
 Use the pinned updater's `machineId` safeguard and explicit pause/fencing controls during migration. A cloned disk must not cause the old Incus instance and new KubeVirt guest to converge as the same host unintentionally. Validate overlap in isolation; only one instance may use the production hostname/address/identity at a time. Keep the stopped Incus disk and operator deployment/recovery route until acceptance. The one-shot provisioner does not become another steady-state updater.
 
-Implementation and acceptance: [private provisioning](https://forgejo.internal/mutantmell-net/dotfiles/issues/255), [guest updates](https://forgejo.internal/mutantmell-net/dotfiles/issues/261), [edith cutover](https://forgejo.internal/mutantmell-net/dotfiles/issues/258), [trista cutover](https://forgejo.internal/mutantmell-net/dotfiles/issues/259).
+Implementation and acceptance: [private provisioning](https://forgejo.internal/mutantmell-net/dotfiles/issues/255), [guest updates](https://forgejo.internal/mutantmell-net/dotfiles/issues/261), [edith cutover](https://forgejo.internal/mutantmell-net/dotfiles/issues/258).
