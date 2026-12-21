@@ -178,20 +178,13 @@ shell_quote() {
   jq -rn --arg v "$1" '$v|@sh'
 }
 
-# Force the interactive OIDC token mint up front, with stderr VISIBLE. The
-# OIDC kubeconfig authenticates via an exec plugin (kubectl-oidc_login,
-# authcode-keyboard): when the cached token has lapsed it prints an Authelia
-# URL and waits on stdin for the pasted code. That prompt rides kubectl's
-# stderr, so any cluster call that suppresses stderr (e.g. cmd_list's
-# `get vm 2>/dev/null`) silently dead-hangs waiting for a code the operator
-# never sees. Run one cheap,
-# foreground, stderr-visible call here first, so an expired session surfaces
-# the prompt before the real work and every later call reuses the warm token.
-# `version` contacts the apiserver (which runs the exec plugin) but needs no
-# RBAC. Call it at the top of every cluster-touching command.
+# kubelogin prints the Authelia approval link on stderr and polls for approval
+# when the token expires. Run a foreground API call before commands that hide
+# stderr (e.g. cmd_list), so the operator sees the link. Later calls reuse the
+# cached token. `version` contacts the apiserver without requiring VM access.
 dm_login() {
   if ! kubectl version >/dev/null; then
-    echo "cluster OIDC login failed; complete the Authelia prompt and retry" >&2
+    echo "cluster OIDC login failed; retry and follow the Authelia link if prompted" >&2
     return 1
   fi
 }

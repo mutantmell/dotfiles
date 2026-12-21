@@ -332,6 +332,24 @@ or lifecycle tools onto the phone or into the agent container. Test reconnect
 and simultaneous attachment after image/key changes, and retain ordinary SSH
 as the fallback when UDP is unavailable.
 
+### Kubernetes login from the operator machine
+
+On the operator workstation, `dev-machine` selects the standalone
+`~/.kube/erebonia-oidc.yaml` kubeconfig automatically. You can also select it
+for direct `kubectl` use. When the cached token expires,
+the first cluster command prints an Authelia verification URL. Open it on a
+device that can reach Authelia, sign in, and approve only the request you started. The URL
+typically carries the code, so the approval page is prefilled. The command then
+continues after polling for the result. The dev-machine wrapper runs a visible
+login check first so these instructions do not get hidden by a command that
+suppresses stderr.
+
+Deploy the Authelia server configuration on messeldam before deploying the
+client configuration. The Kubernetes OIDC client allows both the device-code
+grant and its existing authorization-code grant with PKCE. If device approval
+fails, roll back the operator Home Manager profile to restore the previous
+`authcode-keyboard` flow. Token lifetimes and authorization policy are unchanged.
+
 ## Retired runtime and startup findings
 
 Current k3s runtime configuration declares runsc and runc-kvm; Kata is absent
@@ -345,4 +363,3 @@ dotfiles installation and normal logout, including two successful SSH attachment
 investigation. Agent forwarding is already disabled by the wrapper; that setting
 does not establish a fix. The Docker snapshotter advisory must be assessed against
 the intentional Podman runtime, and a successful first image pull is expected.
-An Authelia login-friction proposal still needs its own concrete scope.

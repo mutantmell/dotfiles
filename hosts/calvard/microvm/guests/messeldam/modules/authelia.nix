@@ -189,9 +189,10 @@ in {
               # the secret is still required, just carried in the body.
               token_endpoint_auth_method: client_secret_post
             # k3s API server, driven by `kubectl oidc-login` (int128 kubelogin).
-            # Public client + PKCE on a loopback redirect, exactly the step-ca
-            # native-app shape: kubelogin runs the auth-code flow locally and has
-            # no safe place to keep a confidential secret. claims_policy
+            # Public client + PKCE on a loopback redirect, with device-code
+            # authorization enabled for headless kubelogin sessions. Retaining
+            # authorization_code and PKCE keeps the prior client flow available
+            # for rollback. claims_policy
             # with_groups is load-bearing — the kube apiserver reads `groups`
             # from the ID Token (same as step-ca), and Authelia 4.39 omits it
             # there unless the policy copies it in; without it every OIDC login
@@ -208,7 +209,9 @@ in {
                 - "http://localhost:8000"
                 - "http://127.0.0.1:8000"
               scopes: [openid, profile, email, groups]
-              grant_types: [authorization_code]
+              grant_types:
+                - authorization_code
+                - "urn:ietf:params:oauth:grant-type:device_code"
               response_types: [code]
               token_endpoint_auth_method: none
               require_pkce: true
