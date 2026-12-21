@@ -158,7 +158,7 @@ in {
   };
 
   # ── Host firewall ──────────────────────────────────────────────────────────
-  # erebonia uses the nftables firewall backend (incus enables it). The CNI
+  # The common firewall module enables nftables on Erebonia. The CNI
   # interfaces must be trusted so pod→host traffic (pods reaching the apiserver
   # ClusterIP, cluster DNS, etc.) bypasses the default-drop input policy.
   # `extraInputRules` is a `lines` option and merges (concatenates) with the

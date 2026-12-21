@@ -65,11 +65,6 @@ in {
       netdevConfig.Name = "uplink.51";
       vlanConfig.Id = 51;
     };
-    netdevs."20-uplink.100" = {
-      netdevConfig.Kind = "vlan";
-      netdevConfig.Name = "uplink.100";
-      vlanConfig.Id = 100;
-    };
     networks."20-uplink" = {
       matchConfig.Name = "uplink";
       networkConfig.DHCP = "no";
@@ -78,7 +73,6 @@ in {
         "uplink.11"
         "uplink.50"
         "uplink.51"
-        "uplink.100"
       ];
     };
     # VLAN 11 is the host's management network. Keep the management IP directly
@@ -115,7 +109,7 @@ in {
     };
     # VLAN 51 is macvtap, not bridged: uplink.51 is the standalone carrier the
     # KubeVirt macvtap-cni device plugin parents its devices on (k3s/multus.nix),
-    # mirroring uplink.50/uplink.100. NOT enslaved to a bridge — a host bridge
+    # mirroring uplink.50. NOT enslaved to a bridge — a host bridge
     # here would re-introduce the br_netfilter drop of routed-in VLAN-51 traffic
     # (the whole reason br51 was retired; see the macvtap cutover note).
     networks."20-uplink.51" = {
@@ -126,17 +120,6 @@ in {
     # macvtap interfaces for VLAN 50 guests: no host-side IP, just carrier
     networks."20-vm50-macvtap" = {
       matchConfig.Name = "vm-50-*";
-      networkConfig.DHCP = "no";
-      networkConfig.LinkLocalAddressing = "no";
-    };
-    networks."20-uplink.100" = {
-      matchConfig.Name = "uplink.100";
-      networkConfig.DHCP = "no";
-      networkConfig.LinkLocalAddressing = "no";
-    };
-    # macvtap interfaces for VLAN 100 guests: no host-side IP, just carrier
-    networks."20-vm100-macvtap" = {
-      matchConfig.Name = "vm-100-*";
       networkConfig.DHCP = "no";
       networkConfig.LinkLocalAddressing = "no";
     };

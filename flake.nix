@@ -356,7 +356,6 @@
           disko.nixosModules.disko
           microvm.nixosModules.host
           home-manager.nixosModules.home-manager
-          self.nixosModules.incus
           ./hosts/erebonia
         ];
       };

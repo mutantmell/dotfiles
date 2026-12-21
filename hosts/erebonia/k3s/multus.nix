@@ -20,7 +20,7 @@
   # rule, inside br_netfilter itself. Proven by elimination (link route, rp_filter,
   # bridge IP, notrack all fail; only `bridge-nf-call-iptables=0` or not-a-bridge
   # works). macvtap is not a Linux bridge, so it never enters br_netfilter; it also
-  # matches the macvtap pattern erebonia already uses for VLAN 50/100 guests, and
+  # matches the macvtap pattern Erebonia uses on VLAN 50, and
   # gives host↔guest isolation. See
   # docs/network/workload-isolation.md.
   #

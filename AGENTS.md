@@ -159,7 +159,7 @@ Primary hosts:
 
 - `thebeyond` - router, microVM host, impermanence, disko.
 - `liberl` - NAS, ZFS/NFS, microVM host.
-- `erebonia` - VM host for Incus/microVM/KubeVirt work.
+- `erebonia` - microVM and KubeVirt host running k3s.
 
 ## Testing Patterns
 

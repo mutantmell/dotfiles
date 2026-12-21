@@ -10,36 +10,54 @@ Do not remove Incus modules, images, secrets or provisioning support until both 
 
 The persistent workstation migration follows the [selected ownership and private bootstrap contract](design/workstation-lifecycle.md), including explicitly enrolled in-guest Comin and old/new instance safeguards.
 
-## Retiring Trista on Erebonia
+## Retiring Trista and Incus on Erebonia
 
-The operator confirmed Trista has no users or data to preserve. Removing the
-declaration stops host reconciliation after deployment. Incus stores its own
-autostart setting and retains existing instances, images and profiles.
+Trista has no users or data to preserve. The final Erebonia configuration
+removes the Incus daemon, CLI, persistence and unused DMZ carrier. **Complete
+live inventory and cleanup before deploying that configuration.** A rebuild
+alone leaves persistent data behind. Keep a working management console and
+record the current host generation and network baseline.
 
-1. On Erebonia, verify the local Incus remote and project. Check
-   `incus list --all-projects`, `incus info trista` and
-   `incus config show trista --expanded` privately. Confirm the VM, its
-   snapshots, disks, static mount and any external automation. Stop if the
-   target is ambiguous or resources are shared. If already absent, check
-   residual resources and skip instance commands.
-2. With the old ensure and update jobs idle, set
-   `incus config set trista boot.autostart=false`. Deploy the reviewed
-   Erebonia configuration and verify that `incus-ensure-instances.service`
-   and `incus-update-instances.service` are absent. Confirm autostart remains
-   disabled. Booting an older host generation can recreate or restart Trista.
-3. Stop the running VM with `incus stop trista`. Confirm it is stopped before
-   running `incus delete trista`. This discards the root disk and snapshots.
-   Check the `trista` image alias, image fingerprint, `dmz-vm` profile and
-   any custom volumes for other users before removing dedicated resources.
-   Preserve the shared storage pool, `dev` profile and VLAN infrastructure.
-4. Retire the dedicated `/var/lib/incus/.image-source-trista` marker and
-   `/persist/guests/trista/static` identity tree after checking mounts.
-   Account for operator-held SSH, age and enrollment keys and certificates.
-   Roll out updated DNS, host and trust records to their consumers before
-   reusing any address or identity.
-5. Verify the VM stays absent after host reconciliation or reboot and other
-   guests remain healthy. Record the deployed revision, checks and outstanding
-   items without secrets in [#259](https://forgejo.internal/mutantmell-net/dotfiles/issues/259).
+1. **Inventory.** On Erebonia verify the local remote, run
+   `incus project list` and `incus list --all-projects`, and inspect each
+   project's stopped and running guests, profiles, images, snapshots,
+   storage pools, volumes, networks and trust entries. Check external jobs,
+   exports, recovery users and consumers of `uplink.100`. Inspect
+   `incus info trista` and `incus config show trista --expanded` privately
+   in the confirmed project. Stop if any other consumer depends on Incus,
+   its storage or that carrier. Record exceptions in
+   [#291](https://forgejo.internal/mutantmell-net/dotfiles/issues/291).
+2. **Fence the guest.** During the maintenance window, prevent older
+   generations or automation from starting the guest. The
+   [staging revision](https://forgejo.internal/cc/dotfiles/src/commit/08ce4ff7092cbcb8da5ddb91ee39759d24664095)
+   retains Incus and its persistence without managed guests. Review its
+   base against the deployed revision and apply the staging change to
+   Erebonia. Verify `incus-ensure-instances.service` and
+   `incus-update-instances.service` are gone. In the confirmed project set
+   `incus config set trista boot.autostart=false` and verify the setting.
+   An older host generation can recreate or restart Trista.
+3. **Clean up with Incus available.** Stop the running VM with
+   `incus stop trista`. Confirm it is stopped before `incus delete trista`,
+   which discards the root disk and snapshots. Skip instance commands if
+   already absent. Inspect the `trista` image alias, profiles (`dmz-vm`,
+   `dev`), custom volumes and Btrfs pool for shared or recovery use. Remove
+   only verified unused resources through Incus, working from consumers
+   back to storage. Account for trust entries, operator-held SSH, age and
+   enrollment keys and certificates. Verify all projects are clear.
+4. **Remove the host integration.** Stop the Incus socket and daemon.
+   Inspect mounts and Btrfs subvolumes before disposing of dedicated state
+   under `/persist/var/lib/incus` (including `.image-source-trista`) and
+   `/persist/guests/trista/static`. Preserve unrelated persistent data,
+   including `/persist/k3s` and microVM state. Deploy the final Erebonia
+   revision. Roll out DNS, host and trust changes to affected consumers
+   before reusing the address or identity.
+5. **Verify after reboot.** Confirm no Incus units, sockets, persistence
+   mounts or Trista resources remain and `uplink.100` is absent. Verify
+   management SSH, nftables policy, k3s API access and pod networking,
+   Saint-Arkh on VLAN 50, KubeVirt on VLAN 51 and NFS access. Check bridge
+   filtering against the k3s baseline now that Incus sysctls are gone.
+   Record deployed revisions, credential disposition and results without
+   secrets in [#259](https://forgejo.internal/mutantmell-net/dotfiles/issues/259).
 
 ## Incus guest recovery while Incus remains in service
 

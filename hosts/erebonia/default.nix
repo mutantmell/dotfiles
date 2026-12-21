@@ -13,7 +13,6 @@
     })
     ./sops.nix
     ./microvm
-    ./incus
     ./k3s
   ];
 
