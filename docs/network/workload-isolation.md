@@ -76,8 +76,8 @@ adding peers. Calvard has no address on this VLAN. Use routed access from
 authorized networks. Management stays on `br11`.
 
 1. Before deployment, run
-   `nix eval .#nixosConfigurations.calvard.config --apply "$(cat tests/lib/calvard-vlan100.nix)"`
-   and the Calvard host check. In an approved window, verify independent
+   `./scripts/run-checks.sh calvard-vlan100 host-eval-calvard`.
+   In an approved window, verify independent
    console access and a bootable previous generation with the old Langport
    runner. Record the current generation, bridge members (`bridge link show master br100`),
    guest addresses, routed service probes and monitoring baseline. Stop if
