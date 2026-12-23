@@ -31,10 +31,12 @@
   microvm.mem = 2048;
   microvm.vcpu = 2;
   microvm.interfaces = [
-    ((import ../../../carriers.nix).interface 50
-      // {
-        id = "vm-50-creil";
-        mac = "5E:64:00:35:00:01";
-      })
+    {
+      type = "macvtap";
+      macvtap.link = "enp88s0.50";
+      macvtap.mode = "bridge";
+      id = "vm-50-creil";
+      mac = "5E:64:00:35:00:01";
+    }
   ];
 }

@@ -15,7 +15,8 @@ in {
 
   incus-guest = {
     profile = "dev";
-    inherit ((import ../../../carriers.nix).edith) parent nictype;
+    parent = "enp88s0.21";
+    nictype = "macvlan";
     limits.memory = "16GB";
     limits.disk = "100GB";
   };

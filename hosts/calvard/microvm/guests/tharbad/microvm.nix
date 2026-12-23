@@ -37,10 +37,12 @@
 
   microvm.vcpu = 2;
   microvm.interfaces = [
-    ((import ../../../carriers.nix).interface 11
-      // {
-        id = "vm-11-tharbad";
-        mac = "5E:A2:E4:CB:05:DA";
-      })
+    {
+      type = "macvtap";
+      macvtap.link = "enp88s0.11";
+      macvtap.mode = "bridge";
+      id = "vm-11-tharbad";
+      mac = "5E:A2:E4:CB:05:DA";
+    }
   ];
 }

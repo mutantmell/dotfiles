@@ -1,7 +1,7 @@
 {
   # Wait for the lower device before Incus restores autostart VMs.
   systemd.services.incus = let
-    device = "sys-subsystem-net-devices-${(import ../carriers.nix).edith.parent}.device";
+    device = "sys-subsystem-net-devices-enp88s0.21.device";
   in {
     after = [device];
     requires = [device];
