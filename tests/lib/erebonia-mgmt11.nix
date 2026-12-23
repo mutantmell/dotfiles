@@ -16,6 +16,7 @@ in
   assert parent.matchConfig.Name == "uplink.11";
   assert parent.macvlan == ["mgmt11"];
   assert !(parent.networkConfig ? Address) && !(parent.networkConfig ? Bridge);
+  assert parent.addresses == [];
   assert parent.networkConfig.DHCP == "no" && parent.networkConfig.LinkLocalAddressing == "no";
   assert !parent.networkConfig.IPv6AcceptRA && parent.routes == [];
   assert child.netdevConfig.Name == "mgmt11" && child.netdevConfig.Kind == "macvlan";
