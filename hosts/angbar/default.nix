@@ -12,12 +12,24 @@
   networking.hostName = "angbar";
 
   # Boot
-  boot.loader.systemd-boot.enable = true;
+  boot.loader.systemd-boot = {
+    enable = true;
+    configurationLimit = 10;
+  };
   boot.loader.efi.canTouchEfiVariables = true;
   boot.kernelParams = ["mem_sleep_default=deep"]; # reliable S3 sleep on Gen 7
 
   # Networking
-  networking.networkmanager.enable = true;
+  networking.networkmanager = {
+    enable = true;
+    dns = "systemd-resolved";
+  };
+  services.resolved.enable = true;
+  services.tailscale = {
+    enable = true;
+    useRoutingFeatures = "client";
+    extraSetFlags = ["--accept-routes" "--accept-dns"];
+  };
 
   # Locale
   time.timeZone = "America/New_York";
@@ -28,6 +40,13 @@
     experimental-features = ["nix-command" "flakes"];
     trusted-users = ["root" "@wheel"];
   };
+
+  nix.gc = {
+    automatic = true;
+    dates = "weekly";
+    options = "--delete-older-than 30d";
+  };
+  nix.optimise.automatic = true;
 
   # User
   users.users.mutantmell = {
@@ -41,7 +60,7 @@
     useGlobalPkgs = true;
     useUserPackages = true;
     users.root = {
-      home.stateVersion = "25.11";
+      home.stateVersion = "26.11";
       programs.git = {
         enable = true;
         settings = {
@@ -69,6 +88,15 @@
     };
   };
 
+  services.gnome.gnome-keyring.enable = true;
+  security.pam.services.greetd.enableGnomeKeyring = true;
+
+  zramSwap = {
+    enable = true;
+    memoryPercent = 50;
+    algorithm = "zstd";
+  };
+
   # Power management
   services.thermald.enable = true;
   services.tlp = {
@@ -80,6 +108,7 @@
   };
 
   # Audio
+  security.rtkit.enable = true;
   services.pipewire = {
     enable = true;
     alsa.enable = true;
@@ -88,6 +117,7 @@
 
   # Bluetooth
   hardware.bluetooth.enable = true;
+  services.blueman.enable = true;
 
   # Firmware updates
   services.fwupd.enable = true;
@@ -99,5 +129,5 @@
   environment.systemPackages = [pkgs.eternal-terminal pkgs.home-manager];
   environment.variables.ET_NO_TELEMETRY = "1";
 
-  system.stateVersion = "25.11";
+  system.stateVersion = "26.11";
 }

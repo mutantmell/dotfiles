@@ -426,6 +426,8 @@
             user = "mutantmell";
             langs = ["agda" "rust"];
             is-graphical = true;
+            stateVersion = "26.11";
+            extraModules = [./home/hosts/angbar.nix];
           })
         ];
       };
@@ -470,6 +472,11 @@
         formatting = treefmtEval.${system}.config.build.check self;
       }
       // (nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+        # The host evaluation excludes Angbar's standalone user profile.
+        home-eval-angbar =
+          builtins.seq self.homeConfigurations."mutantmell@angbar".activationPackage.drvPath
+          (pkgs.runCommand "home-eval-angbar" {} "touch $out");
+
         perses-dashboards =
           pkgs.runCommand "perses-dashboards-lint" {
             nativeBuildInputs = [pkgs.perses pkgs.gnutar pkgs.gzip];

@@ -5,6 +5,7 @@
   is-wsl ? false,
   is-graphical ? false,
   home ? null,
+  stateVersion ? "25.11",
   extraPackages ? [],
   extraModules ? [],
 }: {
@@ -23,7 +24,7 @@
       else if is-darwin
       then "/Users/${user}"
       else "/home/${user}";
-    stateVersion = "25.11";
+    inherit stateVersion;
     packages = extraPackages;
   };
 

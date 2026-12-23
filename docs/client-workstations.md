@@ -1,14 +1,58 @@
 # Managed clients and existing workstation substrates
 
-Angbar (laptop), kernviter (WSL) and arcus (Steam Deck) are client systems; host names and roles are listed in [hostnames](hostnames.md). The laptop/WSL installation sequences are historical, but Angbar’s VPN setup and remote acceptance remain unverified; the router peer declaration does not establish a working client. Keep hardware/WSL details in the active host modules and follow current Authelia SSH-certificate guidance rather than their Keycloak-era commands.
+Angbar (laptop), kernviter (WSL) and arcus (Steam Deck) are client systems; host names and roles are listed in [hostnames](hostnames.md). Follow current Authelia SSH-certificate guidance for operator access.
 
 Edith on Calvard is the only Incus guest declared in this checkout. Incus image building uses the repository's disko integration; old disk-full recovery stories are not instructions to recreate a healthy guest. Back up state and identify the current backing disk/filesystem before any rescue operation. A move to a persistent KubeVirt VM remains proposed and must preserve Edith’s mutable state and workflows. See [deferred decisions](design/deferred-decisions.md) and the workstation issues.
 
 Do not remove Incus modules, images, secrets or provisioning support until both workload and recovery consumers are retired. Guest identities remain independent of the intended substrate; operator private keys must not enter generated images or issue attachments.
 
-[Angbar VPN acceptance](https://forgejo.internal/mutantmell-net/dotfiles/issues/237) first inventories any existing operator-managed NetworkManager profile, then verifies or completes offsite routing/DNS/reconnect behavior. Keep the current manual client if it already meets the intended contract; record its recovery procedure rather than claiming the absence of Nix settings proves it is unused.
-
 The persistent workstation migration follows the [selected ownership and private bootstrap contract](design/workstation-lifecycle.md), including explicitly enrolled in-guest Comin and old/new instance safeguards.
+
+## Updating Angbar
+
+Use a local session and keep a working boot generation available. Check
+`df -h /boot` before rebuilding. Inventory any manual VPN profiles with
+`nmcli connection show` and disable auto-connect on the old homelab
+WireGuard profile if present. Disconnect that profile before testing.
+[The WireGuard plan](https://forgejo.internal/mutantmell-net/dotfiles/issues/237)
+was superseded by the [Arteria Tailscale pilot](network/workload-isolation.md#arteria-operator-tailscale-pilot).
+
+Run both activations from the same checkout as `mutantmell`. Close Firefox
+first. The standalone user profile creates a fresh Firefox profile under
+`~/.config/mozilla/firefox`. Leave any old `~/.mozilla/firefox` data in place.
+If files already exist at the new location, back them up before activation.
+
+```bash
+sudo nixos-rebuild switch --flake .#angbar
+home-manager switch --flake '.#mutantmell@angbar'
+```
+
+Reboot and sign in through greetd. The screen locks after 10 minutes idle
+and powers off after 15 minutes. Print copies a selected region to the
+clipboard. Verify unlocking, lid suspend and resume, audio, notifications
+and credential storage. Firefox installs uBlock Origin from Mozilla Add-ons
+when online.
+
+For first enrollment, run `sudo tailscale up --accept-routes --accept-dns`
+and authenticate as the operator. Confirm route approval, grants and the
+restricted DNS domains in the pilot guide. Test from outside the lab.
+
+```bash
+tailscale status
+tailscale ping arteria
+resolvectl query edith.internal
+ssh edith.internal
+```
+
+Check internal HTTPS in Firefox and Eternal Terminal access to Edith. Run
+the pilot's dual-stack and denied-access checks. Repeat after suspend and
+a network change. Run `sudo tailscale down` and verify ordinary DNS and
+internet access still work. Reconnect with `sudo tailscale up`. Retire the
+old manual profile only after confirming access and recovery.
+
+If activation fails, use a previous boot generation for the system and
+`home-manager generations` to find the previous user generation. Run its
+`activate` script as `mutantmell` to restore the user configuration.
 
 ## Retiring Trista and Incus on Erebonia
 
