@@ -73,7 +73,7 @@ Langport is the only registered DMZ guest. Its private macvtap
 `vm-100-langport` on `enp88s0.100` keeps its MAC and static addresses and
 blocks direct communication with local macvtap siblings. Reassess before
 adding peers. Calvard has no address on this VLAN. Use routed access from
-authorized networks. Management stays on `br11`.
+authorized networks. Management stays on `br11` until VLAN 11 migrates.
 
 1. Before deployment, run
    `./scripts/run-checks.sh calvard-vlan100 host-eval-calvard`.
@@ -100,6 +100,57 @@ authorized networks. Management stays on `br11`.
    restore it as the boot default and check `br100` membership, Langport's
    TAP and the same service probes. Keep guest data intact. Record the
    deployed revision, results and any rollback in #231 before proceeding.
+
+## Calvard staged carrier migration
+
+[The shared selector](../../hosts/calvard/carriers.nix) controls Calvard,
+its microVM runners and Edith's Incus NIC together. The checked-in list
+`[50 21 11]` selects all three. For the staged rollout in #231, prepare
+reviewed generations with `[50]`, then `[50 21]`, then `[50 21 11]`.
+An empty list restores the three bridges. VLAN 100 remains migrated.
+Use the combined generation directly only after separate operator approval
+and a successful rollback rehearsal. Keep firewall changes and k3s separate.
+
+1. Run `./scripts/run-checks.sh calvard-carriers calvard-vlan100 calvard-incus-nic host-eval-calvard`
+   on each selected revision. Verify independent console access, a tested
+   previous generation and enough downtime for all guests. Record the
+   generation, bridge members, MACs, addresses, routes, DNS, SSH sources,
+   application, monitoring and storage baselines. Stop for unknown bridge
+   consumers. Check switch MAC limits, bindings and uniqueness of Calvard's
+   new management MAC `5E:0B:11:1E:00:01`. Review #316 before VLAN 11.
+   Bridge mode permits local siblings to communicate without the gateway.
+2. Stage with `nixos-rebuild boot --flake .#calvard` and verify the chosen
+   generation. Avoid live switching because an old bridge can retain a
+   parent. For VLAN 21, save `incus config show edith` securely and record
+   the effective guest MAC. Confirm a local eth0 device and boot autostart.
+   From the independent console stop Edith cleanly. While stopped, run
+   `incus config device set edith eth0 nictype=macvlan parent=enp88s0.21`.
+   Check the device and MAC before rebooting. If preparation fails, restore
+   the old NIC and boot default before resuming service. Incus persists this
+   change independently of the NixOS generation.
+3. Reboot from console. Inspect `networkctl`, `ip -d link`, `ip address`
+   and failed units. Each migrated enp88s0.VLAN must have no bridge master
+   or addresses, including link-local. Confirm the old bridges are gone and
+   MACs unchanged on guests. Confirm microvm-macvtap-interfaces@GUEST and
+   microvm@GUEST startup and check the following paths in both families.
+
+   | VLAN | Live checks |
+   | --- | --- |
+   | 50 | Creil and Oracion on bridge-mode macvtap, same-zone traffic, Forgejo and media HTTPS, certificate issuance and storage |
+   | 21 | Edith boots on macvlan with its static addresses, routed SSH to Calvard, Liberl and Erebonia, independent client access and recovery |
+   | 11 | mgmt11 on enp88s0.11, static addresses, RA default, privacy addressing, internal routes and DNS, fresh independent SSH, Basel issuance, Messeldam login, Tharbad metrics and logs |
+
+   Repeat authorized and denied probes including sibling paths, Langport
+   and unchanged VLANs. Before k3s, rehearse VLAN 21 with a disposable
+   peer and verify Incus and Multus coexistence and bridge filtering as
+   specified in #231. Record revisions and evidence before proceeding.
+4. For rollback across VLAN 21, stop Edith and restore
+   `incus config device set edith eth0 nictype=bridged parent=br21`.
+   If Incus is unavailable, boot the previous generation from console and
+   restore the NIC there before starting Edith. Verify the saved MAC,
+   bridge membership and guest health. Restore the previous boot default,
+   reboot and repeat management, service and access checks. Check gateway
+   ARP and NDP caches after either management MAC change. Preserve guest data.
 
 ## Erebonia VLAN 11 management cutover
 

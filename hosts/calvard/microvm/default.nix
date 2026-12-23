@@ -3,6 +3,8 @@
   pkgs,
   ...
 }: let
+  inherit (import ../carriers.nix) migrated management;
+  inherit (pkgs.lib) mkIf;
   net = pkgs.mmell.lib.data.network;
   inherit (net.forHost "calvard") host zone;
 in {
@@ -25,20 +27,24 @@ in {
       after = ["microvm@messeldam.service"];
       wants = ["microvm@messeldam.service"];
     };
+    setup = vlan: let
+      device = "sys-subsystem-net-devices-enp88s0.${toString vlan}.device";
+    in {
+      overrideStrategy = "asDropin";
+      wants = ["systemd-networkd.service"];
+      requires = [device];
+      after = ["systemd-networkd.service" device];
+    };
   in {
     "microvm@messeldam" = afterBasel;
     "microvm@creil" = afterBasel;
     "microvm@oracion" = afterBasel;
-    # Only Langport needs this VLAN. Keep the template's setup and teardown.
-    "microvm-macvtap-interfaces@langport" = {
-      overrideStrategy = "asDropin";
-      wants = ["systemd-networkd.service"];
-      requires = ["sys-subsystem-net-devices-enp88s0.100.device"];
-      after = [
-        "systemd-networkd.service"
-        "sys-subsystem-net-devices-enp88s0.100.device"
-      ];
-    };
+    "microvm-macvtap-interfaces@langport" = setup 100;
+    "microvm-macvtap-interfaces@creil" = mkIf (migrated 50) (setup 50);
+    "microvm-macvtap-interfaces@oracion" = mkIf (migrated 50) (setup 50);
+    "microvm-macvtap-interfaces@basel" = mkIf (migrated 11) (setup 11);
+    "microvm-macvtap-interfaces@messeldam" = mkIf (migrated 11) (setup 11);
+    "microvm-macvtap-interfaces@tharbad" = mkIf (migrated 11) (setup 11);
     "microvm@langport" = mkMerge [afterBasel afterMesseldam];
     "microvm@tharbad" = mkMerge [afterBasel afterMesseldam];
   };
@@ -75,20 +81,29 @@ in {
     })
   ];
 
-  systemd.network = {
+  systemd.network = let
+    carrier = names: {
+      matchConfig.Name = names;
+      networkConfig = {
+        DHCP = "no";
+        LinkLocalAddressing = "no";
+        IPv6AcceptRA = false;
+      };
+    };
+  in {
     enable = true;
     # vINFRA (VLAN 11) — messeldam, basel, tharbad
-    netdevs."20-br11" = {
+    netdevs."20-br11" = mkIf (! migrated 11) {
       netdevConfig.Kind = "bridge";
       netdevConfig.Name = "br11";
     };
     # vLAB (VLAN 21) — edith
-    netdevs."20-br21" = {
+    netdevs."20-br21" = mkIf (! migrated 21) {
       netdevConfig.Kind = "bridge";
       netdevConfig.Name = "br21";
     };
     # vAPP (VLAN 50) — oracion
-    netdevs."20-br50" = {
+    netdevs."20-br50" = mkIf (! migrated 50) {
       netdevConfig.Kind = "bridge";
       netdevConfig.Name = "br50";
     };
@@ -123,17 +138,27 @@ in {
         "enp88s0.100"
       ];
     };
-    # Bridge enp88s0.11 and all vm-11-* tap interfaces into br11
-    networks."20-vm11-bridge" = {
+    netdevs."20-mgmt11" = mkIf (migrated 11) {
+      netdevConfig = {
+        Name = "mgmt11";
+        Kind = "macvlan";
+        MACAddress = "5E:0B:11:1E:00:01";
+      };
+      macvlanConfig.Mode = "bridge";
+    };
+    networks."20-parent11" = mkIf (migrated 11) ((carrier ["enp88s0.11"]) // {macvlan = ["mgmt11"];});
+    networks."20-vm11-macvtap" = mkIf (migrated 11) (carrier ["vm-11-*"]);
+    networks."20-parent21" = mkIf (migrated 21) (carrier ["enp88s0.21"]);
+    networks."20-vm50-macvtap" = mkIf (migrated 50) (carrier ["enp88s0.50" "vm-50-*"]);
+    networks."20-vm11-bridge" = mkIf (! migrated 11) {
       matchConfig.Name = ["enp88s0.11" "vm-11-*"];
       networkConfig.Bridge = "br11";
       networkConfig.DHCP = "no";
       networkConfig.LinkLocalAddressing = "no";
       networkConfig.IPv6PrivacyExtensions = "kernel";
     };
-    # Host IP on br11 (vINFRA management)
-    networks."20-br11" = {
-      matchConfig.Name = "br11";
+    networks."20-${management}" = {
+      matchConfig.Name = management;
       networkConfig.DHCP = "no";
       networkConfig.IPv6AcceptRA = true;
       networkConfig.IPv6PrivacyExtensions = "yes";
@@ -149,14 +174,14 @@ in {
         }
       ];
     };
-    networks."20-vm21-bridge" = {
+    networks."20-vm21-bridge" = mkIf (! migrated 21) {
       matchConfig.Name = ["enp88s0.21"];
       networkConfig.Bridge = "br21";
       networkConfig.DHCP = "no";
       networkConfig.LinkLocalAddressing = "no";
       networkConfig.IPv6PrivacyExtensions = "kernel";
     };
-    networks."20-vm50-bridge" = {
+    networks."20-vm50-bridge" = mkIf (! migrated 50) {
       matchConfig.Name = ["enp88s0.50" "vm-50-*"];
       networkConfig.Bridge = "br50";
       networkConfig.DHCP = "no";
@@ -170,13 +195,13 @@ in {
       networkConfig.LinkLocalAddressing = "no";
       networkConfig.IPv6PrivacyExtensions = "kernel";
     };
-    networks."20-br21" = {
+    networks."20-br21" = mkIf (! migrated 21) {
       matchConfig.Name = "br21";
       networkConfig.DHCP = "no";
       networkConfig.LinkLocalAddressing = "no";
       networkConfig.IPv6PrivacyExtensions = "kernel";
     };
-    networks."20-br50" = {
+    networks."20-br50" = mkIf (! migrated 50) {
       matchConfig.Name = "br50";
       networkConfig.DHCP = "no";
       networkConfig.LinkLocalAddressing = "no";

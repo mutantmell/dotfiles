@@ -31,10 +31,10 @@
   microvm.mem = 512;
   microvm.vcpu = 1;
   microvm.interfaces = [
-    {
-      type = "tap";
-      id = "vm-11-basel";
-      mac = "5E:0B:11:07:00:01";
-    }
+    ((import ../../../carriers.nix).interface 11
+      // {
+        id = "vm-11-basel";
+        mac = "5E:0B:11:07:00:01";
+      })
   ];
 }

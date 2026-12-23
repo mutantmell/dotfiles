@@ -18,6 +18,11 @@ let
 in
   (import ./router6.nix {inherit pkgs lib;})
   // lib.optionalAttrs (pkgs.stdenv.hostPlatform.isLinux && nixosConfigurations ? calvard) {
+    calvard-incus-nic = import ./modules/calvard-incus-nic.nix {inherit pkgs;};
+    calvard-carriers = import ./lib/calvard-carriers.nix {
+      inherit pkgs;
+      inherit (nixosConfigurations.calvard) config;
+    };
     calvard-vlan100 = import ./lib/calvard-vlan100.nix {
       inherit pkgs;
       inherit (nixosConfigurations.calvard) config;

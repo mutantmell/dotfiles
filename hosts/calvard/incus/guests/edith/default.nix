@@ -15,7 +15,7 @@ in {
 
   incus-guest = {
     profile = "dev";
-    parent = "br21";
+    inherit ((import ../../../carriers.nix).edith) parent nictype;
     limits.memory = "16GB";
     limits.disk = "100GB";
   };

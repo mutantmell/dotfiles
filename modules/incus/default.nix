@@ -109,8 +109,7 @@ let
         CURRENT_NICTYPE=$(${pkgs.incus}/bin/incus config device get "$INSTANCE" eth0 nictype 2>/dev/null || true)
         if [ "$CURRENT_PARENT" != "${guestCfg.parent}" ] || [ "$CURRENT_NICTYPE" != "${guestCfg.nictype}" ]; then
           echo "Updating $INSTANCE eth0: $CURRENT_NICTYPE:$CURRENT_PARENT -> ${guestCfg.nictype}:${guestCfg.parent}"
-          ${pkgs.incus}/bin/incus config device set "$INSTANCE" eth0 nictype=${guestCfg.nictype}
-          ${pkgs.incus}/bin/incus config device set "$INSTANCE" eth0 parent "${guestCfg.parent}"
+          ${pkgs.incus}/bin/incus config device set "$INSTANCE" eth0 nictype=${guestCfg.nictype} parent="${guestCfg.parent}"
         fi
       ''}
 
