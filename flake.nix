@@ -463,7 +463,11 @@
     checks = forAllSystems ({
       system,
       pkgs,
-    }:
+    }: let
+      # Force evaluation without making CI build the system or user environment.
+      evalCheck = name: drv:
+        builtins.seq drv.drvPath (pkgs.writeText name "ok\n");
+    in
       (import ./tests {
         inherit pkgs;
         inherit (pkgs) lib;
@@ -473,9 +477,7 @@
       }
       // (nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
         # The host evaluation excludes Angbar's standalone user profile.
-        home-eval-angbar =
-          builtins.seq self.homeConfigurations."mutantmell@angbar".activationPackage.drvPath
-          (pkgs.runCommand "home-eval-angbar" {} "touch $out");
+        home-eval-angbar = evalCheck "home-eval-angbar" self.homeConfigurations."mutantmell@angbar".activationPackage;
 
         perses-dashboards =
           pkgs.runCommand "perses-dashboards-lint" {
@@ -492,21 +494,10 @@
             touch $out
           '';
       })
-      # Host config eval checks — catch broken configs before deploy
-      // (let
-        mkHostCheck = name: let
-          # Force full evaluation of the NixOS toplevel derivation.
-          # builtins.seq evaluates the first arg (forcing any eval errors)
-          # but doesn't add it as a build dependency of the runCommand.
-          inherit (self.nixosConfigurations.${name}.config.system.build) toplevel;
+      // (nixpkgs.lib.mapAttrs' (name: host: let
+          check = "host-eval-${name}";
         in
-          builtins.seq toplevel.drvPath
-          (pkgs.runCommand "host-eval-${name}" {} ''
-            echo "Host ${name} config evaluated successfully"
-            echo ok > $out
-          '');
-      in
-        nixpkgs.lib.mapAttrs' (name: _: nixpkgs.lib.nameValuePair "host-eval-${name}" (mkHostCheck name))
+          nixpkgs.lib.nameValuePair check (evalCheck check host.config.system.build.toplevel))
         self.nixosConfigurations));
   };
 }
