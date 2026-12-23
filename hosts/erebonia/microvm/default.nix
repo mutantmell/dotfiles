@@ -47,7 +47,9 @@ in {
   systemd.network = {
     enable = true;
     links."01-uplink" = {
+      # Only rename the physical NIC, never stacked Ethernet devices.
       matchConfig.Type = "ether";
+      matchConfig.Kind = "!*";
       linkConfig.Name = "uplink";
     };
     netdevs."20-uplink.11" = {
@@ -75,11 +77,24 @@ in {
         "uplink.51"
       ];
     };
-    # VLAN 11 is the host's management network. Keep the management IP directly
-    # on the VLAN subinterface; guests should use separate macvtap/macvlan
-    # children, not a shared Linux bridge.
+    # Keep the parent unnumbered. Bridge-mode siblings can reach management
+    # without putting guest traffic through a host Linux bridge.
     networks."20-uplink.11" = {
       matchConfig.Name = "uplink.11";
+      networkConfig.DHCP = "no";
+      networkConfig.LinkLocalAddressing = "no";
+      networkConfig.IPv6AcceptRA = false;
+      macvlan = ["mgmt11"];
+    };
+    netdevs."20-mgmt11" = {
+      netdevConfig.Kind = "macvlan";
+      netdevConfig.Name = "mgmt11";
+      # Local unicast, VLAN 11 and Erebonia host ID 31.
+      netdevConfig.MACAddress = "5E:0B:11:1F:00:01";
+      macvlanConfig.Mode = "bridge";
+    };
+    networks."20-mgmt11" = {
+      matchConfig.Name = "mgmt11";
       networkConfig.DHCP = "no";
       networkConfig.IPv6AcceptRA = true;
       networkConfig.IPv6PrivacyExtensions = "yes";

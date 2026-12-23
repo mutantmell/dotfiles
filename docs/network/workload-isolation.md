@@ -100,3 +100,41 @@ authorized networks. Management stays on `br11`.
    restore it as the boot default and check `br100` membership, Langport's
    TAP and the same service probes. Keep guest data intact. Record the
    deployed revision, results and any rollback in #231 before proceeding.
+
+## Erebonia VLAN 11 management cutover
+
+The host uses `mgmt11`, a bridge-mode macvlan on unnumbered `uplink.11`.
+Bridge-mode siblings can exchange frames locally without traversing the
+gateway. Review host input rules (#316) before admitting any sibling.
+The VLAN 50 microVM and VLAN 51 Multus attachments retain their own parents.
+
+1. Run `./scripts/run-checks.sh erebonia-mgmt11 host-eval-erebonia`.
+   Require an approved window, working independent console and a known
+   bootable previous generation. Plan for cluster and VM downtime. Record
+   addresses, routes, DNS, fresh SSH paths, k3s node IP and workload health
+   before the change. Confirm switch MAC limits, address uniqueness and any
+   gateway bindings allow `5E:0B:11:1F:00:01`. The static IPs stay the same.
+   Link-local and SLAAC addresses may change.
+2. Stage the approved generation with `nixos-rebuild boot --flake .#erebonia`
+   and reboot from the console. Avoid moving the active SSH path with a live
+   switch. Check `ip -d link show mgmt11` for the expected MAC, parent and
+   mode. Confirm `ip address show dev uplink.11` has no addresses, including
+   link-local. Inspect `networkctl status mgmt11`, `ip route`, `ip -6 route`
+   and `resolvectl status mgmt11`. Verify static IPv4 and ULA, RA default
+   route, privacy addressing and internal DNS resolution.
+3. From independent clients, test fresh IPv4 and IPv6 SSH sessions on
+   approved paths and expected denials. Verify k3s node IP and readiness,
+   pod and service connectivity, NFS, Saint-Arkh and VLAN 51 VM access.
+   Repeat after a console-supervised networkd restart and reboot.
+4. In the approved window, attach a disposable bridge-mode macvlan sibling
+   on `uplink.11` in an isolated network namespace. Use distinct approved
+   temporary MAC and dual-stack addresses. Verify direct on-link routes and
+   neighbor entries for both families on both children, then test permitted
+   traffic both ways and expected service denials. Remove the namespace and
+   confirm the temporary link is gone. Record results in #231 before
+   applying this design to Calvard.
+5. If management or workload checks regress, boot the previous generation
+   via console, restore it as the default and verify addresses and routes
+   are back on `uplink.11`. Recheck SSH, gateway neighbor resolution and
+   workload health. Record any stale peer ARP or NDP entries after either
+   MAC transition.

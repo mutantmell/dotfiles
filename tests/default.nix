@@ -23,6 +23,12 @@ in
       inherit (nixosConfigurations.calvard) config;
     };
   }
+  // lib.optionalAttrs (pkgs.stdenv.hostPlatform.isLinux && nixosConfigurations ? erebonia) {
+    erebonia-mgmt11 = import ./lib/erebonia-mgmt11.nix {
+      inherit pkgs;
+      inherit (nixosConfigurations.erebonia) config;
+    };
+  }
   // {
     arteria-gateway = mkContainerTest ./modules/arteria-gateway.nix;
     arteria-guest-vpn = mkContainerTest ./modules/arteria-guest-vpn.nix;
