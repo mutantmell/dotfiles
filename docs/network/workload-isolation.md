@@ -134,16 +134,17 @@ and a successful rollback rehearsal. Keep firewall changes and k3s separate.
    MACs unchanged on guests. Confirm microvm-macvtap-interfaces@GUEST and
    microvm@GUEST startup and check the following paths in both families.
 
-   | VLAN | Live checks |
-   | --- | --- |
-   | 50 | Creil and Oracion on bridge-mode macvtap, same-zone traffic, Forgejo and media HTTPS, certificate issuance and storage |
-   | 21 | Edith boots on macvlan with its static addresses, routed SSH to Calvard, Liberl and Erebonia, independent client access and recovery |
-   | 11 | mgmt11 on enp88s0.11, static addresses, RA default, privacy addressing, internal routes and DNS, fresh independent SSH, Basel issuance, Messeldam login, Tharbad metrics and logs |
+   | VLAN | Live checks                                                                                                                                                                       |
+   | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | 50   | Creil and Oracion on bridge-mode macvtap, same-zone traffic, Forgejo and media HTTPS, certificate issuance and storage                                                            |
+   | 21   | Edith boots on macvlan with its static addresses, routed SSH to Calvard, Liberl and Erebonia, independent client access and recovery                                              |
+   | 11   | mgmt11 on enp88s0.11, static addresses, RA default, privacy addressing, internal routes and DNS, fresh independent SSH, Basel issuance, Messeldam login, Tharbad metrics and logs |
 
    Repeat authorized and denied probes including sibling paths, Langport
    and unchanged VLANs. Before k3s, rehearse VLAN 21 with a disposable
    peer and verify Incus and Multus coexistence and bridge filtering as
    specified in #231. Record revisions and evidence before proceeding.
+
 4. For rollback across VLAN 21, stop Edith and restore
    `incus config device set edith eth0 nictype=bridged parent=br21`.
    If Incus is unavailable, boot the previous generation from console and
