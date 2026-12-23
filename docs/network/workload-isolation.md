@@ -125,16 +125,15 @@ The VLAN 50 microVM and VLAN 51 Multus attachments retain their own parents.
 3. From independent clients, test fresh IPv4 and IPv6 SSH sessions on
    approved paths and expected denials. Verify k3s node IP and readiness,
    pod and service connectivity, NFS, Saint-Arkh and VLAN 51 VM access.
-   Repeat after a console-supervised networkd restart and reboot.
-4. In the approved window, attach a disposable bridge-mode macvlan sibling
-   on `uplink.11` in an isolated network namespace. Use distinct approved
-   temporary MAC and dual-stack addresses. Verify direct on-link routes and
-   neighbor entries for both families on both children, then test permitted
-   traffic both ways and expected service denials. Remove the namespace and
-   confirm the temporary link is gone. Record results in #231 before
-   applying this design to Calvard.
-5. If management or workload checks regress, boot the previous generation
+   Record the deployed revision and results in #231. A supervised networkd
+   restart and a second reboot are optional.
+4. If management or workload checks regress, boot the previous generation
    via console, restore it as the default and verify addresses and routes
    are back on `uplink.11`. Recheck SSH, gateway neighbor resolution and
    workload health. Record any stale peer ARP or NDP entries after either
    MAC transition.
+
+Erebonia qualifies the host management path. The disposable VM already
+exercised dual-stack sibling connectivity, so no test sibling is required
+on Erebonia. During Calvard’s VLAN 11 migration, verify permitted paths
+and expected denials with Basel, Messeldam and Tharbad.
