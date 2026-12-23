@@ -7,6 +7,7 @@
 {
   pkgs ? import <nixpkgs> {},
   lib ? pkgs.lib,
+  nixosConfigurations ? {},
 }:
 # Router tests in sub-module
 let
@@ -16,6 +17,12 @@ let
     };
 in
   (import ./router6.nix {inherit pkgs lib;})
+  // lib.optionalAttrs (pkgs.stdenv.hostPlatform.isLinux && nixosConfigurations ? calvard) {
+    calvard-vlan100 = import ./lib/calvard-vlan100.nix {
+      inherit pkgs;
+      inherit (nixosConfigurations.calvard) config;
+    };
+  }
   // {
     arteria-gateway = mkContainerTest ./modules/arteria-gateway.nix;
     arteria-guest-vpn = mkContainerTest ./modules/arteria-guest-vpn.nix;
