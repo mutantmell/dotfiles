@@ -120,18 +120,36 @@ and k3s separate.
    Bridge mode permits local siblings to communicate without the gateway.
 2. Stage with `nixos-rebuild boot --flake .#calvard` and verify the chosen
    generation. Avoid live switching because an old bridge can retain a
-   parent. For VLAN 21, save `incus config show edith` securely and record
-   the effective guest MAC. Confirm a local eth0 device and boot autostart.
-   From the independent console stop Edith cleanly. While stopped, run
-   `incus config device set edith eth0 nictype=macvlan parent=enp88s0.21`.
-   Check the device and MAC before rebooting. If preparation fails, restore
-   the old NIC and boot default before resuming service. Incus persists this
-   change independently of the NixOS generation.
+   parent. Save `incus config show edith` securely outside Calvard. Confirm
+   a local eth0 device on br21 and `boot.autostart=true`. Record the running
+   NIC's MAC from `incus info edith` or inside Edith. An unset device
+   `hwaddr` can mean Incus generated the address. The stopped-VM test covers
+   an explicit MAC only. Use the recorded value for `EDITH_MAC` below and
+   keep it available at the recovery console.
+
+   From the independent console, stop Edith and temporarily disable daemon
+   autostart so a failed cutover can be recovered with the VM stopped.
+   Pin the recorded MAC while changing both NIC settings together.
+
+   ```sh
+   incus stop edith
+   incus config set edith boot.autostart=false
+   incus config device set edith eth0 nictype=macvlan parent=enp88s0.21 hwaddr="${EDITH_MAC:?set the recorded MAC}"
+   incus config show edith
+   ```
+
+   Verify the NIC, MAC and autostart setting before rebooting. If preparation
+   fails, restore the NIC as in step 4 and the previous boot default before
+   resuming service. Incus persists these changes across NixOS generations.
+
 3. Reboot from console. Inspect `networkctl`, `ip -d link`, `ip address`
    and failed units. Each migrated enp88s0.VLAN must have no bridge master
    or addresses, including link-local. Confirm the old bridges are gone and
-   MACs unchanged on guests. Confirm microvm-macvtap-interfaces@GUEST and
-   microvm@GUEST startup and check the following paths in both families.
+   MACs unchanged on guests. Check `incus-ensure-instances.service`, which
+   sets `boot.autostart=true` and starts Edith. Verify both with
+   `incus config get edith boot.autostart` and `incus info edith`.
+   Confirm `microvm-macvtap-interfaces@GUEST` and
+   `microvm@GUEST` startup and check the following paths in both families.
 
    | VLAN | Live checks                                                                                                                                                                       |
    | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -144,15 +162,37 @@ and k3s separate.
    peer and verify Incus and Multus coexistence and bridge filtering as
    specified in #231. Record revisions and evidence before proceeding.
 
-4. To roll back, stop Edith and restore
-   `incus config device set edith eth0 nictype=bridged parent=br21`.
-   Select the saved NixOS generation in the bootloader menu. If Incus was
-   unavailable, restore the NIC from the previous generation before
-   restarting Edith. A boot menu selection alone does not revert Incus
-   state. Restore the previous boot default, verify the saved MAC and
-   `br11`, `br21` and `br50` membership, then repeat guest health,
-   management, service and access checks. Check gateway
-   ARP and NDP caches after either management MAC change. Preserve guest data.
+4. **Rollback across VLAN 21.** Booting an older generation does not undo
+   Edith's persisted NIC settings. If Incus is reachable, restore the NIC
+   before rebooting. If it is unavailable, use the recovery boot below first.
+
+   **Recovery boot when Incus is unavailable.** In the bootloader, edit the
+   saved previous generation for this boot only. Append
+   `systemd.mask=incus-ensure-instances.service` to its kernel command line.
+   This also blocks the dependent update service. Leave Incus itself enabled
+   for repairs. Verify the mask with
+   `systemctl is-enabled incus-ensure-instances.service` (expect `masked`).
+   The mask cannot suppress Incus's own autostart if the new generation
+   already re-enabled it. Wait for `incus admin waitready`, then inspect
+   `incus info edith`. If Incus remains unavailable, keep reconciliation
+   masked on any further recovery boots and repair the daemon first.
+
+   **Restore the NIC.** Stop Edith cleanly with `incus stop edith` if running.
+   Confirm it is stopped. Set `EDITH_MAC` again from the saved record.
+
+   ```sh
+   incus config set edith boot.autostart=false
+   incus config device set edith eth0 nictype=bridged parent=br21 hwaddr="${EDITH_MAC:?set the recorded MAC}"
+   incus config show edith
+   ```
+
+   Verify the saved MAC and bridged parent. Boot the previous generation
+   normally without the temporary mask. Its ensure service restores autostart
+   and starts Edith once the old topology is back. Restore the previous boot
+   default, verify Edith's state, MAC, autostart and `br11`, `br21` and `br50`
+   membership, then repeat guest health, management, service and access checks.
+   Check gateway ARP and NDP caches after either management MAC change.
+   Preserve guest data.
 
 ## Erebonia VLAN 11 management cutover
 
