@@ -29,6 +29,16 @@ in {
     "microvm@messeldam" = afterBasel;
     "microvm@creil" = afterBasel;
     "microvm@oracion" = afterBasel;
+    # Only Langport needs this VLAN. Keep the template's setup and teardown.
+    "microvm-macvtap-interfaces@langport" = {
+      overrideStrategy = "asDropin";
+      wants = ["systemd-networkd.service"];
+      requires = ["sys-subsystem-net-devices-enp88s0.100.device"];
+      after = [
+        "systemd-networkd.service"
+        "sys-subsystem-net-devices-enp88s0.100.device"
+      ];
+    };
     "microvm@langport" = mkMerge [afterBasel afterMesseldam];
     "microvm@tharbad" = mkMerge [afterBasel afterMesseldam];
   };
@@ -76,11 +86,6 @@ in {
     netdevs."20-br21" = {
       netdevConfig.Kind = "bridge";
       netdevConfig.Name = "br21";
-    };
-    # vDMZ (VLAN 100) — langport
-    netdevs."20-br100" = {
-      netdevConfig.Kind = "bridge";
-      netdevConfig.Name = "br100";
     };
     # vAPP (VLAN 50) — oracion
     netdevs."20-br50" = {
@@ -158,9 +163,9 @@ in {
       networkConfig.LinkLocalAddressing = "no";
       networkConfig.IPv6PrivacyExtensions = "kernel";
     };
-    networks."20-vm100-bridge" = {
-      matchConfig.Name = ["enp88s0.100" "vm-100-*"];
-      networkConfig.Bridge = "br100";
+    networks."20-vm100-macvtap" = {
+      matchConfig.Name = ["enp88s0.100" "vm-100-langport"];
+      networkConfig.IPv6AcceptRA = false;
       networkConfig.DHCP = "no";
       networkConfig.LinkLocalAddressing = "no";
       networkConfig.IPv6PrivacyExtensions = "kernel";
@@ -173,12 +178,6 @@ in {
     };
     networks."20-br50" = {
       matchConfig.Name = "br50";
-      networkConfig.DHCP = "no";
-      networkConfig.LinkLocalAddressing = "no";
-      networkConfig.IPv6PrivacyExtensions = "kernel";
-    };
-    networks."20-br100" = {
-      matchConfig.Name = "br100";
       networkConfig.DHCP = "no";
       networkConfig.LinkLocalAddressing = "no";
       networkConfig.IPv6PrivacyExtensions = "kernel";

@@ -33,7 +33,10 @@
   microvm.vcpu = 2;
   microvm.interfaces = [
     {
-      type = "tap";
+      type = "macvtap";
+      macvtap.link = "enp88s0.100";
+      # The DMZ has no trusted local siblings.
+      macvtap.mode = "private";
       id = "vm-100-langport";
       mac = "5E:64:00:29:00:01";
     }

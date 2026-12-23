@@ -66,3 +66,37 @@ generation if the Tailscale path is unavailable during the cutover.
 The unused Arcus WireGuard tunnel is retired with the operator tunnel.
 Arcus can still be updated locally. Scoped remote media access is tracked
 separately in [issue #302](https://forgejo.internal/mutantmell-net/dotfiles/issues/302).
+
+## Calvard VLAN 100 cutover and rollback
+
+Langport is the only registered DMZ guest. Its private macvtap
+`vm-100-langport` on `enp88s0.100` keeps its MAC and static addresses and
+blocks direct communication with local macvtap siblings. Reassess before
+adding peers. Calvard has no address on this VLAN. Use routed access from
+authorized networks. Management stays on `br11`.
+
+1. Before deployment, run
+   `nix eval .#nixosConfigurations.calvard.config --apply "$(cat tests/lib/calvard-vlan100.nix)"`
+   and the Calvard host check. In an approved window, verify independent
+   console access and a bootable previous generation with the old Langport
+   runner. Record the current generation, bridge members (`bridge link show master br100`),
+   guest addresses, routed service probes and monitoring baseline. Stop if
+   there are unexpected consumers or recovery depends on Langport.
+2. Stage the new Calvard generation for boot and reboot in the window.
+   A live switch can leave the old bridge attached and prevent macvtap
+   creation. Account for downtime of all Calvard guests. Check
+   `systemctl status microvm-macvtap-interfaces@langport microvm@langport`
+   and `ip -d link show vm-100-langport`. Expect private mode on
+   `enp88s0.100`, MAC `5E:64:00:29:00:01`, no bridge master and no
+   `br100`. Check both host links with `ip address show dev DEVICE` for
+   absence of IPv4 and IPv6 addresses, including link-local.
+3. Verify Langport's static IPv4 and IPv6 addresses, RA routes and gateway
+   neighbor resolution. Check DNS and repeat permitted routed ingress probes
+   in both families from independent clients. Verify fresh logs and metrics
+   on Tharbad, access to persistent files and the read-only store, and
+   continued denial of unauthorized paths. Check fresh management SSH,
+   Edith and the other guests on VLANs 11, 21 and 50.
+4. On failure, use the console to boot the recorded previous generation,
+   restore it as the boot default and check `br100` membership, Langport's
+   TAP and the same service probes. Keep guest data intact. Record the
+   deployed revision, results and any rollback in #231 before proceeding.
