@@ -10,21 +10,8 @@
     inherit (inputs) nixpkgs;
   };
   local = import ../../../kubernetes/local-images.nix {inherit pkgs images;};
-  # ── Chunk 2b — Kyverno admission policies for the CI builds namespace ────────
-  # Kyverno is the admission engine. At bootstrap it carries only the two
-  # ClusterPolicies that the report's Appendix-A CI stack relies on, and they are
-  # **scoped to the untrusted-code namespace only** (`woodpecker-builds`). This
-  # is load-bearing: the report warns that applying image-source / runtimeClass
-  # enforcement cluster-wide would deadlock the bootstrap (kube-system,
-  # flux-system, cert-manager, kyverno itself would all be rejected). Because the
-  # policies match Pods *only* in `woodpecker-builds`, they are inert until that
-  # namespace + the Woodpecker workload land in the workloads/CI plan — they
-  # never fire on platform namespaces.
-  #
-  # The `woodpecker-builds` namespace itself, its PSS `restricted` labels, the
-  # NetworkPolicy, and the Woodpecker server/runners are NOT created here — they
-  # belong to the CI workload (k3s-cluster-workloads-plan.md Phase 4 / report
-  # Appendix A). Bootstrap only installs the engine + the scoped policies.
+  # Scope build admission to Woodpecker. Platform pods must be able to
+  # bootstrap without these runtime and image constraints.
   buildsNamespace = "woodpecker-builds";
 
   # Exact image references allowed in CI build pods. These are preloaded through
@@ -80,6 +67,54 @@ in {
               message = "Pods in ${buildsNamespace} must set runtimeClassName: runsc (gVisor sandbox).";
               pattern.spec.runtimeClassName = "runsc";
             };
+          }
+        ];
+      };
+    }
+    # Woodpecker 3.15 hardcodes this tag and Always for non-root workspace
+    # setup. Resolve it before validation without allowing tags in build steps.
+    {
+      apiVersion = "kyverno.io/v1";
+      kind = "ClusterPolicy";
+      metadata = {
+        name = "pin-woodpecker-workspace-init";
+        annotations."pod-policies.kyverno.io/autogen-controllers" = "none";
+      };
+      spec = {
+        background = false;
+        rules = [
+          {
+            name = "pin-busybox-init";
+            match = mkBuildsMatch;
+            mutate.foreach = [
+              {
+                list = "request.object.spec.initContainers || `[]`";
+                preconditions.all = [
+                  {
+                    key = "{{ element.name }}";
+                    operator = "Equals";
+                    value = "init-*";
+                  }
+                  {
+                    key = "{{ element.image }}";
+                    operator = "Equals";
+                    value = "busybox:stable-musl";
+                  }
+                  {
+                    key = "{{ element.imagePullPolicy || '' }}";
+                    operator = "Equals";
+                    value = "Always";
+                  }
+                ];
+                patchStrategicMerge.spec.initContainers = [
+                  {
+                    name = "{{ element.name }}";
+                    image = pkgs.mmell.lib.data.cluster.refs.busybox;
+                    imagePullPolicy = "Never";
+                  }
+                ];
+              }
+            ];
           }
         ];
       };

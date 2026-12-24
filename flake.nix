@@ -477,6 +477,12 @@
       // {
         formatting = treefmtEval.${system}.config.build.check self;
       }
+      // (nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
+        woodpecker-admission = import ./kubernetes/admission-test.nix {
+          inherit pkgs;
+          policies = self.nixosConfigurations.erebonia.config.services.k3s.manifests.kyverno-builds-policies.source;
+        };
+      })
       // (nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
         woodpecker-preloads = import ./kubernetes/preload-test.nix {inherit pkgs;};
         cluster-dependencies = (import ./kubernetes {inherit pkgs;}).check;

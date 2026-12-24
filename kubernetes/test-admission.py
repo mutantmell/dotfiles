@@ -1,0 +1,59 @@
+"""Exercise the generated Erebonia admission policies with the pinned Kyverno CLI."""
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import yaml
+
+source, busybox = sys.argv[1:]
+policies = Path("policies")
+policies.mkdir()
+for policy in json.loads(Path(source).read_text())["items"]:
+    name = policy["metadata"]["name"]
+    (policies / f"{name}.yaml").write_text(yaml.safe_dump(policy))
+    if name == "restrict-image-registry-in-builds":
+        validation = policy["spec"]["rules"][0]["validate"]
+        allowed = validation["foreach"][0]["deny"]["conditions"]["all"][0]["value"]
+        clone, = [ref for ref in allowed if ref.startswith("localhost/woodpecker-plugin-git@sha256:")]
+
+# Woodpecker v3.15.0 pipeline/backend/kubernetes/pod.go, podInitContainer.
+init = {
+    "name": "init-clone",
+    "image": "busybox:stable-musl",
+    "imagePullPolicy": "Always",
+    "args": ["mkdir", "-p", "/woodpecker/src"],
+}
+pinned = dict(init, image=busybox, imagePullPolicy="Never")
+
+
+def admit(initializers, image=clone, namespace="woodpecker-builds", reject=False):
+    spec = {"runtimeClassName": "runsc", "containers": [{"name": "clone", "image": image}]}
+    if initializers:
+        spec["initContainers"] = initializers
+    pod = {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "build", "namespace": namespace}, "spec": spec}
+    Path("pod.yaml").write_text(yaml.safe_dump(pod))
+    output = Path("mutated.yaml")
+    output.unlink(missing_ok=True)
+    result = subprocess.run(
+        ["./kyverno", "apply", "policies", "-r", "pod.yaml", "-o", str(output)],
+        check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    )
+    if reject:
+        assert result.returncode == 1 and "validate-registry validation failure" in result.stdout, result.stdout
+        return
+    assert result.returncode == 0, result.stdout
+    if output.exists() and output.stat().st_size:
+        return next(yaml.safe_load_all(output.read_text()))["spec"]
+    return spec
+
+
+assert admit([init])["initContainers"] == [pinned]
+assert admit([init, dict(init, name="init-build")])["initContainers"] == [pinned, dict(pinned, name="init-build")]
+assert admit([pinned])["initContainers"] == [pinned]
+assert admit([init], namespace="default")["initContainers"] == [init]
+admit([])
+admit([dict(init, name="unrelated")], reject=True)
+admit([dict(init, image="busybox:latest")], reject=True)
+admit([dict(init, imagePullPolicy="IfNotPresent")], reject=True)
+admit([init], image=init["image"], reject=True)

@@ -24,7 +24,7 @@ To update a dependency, change its pin, regenerate, inspect the diff and run the
 out=$(nix build .#cluster-manifests --no-link --print-out-paths)
 cp -R "$out"/. bootstrap/
 git diff -- bootstrap
-./scripts/run-checks.sh cluster-dependencies woodpecker-preloads
+./scripts/run-checks.sh cluster-dependencies woodpecker-preloads woodpecker-admission
 ```
 
 The first build needs access to the pinned chart and image artifacts or a populated Nix cache. The validation step runs without a cluster or network. It checks the committed output byte-for-byte, renders the actual Helm archives including hooks, validates FluxInstance against the packaged CRD and compares the four controller digests with the selected Operator image's embedded distribution. For an Operator update, record its Linux amd64 manifest digest, the digest of the layer containing `data/flux-images/v<version>/upstream-alpine.yaml` and the selected controller digests. Verify running workloads separately during the lifecycle test. A chart-only comparison holds the Operator image fixed while changing the chart archive. The chart hash and version in Helm values make that change visible despite the stable k3s chart URL.
@@ -40,6 +40,8 @@ Erebonia's active charts use [a separate URL compatibility rule](../../hosts/ere
 ### Woodpecker preloads
 
 The registry records three different identities for each external image. The registry digest selects the upstream image, the Nix hash verifies the Docker archive, and `importedDigests` identifies the manifest containerd reconstructs from that archive. The archive store name includes a fingerprint of the source digest and import settings, so changing the source cannot silently reuse an archive cached under the old pin. The import service checks the reconstructed digest before registering the local digest reference used by the agent and admission policy. The agent uses `imagePullPolicy: Never` because its local manifest may be unavailable upstream.
+
+Woodpecker agent 3.15.0 creates a workspace init container for some non-root steps. In `woodpecker-builds`, Kyverno rewrites its `init-*` container from `busybox:stable-musl` with pull policy `Always` to the imported BusyBox digest with `Never` before validating the pod. Build steps still require approved digests. Run `woodpecker-admission` after agent or Kyverno updates and keep the test CLI aligned with the chart. Before resuming CI, confirm the mutation and validation policies are ready and try a non-root step with a working directory under a mounted volume.
 
 When updating an external image, bump the source digest, archive hash and final tag together. Run `woodpecker-preloads` in the disposable VM. Review the reported imported digest against the selected archive before updating `importedDigests`. Rerun the check to verify all three images resolve through CRI after repeated imports. A digest mismatch stops the import service. Inspect `journalctl -u woodpecker-ci-import-images` and roll back the host generation if needed.
 
