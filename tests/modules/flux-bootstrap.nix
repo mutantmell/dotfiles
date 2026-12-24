@@ -40,6 +40,8 @@ in
       flux = "k3s kubectl -n flux-system "
       timeout = timedelta(minutes=5)
 
+      ${builtins.readFile ../lib/flux-rbac.py}
+
       def status(pod: dict, name: str) -> dict:
           containers = pod["status"]["containerStatuses"]
           return next(c for c in containers if c["name"] == name)
@@ -55,6 +57,8 @@ in
                   timeout=timeout,
               )
 
+          binding = json.loads(machine.succeed(flux + "get clusterrolebinding crd-controller-flux-system -o json"))
+          check_controller_binding(binding, set(refs) - {"flux-operator"})
           deployments = json.loads(machine.succeed(flux + "get deployments -o json"))["items"]
           selectors = {d["metadata"]["name"]: d["spec"]["selector"]["matchLabels"] for d in deployments}
           pods = json.loads(machine.succeed(flux + "get pods -o json"))["items"]

@@ -53,7 +53,8 @@ in
       };
     };
     testScript = ''
+      ${builtins.readFile ../lib/flux-rbac.py}
       ${builtins.readFile ./flux-adoption.py}
-      rehearse(machine, subtest, ${builtins.toJSON (lib.mapAttrs (_: oci.imageRef) pins)})
+      rehearse(machine, subtest, check_controller_binding, ${builtins.toJSON (lib.mapAttrs (_: oci.imageRef) pins)})
     '';
   }

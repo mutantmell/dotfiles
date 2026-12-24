@@ -2,7 +2,7 @@ import json
 from datetime import timedelta
 
 
-def rehearse(machine, subtest, refs: dict[str, str]) -> None:
+def rehearse(machine, subtest, check_controller_binding, refs: dict[str, str]) -> None:
     flux = "k3s kubectl -n flux-system "
     system = "k3s kubectl -n kube-system "
     server = "/var/lib/rancher/k3s/server"
@@ -109,12 +109,9 @@ def rehearse(machine, subtest, refs: dict[str, str]) -> None:
             healthy(operator)
             assert inventory() == before
             assert not machine.succeed(system + f"get {chart} --ignore-not-found -o name").strip()
-            # Upstream Flux bundles may grant permissions to optional components
-            # even when they have no ServiceAccount. Surface these dormant grants.
             assert not machine.succeed(flux + f"get sa {reflector} --ignore-not-found -o name").strip()
-            for binding in get("clusterrolebinding,rolebinding")["items"]:
-                if any(s["name"] == reflector for s in binding.get("subjects", [])):
-                    print("Dormant reflector grant", binding["metadata"]["name"], binding["roleRef"])
+            binding = get("clusterrolebinding crd-controller-flux-system")
+            check_controller_binding(binding, set(refs) - {operator, reflector})
 
         with subtest("Restore stopped SQLite and return to original boot configuration"):
             machine.succeed(
