@@ -94,6 +94,19 @@ in {
   flux = {
     version = "2.8.8";
     namespace = fluxNamespace;
+    # Real chart-only comparison with the current Operator image.
+    comparisonChart = {
+      version = "0.64.0";
+      hash = "sha256-x0mb72xe/Ouq7u8T3j0jympbTNfIp/RKgg7hboBOKUQ=";
+    };
+    # Skopeo OCI layouts for the offline VM only.
+    preloadHashes = {
+      flux-operator = "sha256-9nahXJwJaUA6UHja2ec1iG78GIAiVJlTlmmXdbsjO+U=";
+      helm-controller = "sha256-MQaTuAXG/BpqmCQz/ZfLrvuxzOdnj7H8f67WlNXXgX4=";
+      kustomize-controller = "sha256-+xxMB4MYk13QBfMuJNtqupRffqKbM7/66kwR5oGpfC4=";
+      notification-controller = "sha256-LSM0+u405vkqMyqTcrD/+PiB+5+QZHCxMFz3DRFjylI=";
+      source-controller = "sha256-Yyn8jSnBuo/ScpJJdG3ILieOX9Nx+C1uGL06XM9WjG0=";
+    };
     cli = fluxImage "flux-cli" "sha256:3113a880461938a47ab2ec877aecbf19c570e4df9848d20228d1b4d2c7f8a764";
     controllers = lib.mapAttrs fluxImage {
       source-controller = "sha256:65172e2405cf95b92c4b00cefd28d5e8ffd1f81d6d097f85c6e83a9c557c9def";

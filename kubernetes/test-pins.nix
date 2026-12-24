@@ -1,6 +1,8 @@
 {
   pkgs,
   registry,
+  images,
+  preload,
 }: let
   inherit (pkgs) lib;
   inherit (pkgs.mmell.lib) oci;
@@ -11,6 +13,10 @@
     digest = "sha256:${builtins.hashString "sha256" "example"}";
   };
   # Change just the source digest while deliberately keeping the old archive hash.
+  preloadChanges = name: let
+    pin = images.${name};
+  in
+    (preload name pin).outPath != (preload name (pin // {inherit (sample) digest;})).outPath;
   archiveChanges = pin: let
     changed = import ./archive-pin.nix (pin // {imageDigest = "sha256:${builtins.hashString "sha256" pin.imageDigest}";});
   in
@@ -38,5 +44,7 @@
 in
   assert oci.imageRef sample == "registry.example:5000/a/b/controller@${sample.digest}";
   assert oci.taggedImageRef sample "v1" == "registry.example:5000/a/b/controller:v1@${sample.digest}";
+  assert builtins.attrNames registry.flux.preloadHashes == builtins.attrNames images;
+  assert lib.all preloadChanges (builtins.attrNames images);
   assert lib.all archiveChanges (builtins.attrValues registry.woodpecker);
   assert lib.all chartChanges (builtins.attrNames current.autoDeployCharts); true

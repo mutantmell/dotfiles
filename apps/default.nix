@@ -11,6 +11,8 @@
 #   nix run .#hostinfo -- --generate-docs      # Generate docs/host-domains.md
 #   nix run .#hostinfo -- --hostsfile          # Emit /etc/hosts format
 {pkgs}: {
+  flux-preload-hashes = import ./flux-preload-hashes.nix {inherit pkgs;};
+
   # Network registry lookup
   netinfo = import ./netinfo.nix {inherit pkgs;};
 
