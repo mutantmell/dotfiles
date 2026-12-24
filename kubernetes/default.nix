@@ -65,29 +65,31 @@
   manifests = pkgs.runCommand "cluster-manifests" {} ''
     install -Dm444 ${op.source} "$out/${bootstrapPath}"
   '';
-  # Fetch only the two content-addressed objects needed to verify the embedded release.
-  fetch = kind: digest: let
-    repo = lib.removePrefix "ghcr.io/" operator.repository;
-  in
-    pkgs.runCommand "operator-${kind}" {
-      outputHash = lib.removePrefix "sha256:" digest;
-      outputHashAlgo = "sha256";
-      nativeBuildInputs = [pkgs.curl pkgs.jq pkgs.cacert];
-      impureEnvVars = lib.fetchers.proxyImpureEnvVars;
-    } ''
-      token=$(curl -fsSL "https://ghcr.io/token?service=ghcr.io&scope=repository:${repo}:pull" | jq -er .token)
-      curl -fsSL -H "Authorization: Bearer $token" -H 'Accept: application/vnd.oci.image.manifest.v1+json' https://ghcr.io/v2/${repo}/${kind}/${digest} -o $out
-    '';
+  # Descriptors come from registry JSON and are used in URLs and file paths.
+  fetchOCI = repository: kind: digest:
+    assert builtins.match "sha256:[0-9a-f]{64}" digest != null;
+    let
+      repo = lib.removePrefix "ghcr.io/" repository;
+    in
+      pkgs.runCommand "oci-${kind}" {
+        outputHash = lib.removePrefix "sha256:" digest;
+        outputHashAlgo = "sha256";
+        nativeBuildInputs = [pkgs.curl pkgs.jq pkgs.cacert];
+        impureEnvVars = lib.fetchers.proxyImpureEnvVars;
+      } ''
+        token=$(curl --retry 3 -fsSL "https://ghcr.io/token?service=ghcr.io&scope=repository:${repo}:pull" | jq -er .token)
+        curl --retry 3 -fsSL -H "Authorization: Bearer $token" -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json' https://ghcr.io/v2/${repo}/${kind}/${digest} -o $out
+      '';
 in {
   inherit manifests;
-  bootstrapTest = import ./bootstrap-test.nix {inherit pkgs op registry;};
+  bootstrapTest = import ./bootstrap-test.nix {inherit pkgs op registry fetchOCI;};
   check = assert import ./test-pins.nix {inherit pkgs registry;};
     pkgs.runCommand "cluster-dependencies" {
       nativeBuildInputs = [pkgs.kubernetes-helm (pkgs.python3.withPackages (p: [p.pyyaml p.jsonschema]))];
     } ''
       export HOME=$TMPDIR
-      tar -xOf ${fetch "blobs" operator.layer} data/flux-images/v${flux.version}/upstream-alpine.yaml >embedded.yaml
-      python ${./validate.py} ${pkgs.writeText "registry.json" (builtins.toJSON (removeAttrs registry ["identity"]))} ${fetch "manifests" operator.digest} ${manifests}/${bootstrapPath} ${op.package} ${baseline.source} ${baseline.package} ${previous.source} ${previous.package}
+      tar -xOf ${fetchOCI operator.repository "blobs" operator.layer} data/flux-images/v${flux.version}/upstream-alpine.yaml >embedded.yaml
+      python ${./validate.py} ${pkgs.writeText "registry.json" (builtins.toJSON (removeAttrs registry ["identity"]))} ${fetchOCI operator.repository "manifests" operator.digest} ${manifests}/${bootstrapPath} ${op.package} ${baseline.source} ${baseline.package} ${previous.source} ${previous.package}
       touch $out
     '';
 }

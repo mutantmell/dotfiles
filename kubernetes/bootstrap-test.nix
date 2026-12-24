@@ -2,18 +2,10 @@
   pkgs,
   op,
   registry,
+  fetchOCI,
 }: let
   inherit (pkgs) lib;
   inherit (registry) operator flux;
-  # To refresh an OCI archive after a pin change, set its hash to lib.fakeHash
-  # and record the hash reported by the fixed-output build.
-  hashes = {
-    flux-operator = "sha256-fb9yp1EfZ6iAFP/0+3IW6NTzjJ2Snuj5qb5HbvHsiN4=";
-    helm-controller = "sha256-cXhReHawSr+PkkASx24bHmyKcuNcTJQuyrFq3rPsLjI=";
-    source-controller = "sha256-csLftM00u87jvoak64TVsWPSMb3GL5zaUwGXIelJlxg=";
-    notification-controller = "sha256-ePeCcFTrblB2zK/AQyhXrxfNGw1uSa/nKHzquUjVY+g=";
-    kustomize-controller = "sha256-a6W1PWOpGLmLdlyZ4U5h1u8ozCJf083Y0IwSw6JxTO0=";
-  };
   refs =
     lib.mapAttrs (name: digest: "ghcr.io/fluxcd/${name}@${digest}") flux.controllers
     // {
@@ -26,31 +18,35 @@
         startswith("docker.io/rancher/klipper-helm:")) | "docker.io/rancher/klipper-helm@" + .digest' > "$out"
   '';
   archive = name: ref: let
-    # Preserve the upstream index even though the VM needs only its amd64 child.
-    image =
-      pkgs.runCommand "flux-${name}-${lib.removePrefix "sha256:" digest}" {
-        outputHashMode = "recursive";
-        outputHash = hashes.${name};
-        nativeBuildInputs = [pkgs.skopeo pkgs.cacert];
-        impureEnvVars = lib.fetchers.proxyImpureEnvVars;
-      } ''
-        mkdir -p "$out"
-        skopeo inspect --raw docker://${ref} > "$out/manifest"
-        skopeo --insecure-policy copy --preserve-digests docker://${ref} oci:"$out/oci":latest
-      '';
+    repository = lib.head (lib.splitString "@" ref);
     digest = lib.last (lib.splitString "@" ref);
+    fetch = fetchOCI repository;
+    # Only read verified manifests during evaluation. Nix needs their descriptors
+    # to declare the individual fixed-output downloads for this VM.
+    readManifest = d: builtins.fromJSON (builtins.readFile (fetch "manifests" d));
+    root = readManifest digest;
+    child =
+      if root ? manifests
+      then
+        (lib.findSingle (m: m.platform.os or null == "linux" && m.platform.architecture or null == "amd64")
+          (throw "No linux/amd64 image for ${ref}")
+          (throw "Ambiguous linux/amd64 images for ${ref}")
+          root.manifests).digest
+      else digest;
+    image = readManifest child;
+    copy = kind: d: "cp ${fetch kind d} blobs/sha256/${lib.removePrefix "sha256:" d}";
   in
     pkgs.runCommand "${name}.tar" {nativeBuildInputs = [pkgs.jq];} ''
-      cp -r ${image}/oci .
-      chmod -R u+w oci
-      cd oci
-      manifest=${image}/manifest
-      echo "${lib.removePrefix "sha256:" digest}  $manifest" | sha256sum -c -
-      cp -f "$manifest" blobs/sha256/${lib.removePrefix "sha256:" digest}
+      mkdir -p blobs/sha256
+      echo '{"imageLayoutVersion":"1.0.0"}' > oci-layout
+      ${copy "manifests" digest}
+      ${lib.optionalString (child != digest) (copy "manifests" child)}
+      ${lib.concatMapStringsSep "\n" (d: copy "blobs" d.digest) ([image.config] ++ image.layers)}
+      manifest=blobs/sha256/${lib.removePrefix "sha256:" digest}
       jq --argjson size "$(stat -c%s "$manifest")" '{
         schemaVersion: 2,
         manifests: [{mediaType, digest: "${digest}", size: $size,
-          annotations: {"io.containerd.image.name": "${lib.head (lib.splitString "@" ref)}:preloaded"}}]
+          annotations: {"io.containerd.image.name": "${repository}:preloaded"}}]
       }' "$manifest" > index.json
       tar --sort=name --mtime=@1 --owner=0 --group=0 -cf "$out" index.json oci-layout blobs
     '';

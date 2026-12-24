@@ -32,7 +32,9 @@ Erebonia's active charts use [a separate URL compatibility rule](../../hosts/ere
 
 ### Testing the bootstrap in a VM
 
-Run `./scripts/run-checks.sh flux-bootstrap` on a Linux builder with KVM. The first build fetches the k3s air-gap bundle and five pinned OCI images. When changing image pins, refresh the corresponding archive hashes in [bootstrap-test.nix](../../kubernetes/bootstrap-test.nix). The VM installs the candidate on a fresh k3s node using local artifacts. The VM supplies its own kernel and cgroups because the dev-machine container test driver exposed no CPU cgroup controller.
+Run `./scripts/run-checks.sh flux-bootstrap` on an x86_64 Linux builder with KVM. The VM installs the same Nix-rendered candidate described above on an empty k3s node. Its own kernel provides the CPU cgroup controller that k3s needs.
+
+Update the Operator and controller pins in [the cluster registry](../../lib/common/data/cluster.nix). The test follows those pins automatically. Nix reads the pinned OCI manifests during evaluation to discover the Linux amd64 image descriptors, then fetches each configuration and layer by digest. This check requires `allow-import-from-derivation` and access to GHCR for uncached objects. Nix assembles the archives in the sandbox. The VM boots offline with those archives and the k3s air-gap bundle.
 
 The check compares the running Operator and four controller image IDs with the registry and the Helm installer image ID with the k3s bundle. It deletes the notification controller Deployment, requests reconciliation, and then restarts k3s. Each time it checks for healthy controllers and the original FluxInstance UID.
 
