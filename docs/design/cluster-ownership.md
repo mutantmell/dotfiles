@@ -70,9 +70,9 @@ Keep a copy of the working NixOS inputs and arrange access to Helm and an admini
 
 With [`spec.failurePolicy = "abort"`](https://docs.k3s.io/add-ons/helm), a failed Helm release requires intervention. The [offline rehearsal](https://forgejo.internal/mutantmell-net/dotfiles/issues/205) exercised a rejected Deployment update with the Operator image and Flux version held fixed.
 
-1. Keep the HelmChart in place. Restore the known-good archive and manifest. Inspect `kubectl -n kube-system get helmchart flux-operator -o jsonpath='{.spec.valuesContent}'` and confirm the restored values match the working inputs.
+1. Keep the HelmChart in place. Restore the known-good archive and manifest. Inspect `kubectl -n kube-system get helmcharts.helm.cattle.io flux-operator -o jsonpath='{.spec.valuesContent}'` and confirm the restored values match the working inputs.
 2. Run `helm -n flux-system history flux-operator`. Identify the last successful revision and run `helm -n flux-system rollback flux-operator <revision>`. Use the revision from this cluster. The last working revision can already contain the new chart.
-3. Wait for the k3s installer job to complete. Verify the rollback target in Helm history and confirm that the latest revision is deployed. k3s may have created a further revision. Check the Operator, controller image IDs, RBAC, CRD identities and retained resources. Confirm that the Operator can reconcile again.
+3. Run `kubectl -n kube-system wait --for=condition=Complete job/helm-install-flux-operator --timeout=180s`. k3s can replace this installer job during recovery. If the job disappears, repeat the wait once its replacement appears. Verify the rollback target in Helm history and confirm that the latest revision is deployed. k3s may have created a further revision. Check the Operator, controller image IDs, RBAC, CRD identities and retained resources. Confirm that the Operator can reconcile again.
 
 ### Changing Flux versions across a removed API
 
@@ -80,10 +80,10 @@ The [offline pilot](https://forgejo.internal/mutantmell-net/dotfiles/issues/205)
 
 Before switching distributions, compare each installed CRD's `status.storedVersions` with the versions in the target release. Check manifests and clients for APIs the new release stops serving. An API read can return a converted object while the database still contains the old version. See [Kubernetes CRD versioning](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definition-versioning/#upgrade-existing-objects-to-a-new-stored-version).
 
-1. Save a recoverable checkpoint before changing storage. Stay on a release that serves both versions and writes the new one. For GitRepository, Flux 2.7.5 serves `v1beta2` and `v1` and writes `v1`. Flux 2.8.8 drops `v1beta2`.
+1. As a precaution, save a **pre-migration checkpoint** before changing storage. Stay on a release that serves both versions and writes the new one. For GitRepository, Flux 2.7.5 serves `v1beta2` and `v1` and writes `v1`. Flux 2.8.8 drops `v1beta2`.
 2. Check that [FluxInstance resource migration](https://fluxoperator.dev/docs/crd/fluxinstance/#resources-migration-configuration) is enabled. Request reconciliation with `kubectl -n flux-system annotate fluxinstance flux reconcile.fluxcd.io/requestedAt="$(date +%s)" --overwrite`. Wait for reconciliation and verify `kubectl get crd gitrepositories.source.toolkit.fluxcd.io -o jsonpath='{.status.storedVersions}'` reports only `v1`. Repeat the storage check for every affected CRD. If an old version remains, stop and investigate migration errors. Never clear the status field to bypass migration.
-3. After migration, take a stopped k3s SQLite checkpoint with the matching token and working bootstrap inputs as described above. Apply the pinned distribution change. Verify the FluxInstance's applied revision, controller image IDs, retained resource UIDs and specifications, and CRD versions. Confirm reconciliation after restart.
-4. If recovery requires reverting the datastore, restore the checkpoint and previous bootstrap inputs together. This rewinds all cluster writes since the checkpoint. Rolling back the Helm chart alone cannot undo a storage migration.
+3. After verifying the migration and before upgrading Flux, stop k3s and save a separate **post-migration checkpoint** of SQLite with the matching token and working bootstrap inputs. Stage the pinned distribution change and restart k3s. Verify the FluxInstance's applied revision, controller image IDs, retained resource UIDs and specifications, and CRD versions. Confirm reconciliation after restart.
+4. If a failed distribution upgrade requires a datastore restore, stop k3s, verify the matching server token and restore the post-migration checkpoint and its bootstrap inputs before restarting k3s. The rehearsal restored Flux 2.7.5 this way and retained the GitRepository in `v1` storage. This rewinds all cluster writes since the checkpoint. Rolling back the Helm chart alone cannot undo a storage migration.
 
 ### Current pin coverage
 
