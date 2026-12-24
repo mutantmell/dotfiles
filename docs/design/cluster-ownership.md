@@ -2,7 +2,7 @@
 
 Status: current bootstrap and agreed target, reviewed against this checkout. Live reconciliation is not established by configuration alone.
 
-NixOS owns hosts, the k3s runtime, and the minimum Flux bootstrap. Flux is the intended owner of Kubernetes add-ons and workloads. Nix owns dependency selection, pinning, rendering, and validation. Commit generated YAML so the desired resources remain reviewable. The source is this monorepo on `mutantmell-net/dotfiles`, with separate paths for each cluster.
+NixOS owns hosts, the k3s runtime, and the minimum Flux bootstrap. Flux is the intended owner of Kubernetes add-ons and workloads. Nix owns dependency selection, pinning, rendering, and validation. Commit generated YAML only for resources Flux reads from Git. CI must reproduce those files from their Nix definitions. The source is this monorepo on `mutantmell-net/dotfiles`, with separate paths for each cluster.
 
 Today `hosts/erebonia/k3s/flux.nix` installs controllers through `autoDeployCharts.flux2`. It does not declare a GitRepository, Kustomization, watched path, or source credential. Several platform add-ons are still NixOS-managed. Installing controllers does not mean GitOps delivery is operational.
 
@@ -16,18 +16,17 @@ The existing k3s state is local SQLite on a persisted btrfs subvolume with sched
 
 ## Registry and offline bootstrap comparison
 
-[Cluster dependency pins](../../lib/common/data/cluster.nix) feed the Erebonia k3s modules and the [bootstrap renderer](../../kubernetes/default.nix). The committed [Erebonia bootstrap](../../bootstrap/erebonia/flux-bootstrap.yaml) is an offline Flux Operator candidate. Keep it outside the future Flux watched tree. It requires the matching Nix-supplied local chart archive and must not be applied alongside the active community release.
+[Cluster dependency pins](../../lib/common/data/cluster.nix) feed the Erebonia k3s modules and the [bootstrap renderer](../../kubernetes/default.nix). Nix builds the offline Erebonia Flux Operator candidate in the Nix store. Keep only its Nix definition and pins in Git. It requires the matching Nix-supplied local chart archive and must not be applied alongside the active community release.
 
-To update a dependency, change its pin, regenerate, inspect the diff and run the check.
+After changing a pin, inspect the generated bootstrap and run the checks.
 
 ```sh
 out=$(nix build .#cluster-manifests --no-link --print-out-paths)
-cp -R "$out"/. bootstrap/
-git diff -- bootstrap
+cat "$out/erebonia/flux-bootstrap.yaml"
 ./scripts/run-checks.sh cluster-dependencies woodpecker-preloads woodpecker-admission
 ```
 
-The first build needs access to the pinned chart and image artifacts or a populated Nix cache. The validation step runs without a cluster or network. It checks the committed output byte-for-byte, renders the actual Helm archives including hooks, validates FluxInstance against the packaged CRD and compares the four controller digests with the selected Operator image's embedded distribution. For an Operator update, record its Linux amd64 manifest digest, the digest of the layer containing `data/flux-images/v<version>/upstream-alpine.yaml` and the selected controller digests. Verify running workloads separately during the lifecycle test. A chart-only comparison holds the Operator image fixed while changing the chart archive. The chart hash and version in Helm values make that change visible despite the stable k3s chart URL.
+The first build needs access to the pinned chart and image artifacts or a populated Nix cache. The validation step runs without a cluster or network. It reads the same bootstrap output shown above, renders the actual Helm archives including hooks, validates FluxInstance against the packaged CRD and compares the four controller digests with the selected Operator image's embedded distribution. For an Operator update, record its Linux amd64 manifest digest, the digest of the layer containing `data/flux-images/v<version>/upstream-alpine.yaml` and the selected controller digests. Verify running workloads separately during the lifecycle test. A chart-only comparison holds the Operator image fixed while changing the chart archive. The chart hash and version in Helm values make that change visible despite the stable k3s chart URL.
 
 Erebonia's active charts use [a separate URL compatibility rule](../../hosts/erebonia/k3s/active-charts.nix). Keep the original fingerprints fixed when updating pins. The original records retain their existing static URLs to avoid an unintended Helm upgrade. A changed record gets a unique local chart URL pointing to the verified archive, so even a same-version repack changes the HelmChart specification. Check that the release reconciles after activation.
 

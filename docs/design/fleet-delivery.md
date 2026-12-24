@@ -145,8 +145,9 @@ distinct from promotion credentials. Use a committed per-standalone-cluster path
 `wait`, and health checks order Kubernetes resources, not host upgrades. Define
 maintenance freezes for reconcilers as well as host updaters.
 
-The Nix dependency registry is authoritative; commit generated Flux YAML and
-check regeneration in CI. Pins must survive into deployed references: use image
+The Nix dependency registry is authoritative. Commit generated YAML only for
+resources Flux reads from Git and check regeneration in CI. Build and validate
+NixOS-owned bootstrap manifests in the Nix store. Pin runtime artifacts with image
 digests and digest-pinned OCI charts, or distribute exact verified charts through
 vendored/controlled immutable artifacts. A CI fetch hash plus a mutable runtime
 version reference is insufficient. Initially NixOS alone owns Flux bootstrap

@@ -61,12 +61,10 @@
     kustomizeController.tag = flux.controllers.kustomize-controller;
     notificationController.tag = flux.controllers.notification-controller;
   } [];
-  render = chart:
-    pkgs.runCommand "cluster-manifests" {} ''
-      mkdir -p $out/erebonia
-      cp ${chart.source} $out/erebonia/flux-bootstrap.yaml
-    '';
-  manifests = render op;
+  bootstrapPath = "erebonia/flux-bootstrap.yaml";
+  manifests = pkgs.runCommand "cluster-manifests" {} ''
+    install -Dm444 ${op.source} "$out/${bootstrapPath}"
+  '';
   # Fetch only the two content-addressed objects needed to verify the embedded release.
   fetch = kind: digest: let
     repo = lib.removePrefix "ghcr.io/" operator.repository;
@@ -87,9 +85,8 @@ in {
       nativeBuildInputs = [pkgs.kubernetes-helm (pkgs.python3.withPackages (p: [p.pyyaml p.jsonschema]))];
     } ''
       export HOME=$TMPDIR
-      diff -ru ${../bootstrap} ${manifests}
       tar -xOf ${fetch "blobs" operator.layer} data/flux-images/v${flux.version}/upstream-alpine.yaml >embedded.yaml
-      python ${./validate.py} ${pkgs.writeText "registry.json" (builtins.toJSON (removeAttrs registry ["identity"]))} ${fetch "manifests" operator.digest} ${op.source} ${op.package} ${baseline.source} ${baseline.package} ${previous.source} ${previous.package}
+      python ${./validate.py} ${pkgs.writeText "registry.json" (builtins.toJSON (removeAttrs registry ["identity"]))} ${fetch "manifests" operator.digest} ${manifests}/${bootstrapPath} ${op.package} ${baseline.source} ${baseline.package} ${previous.source} ${previous.package}
       touch $out
     '';
 }
