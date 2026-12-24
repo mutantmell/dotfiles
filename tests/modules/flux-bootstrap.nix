@@ -3,6 +3,7 @@
   images,
   preloads,
   bootstrapModule,
+  upgrade ? null,
 }: let
   refs = pkgs.lib.mapAttrs (_: pkgs.mmell.lib.oci.imageRef) images;
   inherit (import ../lib/flux-images.nix {inherit pkgs;}) fixture;
@@ -14,7 +15,10 @@
   '';
 in
   pkgs.testers.runNixOSTest {
-    name = "flux-bootstrap";
+    name =
+      if upgrade == null
+      then "flux-bootstrap"
+      else "flux-chart-upgrade";
     nodes.machine = {
       imports = [../lib/test-minimal-base.nix bootstrapModule];
       virtualisation = {
@@ -22,7 +26,16 @@ in
         cores = 2;
         diskSize = 8192;
       };
-      environment.etc."helm-image".source = helmImage;
+      environment.etc =
+        {
+          "helm-image".source = helmImage;
+        }
+        // pkgs.lib.optionalAttrs (upgrade != null) {
+          "upgrade/current.tgz".source = upgrade.op.package;
+          "upgrade/current.yaml".source = upgrade.op.source;
+          "upgrade/broken.yaml".source = upgrade.broken.source;
+        };
+      environment.systemPackages = pkgs.lib.optional (upgrade != null) pkgs.kubernetes-helm;
       networking.firewall.trustedInterfaces = ["cni0" "flannel.1"];
       networking.dhcpcd.denyInterfaces = ["cni0" "flannel.*" "veth*"];
       services.k3s = {
@@ -76,6 +89,19 @@ in
                   assert container["ready"] and container["imageID"] == ref, container
           return machine.succeed(flux + "get fluxinstance flux -o jsonpath='{.metadata.uid}'")
 
+      ${pkgs.lib.optionalString (upgrade != null) (builtins.readFile ./flux-chart-upgrade.py)}
+
+      def restart_and_repair() -> None:
+          machine.succeed("systemctl restart k3s")
+          assert healthy() == uid
+          # Persisted Ready conditions alone cannot prove live reconciliation.
+          get_uid = flux + "get deployment notification-controller -o jsonpath='{.metadata.uid}'"
+          previous = machine.succeed(get_uid)
+          machine.succeed(flux + "delete deployment notification-controller")
+          machine.succeed(flux + "annotate fluxinstance flux reconcile.fluxcd.io/requestedAt=$(date +%s)")
+          assert healthy() == uid
+          assert machine.succeed(get_uid) != previous
+
       machine.start()
       try:
           uid = healthy()
@@ -90,15 +116,11 @@ in
               helm = status(pod, "helm")
               assert helm["imageID"] == expected, helm
 
-          machine.succeed("systemctl restart k3s")
-          assert healthy() == uid
-          # Persisted Ready conditions alone cannot prove live reconciliation.
-          get_uid = flux + "get deployment notification-controller -o jsonpath='{.metadata.uid}'"
-          previous = machine.succeed(get_uid)
-          machine.succeed(flux + "delete deployment notification-controller")
-          machine.succeed(flux + "annotate fluxinstance flux reconcile.fluxcd.io/requestedAt=$(date +%s)")
-          assert healthy() == uid
-          assert machine.succeed(get_uid) != previous
+          ${
+        if upgrade == null
+        then "restart_and_repair()"
+        else ''rehearse(machine, healthy, restart_and_repair, "${upgrade.from}", "${upgrade.to}")''
+      }
       finally:
           print(machine.execute("k3s kubectl get pods -A -o wide; k3s kubectl get events -A | tail -40; k3s crictl images --digests"))
     '';

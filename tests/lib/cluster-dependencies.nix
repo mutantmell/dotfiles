@@ -4,7 +4,8 @@
   inherit (registry) charts operator flux identity;
   inherit (import ../../kubernetes {inherit pkgs;}) bootstrapModule moduleFor render op manifests bootstrapPath;
   inherit (import ./flux-images.nix {inherit pkgs;}) images preload preloads;
-  previous = (render (moduleFor (charts.flux-operator // flux.comparisonChart))).flux-operator;
+  comparisonModule = moduleFor (charts.flux-operator // flux.comparisonChart);
+  previous = (render comparisonModule).flux-operator;
   baseline =
     (render {
       services.k3s.autoDeployCharts.flux2 =
@@ -29,6 +30,21 @@
     assert builtins.match "sha256:[0-9a-f]{64}" digest != null; "${preloads.flux-operator}/blobs/sha256/${lib.removePrefix "sha256:" digest}";
 in {
   bootstrapTest = import ../modules/flux-bootstrap.nix {inherit pkgs images preloads bootstrapModule;};
+  chartUpgradeTest = import ../modules/flux-bootstrap.nix {
+    inherit pkgs images preloads;
+    bootstrapModule = comparisonModule;
+    upgrade = {
+      inherit op;
+      from = flux.comparisonChart.version;
+      to = charts.flux-operator.version;
+      # Reach a real failed Helm revision via Kubernetes Deployment validation.
+      broken =
+        (render {
+          imports = [bootstrapModule];
+          services.k3s.autoDeployCharts.flux-operator.values.strategy.type = "InvalidStrategy";
+        }).flux-operator;
+    };
+  };
   check = assert import ./test-pins.nix {inherit pkgs registry preload images;};
     pkgs.runCommand "cluster-dependencies" {
       nativeBuildInputs = [pkgs.kubernetes-helm (pkgs.python3.withPackages (p: [p.pyyaml p.jsonschema]))];

@@ -128,6 +128,12 @@
         else null
       } =
         import ./tests/modules/flux-adoption.nix {inherit pkgs;};
+      ${
+        if system == "x86_64-linux"
+        then "flux-chart-upgrade-rehearsal"
+        else null
+      } =
+        (import ./tests/lib/cluster-dependencies.nix {inherit pkgs;}).chartUpgradeTest;
       cluster-manifests = (import ./kubernetes {inherit pkgs;}).manifests;
       jenv = import packages/jenv.nix {
         inherit (pkgs) lib stdenv fetchFromGitHub installShellFiles;
