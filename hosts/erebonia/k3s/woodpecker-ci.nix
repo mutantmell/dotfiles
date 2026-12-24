@@ -79,10 +79,8 @@ in {
       done
       k3s crictl images >/dev/null
 
-      k3s ctr --namespace k8s.io images import ${images.agent}
-      k3s ctr --namespace k8s.io images import ${images.pluginGit}
+      ${import ../../../kubernetes/preload.nix {inherit pkgs images;}}
       k3s ctr --namespace k8s.io images import ${images.pluginGitInternalCa}
-      k3s ctr --namespace k8s.io images import ${images.busybox}
       k3s ctr --namespace k8s.io images import ${images.dotfilesCiNix}
       ${images.ciWorker} | k3s ctr --namespace k8s.io images import -
 
@@ -354,7 +352,7 @@ in {
               {
                 name = "agent";
                 image = pkgs.mmell.lib.data.cluster.refs.agent;
-                imagePullPolicy = "IfNotPresent";
+                imagePullPolicy = "Never";
                 env = [
                   {
                     name = "WOODPECKER_SERVER";

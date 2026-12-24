@@ -24,14 +24,21 @@ To update a dependency, change its pin, regenerate, inspect the diff and run the
 out=$(nix build .#cluster-manifests --no-link --print-out-paths)
 cp -R "$out"/. bootstrap/
 git diff -- bootstrap
-./scripts/run-checks.sh cluster-dependencies
+./scripts/run-checks.sh cluster-dependencies woodpecker-preloads
 ```
 
 The first build needs access to the pinned chart and image artifacts or a populated Nix cache. The validation step runs without a cluster or network. It checks the committed output byte-for-byte, renders the actual Helm archives including hooks, validates FluxInstance against the packaged CRD and compares the four controller digests with the selected Operator image's embedded distribution. For an Operator update, record its Linux amd64 manifest digest, the digest of the layer containing `data/flux-images/v<version>/upstream-alpine.yaml` and the selected controller digests. Verify running workloads separately during the lifecycle test. A chart-only comparison holds the Operator image fixed while changing the chart archive. The chart hash and version in Helm values make that change visible despite the stable k3s chart URL.
 
-| Existing dependency                 | Ownership and pin boundary                                                                                                                                                                                                                                                                                                                                                                                                          |
-| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| k3s and host runtimes               | Erebonia selects k3s 1.36 from locked Nixpkgs.                                                                                                                                                                                                                                                                                                                                                                                      |
-| Flux, cert-manager, Kyverno, Multus | Nix supplies verified chart archives. The offline Flux baseline pins controller and CLI hook images. The existing host retains its controller selection pending adoption checks. Other chart-managed images still need qualification during add-on migration.                                                                                                                                                                       |
-| KubeVirt and macvtap                | Nix verifies the operator YAML. Operator-selected images and the macvtap DaemonSet tag remain outside the bootstrap validation.                                                                                                                                                                                                                                                                                                     |
-| Woodpecker                          | Nix pins agent, Git plugin and BusyBox source digests and archive hashes. Preload names, admission references, agent and clone settings share registry data. Imported Docker archives use local tags because containerd may lose the source repo digest on import. The CA plugin and CI image are local builds. Keep their tag changes coordinated with preload and pruning. The worker VM still uses the local ci-worker-base tag. |
+### Current pin coverage
+
+- Erebonia selects k3s 1.36 and host runtimes from locked Nixpkgs.
+- Nix supplies verified archives for Flux, cert-manager, Kyverno and Multus. The offline Flux baseline pins controller and CLI hook images. The existing host retains its controller selection pending adoption checks. Other chart-managed images still need qualification during add-on migration.
+- Nix verifies the KubeVirt operator YAML. Operator-selected images and the macvtap DaemonSet tag remain outside bootstrap validation.
+
+### Woodpecker preloads
+
+The registry records three different identities for each external image. The registry digest selects the upstream image, the Nix hash verifies the Docker archive, and `importedDigests` identifies the manifest containerd reconstructs from that archive. These digests can differ. The import service checks the reconstructed digest before registering the local digest reference used by the agent and admission policy. The agent uses `imagePullPolicy: Never` because its local manifest may be unavailable upstream.
+
+When updating an external image, bump the source digest, archive hash and final tag together. Run `woodpecker-preloads` in the disposable VM. Review the reported imported digest against the selected archive before updating `importedDigests`. Rerun the check to verify all three images resolve through CRI after repeated imports. A digest mismatch stops the import service. Inspect `journalctl -u woodpecker-ci-import-images` and roll back the host generation if needed.
+
+The internal CA plugin and CI image are local builds. Their tags remain coordinated with preload, clone settings, admission and pruning. The worker VM still uses the local ci-worker-base tag.

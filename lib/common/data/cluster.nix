@@ -55,14 +55,19 @@
       finalImageTag = "stable-musl";
     };
   };
+  importedDigests = {
+    agent = "sha256:ca82786e6ab92cec9afd4b6ea5c740a42a88212dedb1e62dd0cad798e7403ace";
+    pluginGit = "sha256:368b1c32f4d3f574cc1021025fc9c44b8fb6924fe4e71af967715f3eb47c1b39";
+    busybox = "sha256:e132c997145ac95b86626f3ffe0086ea93e9706615cd687d5c828834ca302cb8";
+  };
   localTags = {
     pluginGitInternalCa = "2.9.1-internal-ca";
     ci = "0.1.3";
   };
 in {
-  inherit charts identity woodpecker localTags;
+  inherit charts identity woodpecker importedDigests localTags;
   refs =
-    (lib.mapAttrs (_: image: "${image.finalImageName}:${image.finalImageTag}") woodpecker)
+    (lib.mapAttrs (name: image: "${image.imageName}@${importedDigests.${name}}") woodpecker)
     // {
       pluginGitInternalCa = "localhost/woodpecker-plugin-git:${localTags.pluginGitInternalCa}";
       ci = "localhost/dotfiles-ci-nix:${localTags.ci}";

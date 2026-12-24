@@ -15,13 +15,19 @@ flux = registry["flux"]
 controllers = flux["controllers"]
 digest = re.compile("sha256:[a-f0-9]{64}")
 
+assert set(controllers) == {
+    "source-controller", "kustomize-controller", "helm-controller", "notification-controller"
+}
+assert re.fullmatch(r"\d+\.\d+\.\d+", flux["version"])
 for pin in registry["charts"].values():
     assert re.fullmatch(r"v?\d+\.\d+\.\d+", pin["version"]), pin
     assert re.fullmatch(r"sha256-[A-Za-z0-9+/]{43}=", pin["hash"]), pin
 for name, pin in registry["woodpecker"].items():
     assert digest.fullmatch(pin["imageDigest"]), pin
     assert re.fullmatch(r"sha256-[A-Za-z0-9+/]{43}=", pin["hash"]), pin
-    assert registry["refs"][name] == pin["finalImageName"] + ":" + pin["finalImageTag"]
+    imported = registry["importedDigests"][name]
+    assert digest.fullmatch(imported), name
+    assert registry["refs"][name] == pin["imageName"] + "@" + imported
 
 assert operator["layer"] in [l["digest"] for l in json.loads(Path(manifest).read_text())["layers"]]
 embedded = yaml.safe_load(Path("embedded.yaml").read_text())

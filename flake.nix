@@ -478,6 +478,7 @@
         formatting = treefmtEval.${system}.config.build.check self;
       }
       // (nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+        woodpecker-preloads = import ./kubernetes/preload-test.nix {inherit pkgs;};
         cluster-dependencies = (import ./kubernetes {inherit pkgs;}).check;
         # The host evaluation excludes Angbar's standalone user profile.
         home-eval-angbar = evalCheck "home-eval-angbar" self.homeConfigurations."mutantmell@angbar".activationPackage;
