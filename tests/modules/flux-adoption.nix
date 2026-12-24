@@ -1,0 +1,59 @@
+# Opt-in rehearsal for the current community release. No live cluster access.
+{pkgs}: let
+  inherit (pkgs) lib;
+  inherit (pkgs.mmell.lib) oci;
+  inherit (pkgs.mmell.lib.data.cluster) charts flux;
+  inherit (flux) rehearsal;
+  inherit (import ../../kubernetes {inherit pkgs;}) render op;
+  inherit (import ../lib/flux-images.nix {inherit pkgs;}) fixture download images preloads;
+  baseline = {
+    imports = [../../hosts/erebonia/k3s/flux.nix];
+    services.k3s.autoDeployCharts.flux2 = charts.flux2;
+  };
+  keep =
+    (render {
+      imports = [baseline];
+      services.k3s.autoDeployCharts.flux2.values.crds.annotations."helm.sh/resource-policy" = "keep";
+    }).flux2;
+  # flux-cli uses a Docker manifest list, not an OCI index.
+  cli = pkgs.dockerTools.pullImage (import ../../kubernetes/archive-pin.nix {
+    imageName = oci.imageName flux.cli;
+    imageDigest = flux.cli.digest;
+    finalImageTag = "v${flux.version}";
+    hash = rehearsal.cliHash;
+  });
+  pins = images // {image-reflector-controller = rehearsal.reflector;};
+  layouts =
+    preloads
+    // {
+      image-reflector-controller = download "image-reflector-controller" rehearsal.reflector rehearsal.reflectorHash;
+    };
+in
+  pkgs.testers.runNixOSTest {
+    name = "flux-adoption";
+    nodes.machine = {
+      imports = [../lib/test-minimal-base.nix baseline];
+      virtualisation = {
+        memorySize = 4096;
+        cores = 2;
+        diskSize = 10240;
+      };
+      networking.firewall.trustedInterfaces = ["cni0" "flannel.1"];
+      networking.dhcpcd.denyInterfaces = ["cni0" "flannel.*" "veth*"];
+      services.k3s = {
+        enable = true;
+        package = pkgs.mmell.k3s;
+        disable = ["traefik" "servicelb" "metrics-server" "local-storage"];
+        images = [pkgs.mmell.k3s.airgap-images cli] ++ lib.mapAttrsToList (name: fixture pins.${name} (rehearsal.tags.${name} or "preloaded") name) layouts;
+      };
+      environment.etc = {
+        "pilot/keep.yaml".source = keep.source;
+        "pilot/operator.yaml".source = op.source;
+        "pilot/flux-operator.tgz".source = op.package;
+      };
+    };
+    testScript = ''
+      ${builtins.readFile ./flux-adoption.py}
+      rehearse(machine, subtest, ${builtins.toJSON (lib.mapAttrs (_: oci.imageRef) pins)})
+    '';
+  }

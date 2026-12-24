@@ -94,6 +94,19 @@ in {
   flux = {
     version = "2.8.8";
     namespace = fluxNamespace;
+    # Offline tags required by the existing 2.18.4 chart, including its hook.
+    rehearsal = {
+      reflector = fluxImage "image-reflector-controller" "sha256:45b219b1baddedcc0d6cd09da77c57d235bd225652eafb168981fb78cede640d";
+      reflectorHash = "sha256-Kic6Q0YbomfznKz4kJdKbILj8YZUK/+X3LKhyNsrMQs=";
+      cliHash = "sha256-h9aTVOFxlRadZpwx64hfBsOeMY6OC1Fo7VVO4vjJWs8=";
+      tags = {
+        image-reflector-controller = "v1.1.2";
+        helm-controller = "v1.5.5";
+        kustomize-controller = "v1.8.5";
+        notification-controller = "v1.8.4";
+        source-controller = "v1.8.5";
+      };
+    };
     # Real chart-only comparison with the current Operator image.
     comparisonChart = {
       version = "0.64.0";

@@ -5,14 +5,7 @@
   bootstrapModule,
 }: let
   refs = pkgs.lib.mapAttrs (_: pkgs.mmell.lib.oci.imageRef) images;
-  # Skopeo provides the entire OCI layout. Add the containerd import name
-  # to its outer index so k3s registers the original repository and digest.
-  fixture = name: layout:
-    pkgs.runCommand "${name}.tar" {nativeBuildInputs = [pkgs.jq];} ''
-      jq --arg ref "${pkgs.mmell.lib.oci.imageName images.${name}}:preloaded" \
-        '.manifests[0].annotations["io.containerd.image.name"] = $ref' ${layout}/index.json > index.json
-      tar --sort=name --mtime=@1 --owner=0 --group=0 -cf "$out" index.json -C ${layout} oci-layout blobs
-    '';
+  inherit (import ../lib/flux-images.nix {inherit pkgs;}) fixture;
   # Derive the expected Helm job image ID from the pinned k3s release bundle.
   helmImage = pkgs.runCommand "helm-image" {nativeBuildInputs = [pkgs.zstd pkgs.jq];} ''
     tar --zstd -xOf ${pkgs.mmell.k3s.airgap-images} index.json |
@@ -36,7 +29,7 @@ in
         enable = true;
         package = pkgs.mmell.k3s;
         disable = ["traefik" "servicelb" "metrics-server" "local-storage"];
-        images = [pkgs.mmell.k3s.airgap-images] ++ pkgs.lib.mapAttrsToList fixture preloads;
+        images = [pkgs.mmell.k3s.airgap-images] ++ pkgs.lib.mapAttrsToList (name: fixture images.${name} "preloaded" name) preloads;
       };
     };
     testScript = ''

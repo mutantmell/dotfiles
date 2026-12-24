@@ -46,6 +46,24 @@ The check compares the running Operator and four controller image IDs with the r
 
 A passing cold boot establishes that the candidate can install on an empty cluster. Rehearse adoption from the existing community chart separately before switching Erebonia.
 
+### Rehearsing adoption from the community chart
+
+Run `nix build --no-link -L .#flux-adoption-rehearsal` on an x86_64 Linux KVM builder. Add `--rebuild` to repeat an already cached run. This opt-in exercise uses a disposable VM with no live kubeconfig or production data. It deliberately interrupts Flux reconciliation. The permanent `flux-bootstrap` check covers clean installation separately.
+
+The starting point is Erebonia's community chart 2.18.4 with its current values. The chart recognizes `imageReflectionController`, so the existing `imageReflectorController` setting leaves the reflector running. Expect five controller Deployments and 13 CRDs. The four-controller Operator configuration omits the reflector. Preserving the image CRDs does not preserve a running controller for image policies or repositories. Inventory consumers before retiring that controller.
+
+The [rehearsal](../../tests/modules/flux-adoption.nix) loads the exact tags requested by the community chart from pinned images. The `flux.rehearsal` records in the registry are specific to this comparison. Recheck the tags against the rendered chart if the baseline changes. The pre-install Flux CLI hook uses a Docker archive and the reflector uses a Skopeo layout. To refresh either fixture after a pin change, set its fixture hash to `lib.fakeHash`, build the rehearsal, review the reported hash and update the registry. The normal five-image refresh command covers the Operator and its four controllers.
+
+The VM creates suspended GitRepository, ImageRepository and ImagePolicy objects. It compares their UIDs and specifications and all 13 CRD UIDs at each transition. It uses the NixOS-generated chart and manifest files directly to stage the transition inside the VM. This tests k3s and Helm behavior without switching a live NixOS generation.
+
+1. **Preserve the existing installation.** Stop k3s and save the SQLite database before changing ownership. Keep the original chart, manifests and matching server token available. Start k3s and upgrade the same community release with `crds.annotations."helm.sh/resource-policy" = "keep"`. Check that the upgrade has completed before uninstalling. A live-object annotation alone does not demonstrate that the release manifest contains the retention policy.
+2. **Transfer ownership.** Withdraw the old auto-deploy manifest, then remove the old HelmChart. [Removing a manifest file](https://docs.k3s.io/installation/packaged-components#auto-deploying-manifests-addons) alone leaves existing resources in place. Wait for uninstall and check retained objects before staging the Operator chart and FluxInstance. Expect a period with no Flux controllers. Verify the new controller image IDs and compare retained object identities with the baseline.
+3. **Rehearse fallback.** Stop k3s, withdraw the candidate inputs, restore the original chart inputs and database, then reboot and restart the reflector Deployment. Check that the original release, running image IDs and probe inventory recover. The [k3s SQLite restore procedure](https://docs.k3s.io/datastore/backup-restore#backup-and-restore-with-sqlite) requires the matching server token. Restoring the database rewinds the whole cluster, including unrelated writes since the checkpoint. A NixOS generation rollback alone leaves the changed database in place.
+
+**Review permissions before adoption.** In the VM, Flux 2.8.8 created a `crd-controller-flux-system` ClusterRoleBinding naming `image-reflector-controller` even though the corresponding service account was absent. Check the new bindings separately from the removed Helm bindings. A binding that names an absent account can grant access if that account is recreated. Review who can create service accounts and [run workloads in the Flux namespace](https://kubernetes.io/docs/concepts/security/rbac-good-practices/#workload-creation).
+
+This rehearsal does not authorize deployment. A live transition needs a separate decision, a coordinated maintenance window and a recoverable checkpoint for Erebonia. The VM does not establish off-host recovery, production registry access or safe migration of every workload.
+
 ### Current pin coverage
 
 - Erebonia and the Flux and Woodpecker VM tests share `pkgs.mmell.k3s`, currently k3s 1.36 from locked Nixpkgs.
