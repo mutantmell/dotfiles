@@ -18,6 +18,8 @@ The existing k3s state is local SQLite on a persisted btrfs subvolume with sched
 
 [Cluster dependency pins](../../lib/common/data/cluster.nix) feed the Erebonia k3s modules and the [bootstrap renderer](../../kubernetes/default.nix). Nix builds the offline Erebonia Flux Operator candidate in the Nix store. Keep only its Nix definition and pins in Git. It requires the matching Nix-supplied local chart archive and must not be applied alongside the active community release.
 
+The Flux Operator, controllers and CLI use image records with `registry`, `repository` and `digest` fields. Keep the registry hostname out of the repository path and include the `sha256:` prefix in the digest. The [OCI helpers](../../lib/common/oci.nix) format references for Helm and runtime checks. The bootstrap fetcher currently supports GHCR.
+
 After changing a pin, inspect the generated bootstrap and run the checks.
 
 ```sh

@@ -32,8 +32,17 @@ for name, pin in registry["woodpecker"].items():
 assert operator["layer"] in [l["digest"] for l in json.loads(Path(manifest).read_text())["layers"]]
 embedded = yaml.safe_load(Path("embedded.yaml").read_text())
 images = {i["name"]: i["digest"] for i in embedded["images"]}
-for name, expected in controllers.items():
-    assert digest.fullmatch(expected) and images["ghcr.io/fluxcd/" + name] == expected, name
+
+
+def image_name(pin):
+    return pin["registry"] + "/" + pin["repository"]
+
+
+assert image_name(flux["namespace"]) == "ghcr.io/fluxcd"
+for name, pin in controllers.items():
+    assert image_name(pin) == "ghcr.io/fluxcd/" + name
+    assert digest.fullmatch(pin["digest"]) and images[image_name(pin)] == pin["digest"], name
+assert image_name(flux["cli"]) == "ghcr.io/fluxcd/flux-cli"
 
 
 def image_refs(obj):
@@ -78,11 +87,11 @@ def render(source, package, expected):
     return identity, (res, extra)
 
 
-expected = [operator["repository"] + ":v" + operator["version"] + "@" + operator["digest"]]
+expected = [image_name(operator["image"]) + ":v" + operator["version"] + "@" + operator["image"]["digest"]]
 current, resources = render(op, chart, expected)
 old, before = render(previous, old_chart, expected)
 assert resources[1] and resources == before
 assert current != old
 assert current == {k: registry["charts"]["flux-operator"][k] for k in ("version", "hash")}
-render(community, baseline, ["ghcr.io/fluxcd/" + k + "@" + v
-                             for k, v in {**controllers, "flux-cli": flux["cli"]}.items()])
+render(community, baseline, [image_name(pin) + "@" + pin["digest"]
+                             for pin in [*controllers.values(), flux["cli"]]])

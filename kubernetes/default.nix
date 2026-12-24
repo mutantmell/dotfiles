@@ -1,5 +1,6 @@
 {pkgs}: let
   inherit (pkgs) lib;
+  inherit (pkgs.mmell.lib) oci;
   registry = pkgs.mmell.lib.data.cluster;
   inherit (registry) charts operator flux identity;
   # Build the exact autoDeployCharts resources without enabling the pilot on a host.
@@ -26,8 +27,8 @@
     bootstrap chart {
       web.enabled = false;
       image = {
-        inherit (operator) repository;
-        tag = "v${operator.version}@${operator.digest}";
+        repository = oci.imageName operator.image;
+        tag = oci.tagWithDigest operator.image "v${operator.version}";
       };
     } [
       {
@@ -40,7 +41,7 @@
         spec = {
           distribution = {
             inherit (flux) version;
-            registry = "ghcr.io/fluxcd";
+            registry = oci.imageName flux.namespace;
           };
           components = builtins.attrNames flux.controllers;
         };
@@ -55,21 +56,23 @@
   baseline = bootstrap charts.flux2 {
     imageAutomationController.create = false;
     imageReflectionController.create = false;
-    cli.tag = flux.cli;
-    sourceController.tag = flux.controllers.source-controller;
-    helmController.tag = flux.controllers.helm-controller;
-    kustomizeController.tag = flux.controllers.kustomize-controller;
-    notificationController.tag = flux.controllers.notification-controller;
+    cli.tag = flux.cli.digest;
+    sourceController.tag = flux.controllers.source-controller.digest;
+    helmController.tag = flux.controllers.helm-controller.digest;
+    kustomizeController.tag = flux.controllers.kustomize-controller.digest;
+    notificationController.tag = flux.controllers.notification-controller.digest;
   } [];
   bootstrapPath = "erebonia/flux-bootstrap.yaml";
   manifests = pkgs.runCommand "cluster-manifests" {} ''
     install -Dm444 ${op.source} "$out/${bootstrapPath}"
   '';
   # Descriptors come from registry JSON and are used in URLs and file paths.
-  fetchOCI = repository: kind: digest:
+  fetchOCI = image: kind: digest:
+    # The anonymous token exchange below is specific to GHCR.
+    assert image.registry == "ghcr.io";
     assert builtins.match "sha256:[0-9a-f]{64}" digest != null;
     let
-      repo = lib.removePrefix "ghcr.io/" repository;
+      repo = image.repository;
     in
       pkgs.runCommand "oci-${kind}" {
         outputHash = lib.removePrefix "sha256:" digest;
@@ -80,22 +83,18 @@
         token=$(curl --retry 3 -fsSL "https://ghcr.io/token?service=ghcr.io&scope=repository:${repo}:pull" | jq -er .token)
         curl --retry 3 -fsSL -H "Authorization: Bearer $token" -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json' https://ghcr.io/v2/${repo}/${kind}/${digest} -o $out
       '';
-  refs =
-    lib.mapAttrs (name: digest: "ghcr.io/fluxcd/${name}@${digest}") flux.controllers
-    // {
-      flux-operator = "${operator.repository}@${operator.digest}";
-    };
-  bootstrapModule = import ./bootstrap-module.nix {inherit pkgs op refs fetchOCI;};
+  images = flux.controllers // {flux-operator = operator.image;};
+  bootstrapModule = import ./bootstrap-module.nix {inherit pkgs op images fetchOCI;};
 in {
   inherit manifests bootstrapModule;
-  bootstrapTest = import ./bootstrap-test.nix {inherit pkgs refs bootstrapModule;};
+  bootstrapTest = import ./bootstrap-test.nix {inherit pkgs images bootstrapModule;};
   check = assert import ./test-pins.nix {inherit pkgs registry;};
     pkgs.runCommand "cluster-dependencies" {
       nativeBuildInputs = [pkgs.kubernetes-helm (pkgs.python3.withPackages (p: [p.pyyaml p.jsonschema]))];
     } ''
       export HOME=$TMPDIR
-      tar -xOf ${fetchOCI operator.repository "blobs" operator.layer} data/flux-images/v${flux.version}/upstream-alpine.yaml >embedded.yaml
-      python ${./validate.py} ${pkgs.writeText "registry.json" (builtins.toJSON (removeAttrs registry ["identity"]))} ${fetchOCI operator.repository "manifests" operator.digest} ${manifests}/${bootstrapPath} ${op.package} ${baseline.source} ${baseline.package} ${previous.source} ${previous.package}
+      tar -xOf ${fetchOCI operator.image "blobs" operator.layer} data/flux-images/v${flux.version}/upstream-alpine.yaml >embedded.yaml
+      python ${./validate.py} ${pkgs.writeText "registry.json" (builtins.toJSON (removeAttrs registry ["identity"]))} ${fetchOCI operator.image "manifests" operator.image.digest} ${manifests}/${bootstrapPath} ${op.package} ${baseline.source} ${baseline.package} ${previous.source} ${previous.package}
       touch $out
     '';
 }

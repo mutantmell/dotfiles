@@ -3,6 +3,13 @@
   registry,
 }: let
   inherit (pkgs) lib;
+  inherit (pkgs.mmell.lib) oci;
+  # Registry ports and nested repository paths must survive formatting.
+  sample = {
+    registry = "registry.example:5000";
+    repository = "a/b/controller";
+    digest = "sha256:${builtins.hashString "sha256" "example"}";
+  };
   # Change just the source digest while deliberately keeping the old archive hash.
   archiveChanges = pin: let
     changed = import ./archive-pin.nix (pin // {imageDigest = "sha256:${builtins.hashString "sha256" pin.imageDigest}";});
@@ -29,5 +36,7 @@
   in
     version != existing && hash != existing && version != hash;
 in
+  assert oci.imageRef sample == "registry.example:5000/a/b/controller@${sample.digest}";
+  assert oci.taggedImageRef sample "v1" == "registry.example:5000/a/b/controller:v1@${sample.digest}";
   assert lib.all archiveChanges (builtins.attrValues registry.woodpecker);
   assert lib.all chartChanges (builtins.attrNames current.autoDeployCharts); true

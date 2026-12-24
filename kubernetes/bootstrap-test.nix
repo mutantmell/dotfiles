@@ -1,8 +1,9 @@
 {
   pkgs,
-  refs,
+  images,
   bootstrapModule,
 }: let
+  refs = pkgs.lib.mapAttrs (_: pkgs.mmell.lib.oci.imageRef) images;
   # Derive the expected Helm job image ID from the pinned k3s release bundle.
   helmImage = pkgs.runCommand "helm-image" {nativeBuildInputs = [pkgs.zstd pkgs.jq];} ''
     tar --zstd -xOf ${pkgs.k3s_1_36.airgap-images} index.json |

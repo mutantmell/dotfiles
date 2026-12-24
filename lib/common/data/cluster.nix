@@ -1,4 +1,13 @@
 {lib}: let
+  fluxNamespace = {
+    registry = "ghcr.io";
+    repository = "fluxcd";
+  };
+  fluxImage = name: digest: {
+    inherit (fluxNamespace) registry;
+    repository = "${fluxNamespace.repository}/${name}";
+    inherit digest;
+  };
   charts = {
     flux-operator = {
       name = "flux-operator";
@@ -74,15 +83,19 @@ in {
   };
   operator = {
     version = "0.65.0";
-    repository = "ghcr.io/controlplaneio-fluxcd/flux-operator";
     # Linux amd64 manifest and embedded distribution layer.
-    digest = "sha256:38cedbde15af266115f81068b4a089920bafe89cfa94e2c40ce0e06b636ab44d";
+    image = {
+      registry = "ghcr.io";
+      repository = "controlplaneio-fluxcd/flux-operator";
+      digest = "sha256:38cedbde15af266115f81068b4a089920bafe89cfa94e2c40ce0e06b636ab44d";
+    };
     layer = "sha256:5f285f73a75fb2cbb89c77773f03d5e19c3b01f66960355de48df34e0970bcfa";
   };
   flux = {
     version = "2.8.8";
-    cli = "sha256:3113a880461938a47ab2ec877aecbf19c570e4df9848d20228d1b4d2c7f8a764";
-    controllers = {
+    namespace = fluxNamespace;
+    cli = fluxImage "flux-cli" "sha256:3113a880461938a47ab2ec877aecbf19c570e4df9848d20228d1b4d2c7f8a764";
+    controllers = lib.mapAttrs fluxImage {
       source-controller = "sha256:65172e2405cf95b92c4b00cefd28d5e8ffd1f81d6d097f85c6e83a9c557c9def";
       kustomize-controller = "sha256:70e2a25edeee82690e68662409fb1b60f7d3084c93435e8ab5337a6e0244ffed";
       helm-controller = "sha256:b4b8f7715cc7cb61382eeb82bea108d1bdd965b00e7192c5dc9ab7436a33658b";

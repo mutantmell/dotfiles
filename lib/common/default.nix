@@ -1,4 +1,5 @@
 {lib, ...}: {
+  oci = import ./oci.nix;
   data = import ./data {inherit lib;};
   nftables = {
     # Build an egress filter table body with default-drop output chain.

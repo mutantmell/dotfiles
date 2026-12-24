@@ -1,17 +1,17 @@
 {
   pkgs,
   op,
-  refs,
+  images,
   fetchOCI,
 }: {
   lib,
   config,
   ...
 }: let
-  archive = name: ref: let
-    repository = lib.head (lib.splitString "@" ref);
-    digest = lib.last (lib.splitString "@" ref);
-    fetch = fetchOCI repository;
+  inherit (pkgs.mmell.lib) oci;
+  archive = name: pin: let
+    inherit (pin) digest;
+    fetch = fetchOCI pin;
     # Only read verified manifests during evaluation. Nix needs their descriptors
     # to declare the individual fixed-output downloads for this VM.
     readManifest = d: builtins.fromJSON (builtins.readFile (fetch "manifests" d));
@@ -20,8 +20,8 @@
       if root ? manifests
       then
         (lib.findSingle (m: m.platform.os or null == "linux" && m.platform.architecture or null == "amd64")
-          (throw "No linux/amd64 image for ${ref}")
-          (throw "Ambiguous linux/amd64 images for ${ref}")
+          (throw "No linux/amd64 image for ${oci.imageRef pin}")
+          (throw "Ambiguous linux/amd64 images for ${oci.imageRef pin}")
           root.manifests).digest
       else digest;
     image = readManifest child;
@@ -37,7 +37,7 @@
       jq --argjson size "$(stat -c%s "$manifest")" '{
         schemaVersion: 2,
         manifests: [{mediaType, digest: "${digest}", size: $size,
-          annotations: {"io.containerd.image.name": "${repository}:preloaded"}}]
+          annotations: {"io.containerd.image.name": "${oci.imageName pin}:preloaded"}}]
       }' "$manifest" > index.json
       tar --sort=name --mtime=@1 --owner=0 --group=0 -cf "$out" index.json oci-layout blobs
     '';
@@ -49,7 +49,7 @@ in {
     }
   ];
   services.k3s = {
-    images = lib.mapAttrsToList archive refs;
+    images = lib.mapAttrsToList archive images;
     charts."flux-operator.tgz" = op.package;
     manifests.flux-bootstrap.source = op.source;
   };
