@@ -481,6 +481,7 @@
         formatting = treefmtEval.${system}.config.build.check self;
       }
       // (nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
+        flux-bootstrap-guards = import ./tests/lib/flux-bootstrap-guards.nix {inherit pkgs;};
         flux-bootstrap = (import ./tests/lib/cluster-dependencies.nix {inherit pkgs;}).bootstrapTest;
         woodpecker-admission = import ./kubernetes/admission-test.nix {
           inherit pkgs;

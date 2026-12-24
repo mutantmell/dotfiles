@@ -29,6 +29,10 @@ in {
   config = lib.mkIf cfg.enable {
     assertions = [
       {
+        assertion = config.services.k3s.enable && config.services.k3s.role == "server";
+        message = "Flux bootstrap requires an enabled k3s server.";
+      }
+      {
         assertion = !(config.services.k3s.autoDeployCharts ? flux2);
         message = "Remove the community flux2 chart before enabling the Flux Operator bootstrap.";
       }

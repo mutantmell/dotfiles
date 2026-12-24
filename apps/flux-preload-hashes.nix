@@ -1,5 +1,8 @@
 # Print a replacement preloadHashes block only after all downloads succeed.
-{pkgs}: let
+{
+  pkgs,
+  systemPolicy ? "/etc/containers/policy.json",
+}: let
   inherit (import ../tests/lib/flux-images.nix {inherit pkgs;}) images fetchPreload defaultPolicy;
   refresh = name: image: ''
     out="$tmp/${name}"
@@ -14,15 +17,24 @@
       tmp=$(mktemp -d)
       trap 'rm -rf "$tmp"' EXIT
       userPolicy="''${XDG_CONFIG_HOME:-$HOME/.config}/containers/policy.json"
-      policy=()
+      systemPolicy=${pkgs.lib.escapeShellArg systemPolicy}
       if [[ $# == 2 && $1 == --policy ]]; then
-        policy=(--policy "$2")
+        selected=$2
       elif [[ $# != 0 ]]; then
         echo 'Usage: flux-preload-hashes [--policy PATH]' >&2
         exit 2
-      elif [[ ! -e $userPolicy && ! -e /etc/containers/policy.json ]]; then
-        policy=(--policy ${defaultPolicy})
+      elif [[ -e $userPolicy || -L $userPolicy ]]; then
+        selected=$userPolicy
+      elif [[ -e $systemPolicy || -L $systemPolicy ]]; then
+        selected=$systemPolicy
+      else
+        selected=${defaultPolicy}
       fi
+      if [[ ! -f $selected || ! -r $selected ]]; then
+        echo "Cannot read Skopeo signature policy: $selected" >&2
+        exit 1
+      fi
+      policy=(--policy "$selected")
       {
         ${pkgs.lib.concatStringsSep "\n" (pkgs.lib.mapAttrsToList refresh images)}
       } >&2
