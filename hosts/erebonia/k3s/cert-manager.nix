@@ -33,7 +33,6 @@ in {
   # build time (FOD, hash-pinned) and hands it to k3s' helm-controller as a
   # HelmChart CR — no in-cluster network fetch, no imperative `helm install`.
   services.k3s.autoDeployCharts.cert-manager = {
-    inherit (pkgs.mmell.lib.data.cluster.charts.cert-manager) repo name version hash;
     targetNamespace = "cert-manager";
     createNamespace = true;
     values = {

@@ -1,9 +1,15 @@
 {
   config,
   pkgs,
+  inputs,
   lib,
   ...
 }: let
+  images = import ./woodpecker-images.nix {
+    inherit pkgs;
+    inherit (inputs) nixpkgs;
+  };
+  local = import ../../../kubernetes/local-images.nix {inherit pkgs images;};
   namespace = "woodpecker-ci-workers";
   vmName = "woodpecker-ci-worker";
   cloudInitSecretName = "${vmName}-cloud-init";
@@ -59,7 +65,7 @@ in {
     };
   };
 
-  services.k3s.manifests.woodpecker-ci-worker-vm.content = [
+  services.k3s.manifests.woodpecker-ci-worker-vm.source = local.manifest ["ciWorker"] [
     {
       apiVersion = "v1";
       kind = "Namespace";
@@ -125,8 +131,8 @@ in {
               {
                 name = "rootdisk";
                 containerDisk = {
-                  image = "localhost/ci-worker-base:latest";
-                  imagePullPolicy = "IfNotPresent";
+                  image = "@ciWorker@";
+                  imagePullPolicy = "Never";
                 };
               }
               {

@@ -24,7 +24,6 @@
   # recognizes imageReflectionController, so imageReflectorController below
   # has no effect. The offline comparison uses the corrected four-controller set.
   services.k3s.autoDeployCharts.flux2 = {
-    inherit (pkgs.mmell.lib.data.cluster.charts.flux2) repo name version hash;
     targetNamespace = "flux-system";
     createNamespace = true;
     values = {

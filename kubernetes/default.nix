@@ -82,7 +82,7 @@
     '';
 in {
   inherit manifests;
-  check =
+  check = assert import ./test-pins.nix {inherit pkgs registry;};
     pkgs.runCommand "cluster-dependencies" {
       nativeBuildInputs = [pkgs.kubernetes-helm (pkgs.python3.withPackages (p: [p.pyyaml p.jsonschema]))];
     } ''

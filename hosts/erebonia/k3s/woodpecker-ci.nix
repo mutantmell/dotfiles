@@ -80,13 +80,6 @@ in {
       k3s crictl images >/dev/null
 
       ${import ../../../kubernetes/preload.nix {inherit pkgs images;}}
-      k3s ctr --namespace k8s.io images import ${images.pluginGitInternalCa}
-      k3s ctr --namespace k8s.io images import ${images.dotfilesCiNix}
-      ${images.ciWorker} | k3s ctr --namespace k8s.io images import -
-
-      k3s crictl images | grep -F 'localhost/dotfiles-ci-nix'
-      k3s crictl images | grep -F '${pkgs.mmell.lib.data.cluster.localTags.ci}'
-      k3s crictl images | grep -F 'localhost/ci-worker-base'
     '';
     serviceConfig = {
       Type = "oneshot";

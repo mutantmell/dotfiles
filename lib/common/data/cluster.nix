@@ -32,7 +32,7 @@
     };
   };
   identity = chart: {inherit (chart) version hash;};
-  woodpecker = {
+  woodpecker = lib.mapAttrs (_: import ../../../kubernetes/archive-pin.nix) {
     pluginGit = {
       imageName = "docker.io/woodpeckerci/plugin-git";
       imageDigest = "sha256:8995e4745cf57dcee659db94d43598fd181b1b370671db2c9ccf7b0b2a8f31c8";
@@ -67,11 +67,7 @@
 in {
   inherit charts identity woodpecker importedDigests localTags;
   refs =
-    (lib.mapAttrs (name: image: "${image.imageName}@${importedDigests.${name}}") woodpecker)
-    // {
-      pluginGitInternalCa = "localhost/woodpecker-plugin-git:${localTags.pluginGitInternalCa}";
-      ci = "localhost/dotfiles-ci-nix:${localTags.ci}";
-    };
+    lib.mapAttrs (name: image: "${image.imageName}@${importedDigests.${name}}") woodpecker;
   kubevirt = {
     version = "v1.8.3";
     hash = "sha256-EoGkxQDbiBjJLabpF0EYFup5WDPyjeYY9IHTzjv+96k=";

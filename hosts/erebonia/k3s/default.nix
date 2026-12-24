@@ -4,6 +4,11 @@
   lib,
   ...
 }: let
+  activeCharts = import ./active-charts.nix {
+    inherit lib;
+    inherit (pkgs.mmell.lib.data.cluster) charts;
+    packages = config.services.k3s.autoDeployCharts;
+  };
   net = pkgs.mmell.lib.data.network;
   inherit (net.forHost "erebonia") host;
   inherit (pkgs.mmell.lib.data) pki;
@@ -91,6 +96,7 @@ in {
   # clusterInit (that flips to embedded etcd / HA — deferred, see the plan's
   # "Deferred — multi-node & HA").
   services.k3s = {
+    inherit (activeCharts) autoDeployCharts charts;
     enable = true;
     role = "server";
     package = pkgs.k3s_1_36; # pinned minor; bump deliberately (nixpkgs default is 1_35)

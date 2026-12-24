@@ -1,6 +1,23 @@
 {pkgs}: let
-  inherit (pkgs.mmell.lib.data.cluster) woodpecker;
-  images = builtins.mapAttrs (_: pkgs.dockerTools.pullImage) woodpecker;
+  # Exercise the real CA plugin and both dockerTools output formats without
+  # building an entire KubeVirt disk or the CI toolchain for every VM test.
+  images =
+    (import ../hosts/erebonia/k3s/woodpecker-images.nix {
+      inherit pkgs;
+      nixpkgs = null;
+    })
+    // {
+      dotfilesCiNix = pkgs.dockerTools.buildLayeredImage {
+        name = "localhost/dotfiles-ci-nix";
+        tag = pkgs.mmell.lib.data.cluster.localTags.ci;
+        contents = [pkgs.hello];
+      };
+      ciWorker = pkgs.dockerTools.streamLayeredImage {
+        name = "localhost/ci-worker-base";
+        tag = "latest";
+        contents = [pkgs.busybox];
+      };
+    };
   preload = pkgs.writeShellScript "test-preload" ''
     set -euo pipefail
     ${import ./preload.nix {inherit pkgs images;}}

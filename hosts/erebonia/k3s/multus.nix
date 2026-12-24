@@ -209,7 +209,6 @@ in {
   # existing flannel pods are UNAFFECTED (regression, checklist F.3) before
   # cutting any VM over in D.4.
   services.k3s.autoDeployCharts.multus = {
-    inherit (pkgs.mmell.lib.data.cluster.charts.multus) repo name version hash;
     targetNamespace = "kube-system";
     values = {
       config = {

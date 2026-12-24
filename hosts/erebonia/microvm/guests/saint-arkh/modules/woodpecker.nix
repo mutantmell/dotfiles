@@ -1,9 +1,19 @@
 {
   config,
   pkgs,
+  inputs,
   ...
 }: let
-  clone = pkgs.mmell.lib.data.cluster.refs.pluginGitInternalCa;
+  images = import ../../../../k3s/woodpecker-images.nix {
+    inherit pkgs;
+    inherit (inputs) nixpkgs;
+  };
+  local = import ../../../../../../kubernetes/local-images.nix {inherit pkgs images;};
+  cloneEnv = pkgs.runCommand "woodpecker-clone.env" {} ''
+    ref=$(cat ${local.refs.pluginGitInternalCa})
+    echo "WOODPECKER_DEFAULT_CLONE_PLUGIN=$ref" > "$out"
+    echo "WOODPECKER_PLUGINS_TRUSTED_CLONE=$ref,plugin-git" >> "$out"
+  '';
 in {
   services.woodpecker-server = {
     enable = true;
@@ -21,10 +31,8 @@ in {
       WOODPECKER_REPO_OWNERS = "mutantmell";
       WOODPECKER_FORGEJO = "true";
       WOODPECKER_FORGEJO_URL = "https://forgejo.internal";
-      WOODPECKER_DEFAULT_CLONE_PLUGIN = clone;
-      WOODPECKER_PLUGINS_TRUSTED_CLONE = "${clone},plugin-git";
     };
-    environmentFile = [config.sops.templates."woodpecker-server.env".path];
+    environmentFile = [config.sops.templates."woodpecker-server.env".path cloneEnv];
   };
 
   services.nginx = {

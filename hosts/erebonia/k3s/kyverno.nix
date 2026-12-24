@@ -1,9 +1,15 @@
 {
   config,
   pkgs,
+  inputs,
   lib,
   ...
 }: let
+  images = import ./woodpecker-images.nix {
+    inherit pkgs;
+    inherit (inputs) nixpkgs;
+  };
+  local = import ../../../kubernetes/local-images.nix {inherit pkgs images;};
   # ── Chunk 2b — Kyverno admission policies for the CI builds namespace ────────
   # Kyverno is the admission engine. At bootstrap it carries only the two
   # ClusterPolicies that the report's Appendix-A CI stack relies on, and they are
@@ -24,7 +30,7 @@
   # Exact image references allowed in CI build pods. These are preloaded through
   # services.k3s.images in woodpecker-ci.nix, so this is an allowlist of the
   # node-local CI platform images, not a broad registry trust policy.
-  allowedBuildImages = with pkgs.mmell.lib.data.cluster.refs; [agent pluginGit pluginGitInternalCa busybox ci];
+  allowedBuildImages = with pkgs.mmell.lib.data.cluster.refs; [agent pluginGit "@pluginGitInternalCa@" busybox "@dotfilesCiNix@"];
 
   mkBuildsMatch = {
     any = [
@@ -44,7 +50,6 @@ in {
   # admission-time Enforce policies below need — so they are disabled to save
   # memory on erebonia.
   services.k3s.autoDeployCharts.kyverno = {
-    inherit (pkgs.mmell.lib.data.cluster.charts.kyverno) repo name version hash;
     targetNamespace = "kyverno";
     createNamespace = true;
     values = {
@@ -59,7 +64,7 @@ in {
   # background controller is disabled; enforcement is at admission only. Uses
   # rule-level `validate.failureAction` (Kyverno 1.12+; the spec-level
   # `validationFailureAction` is deprecated).
-  services.k3s.manifests.kyverno-builds-policies.content = [
+  services.k3s.manifests.kyverno-builds-policies.source = local.manifest ["pluginGitInternalCa" "dotfilesCiNix"] [
     {
       apiVersion = "kyverno.io/v1";
       kind = "ClusterPolicy";
