@@ -30,6 +30,14 @@ The first build needs access to the pinned chart and image artifacts or a popula
 
 Erebonia's active charts use [a separate URL compatibility rule](../../hosts/erebonia/k3s/active-charts.nix). Keep the original fingerprints fixed when updating pins. The original records retain their existing static URLs to avoid an unintended Helm upgrade. A changed record gets a unique local chart URL pointing to the verified archive, so even a same-version repack changes the HelmChart specification. Check that the release reconciles after activation.
 
+### Testing the bootstrap in a VM
+
+Run `./scripts/run-checks.sh flux-bootstrap` on a Linux builder with KVM. The first build fetches the k3s air-gap bundle and five pinned OCI images. When changing image pins, refresh the corresponding archive hashes in [bootstrap-test.nix](../../kubernetes/bootstrap-test.nix). The VM installs the candidate on a fresh k3s node using local artifacts. The VM supplies its own kernel and cgroups because the dev-machine container test driver exposed no CPU cgroup controller.
+
+The check compares the running Operator and four controller image IDs with the registry and the Helm installer image ID with the k3s bundle. It deletes the notification controller Deployment, requests reconciliation, and then restarts k3s. Each time it checks for healthy controllers and the original FluxInstance UID.
+
+A passing cold boot establishes that the candidate can install on an empty cluster. Rehearse adoption from the existing community chart separately before switching Erebonia.
+
 ### Current pin coverage
 
 - Erebonia selects k3s 1.36 and host runtimes from locked Nixpkgs.

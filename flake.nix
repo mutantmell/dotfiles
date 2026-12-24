@@ -478,6 +478,7 @@
         formatting = treefmtEval.${system}.config.build.check self;
       }
       // (nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
+        flux-bootstrap = (import ./kubernetes {inherit pkgs;}).bootstrapTest;
         woodpecker-admission = import ./kubernetes/admission-test.nix {
           inherit pkgs;
           policies = self.nixosConfigurations.erebonia.config.services.k3s.manifests.kyverno-builds-policies.source;
