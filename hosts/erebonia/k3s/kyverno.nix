@@ -24,13 +24,7 @@
   # Exact image references allowed in CI build pods. These are preloaded through
   # services.k3s.images in woodpecker-ci.nix, so this is an allowlist of the
   # node-local CI platform images, not a broad registry trust policy.
-  allowedBuildImages = [
-    "docker.io/woodpeckerci/woodpecker-agent:v3.15.0"
-    "docker.io/woodpeckerci/plugin-git:2.9.1"
-    "localhost/woodpecker-plugin-git:2.9.1-internal-ca"
-    "busybox:stable-musl"
-    "localhost/dotfiles-ci-nix:0.1.3"
-  ];
+  allowedBuildImages = with pkgs.mmell.lib.data.cluster.refs; [agent pluginGit pluginGitInternalCa busybox ci];
 
   mkBuildsMatch = {
     any = [
@@ -50,10 +44,7 @@ in {
   # admission-time Enforce policies below need — so they are disabled to save
   # memory on erebonia.
   services.k3s.autoDeployCharts.kyverno = {
-    repo = "https://kyverno.github.io/kyverno";
-    name = "kyverno";
-    version = "3.8.1";
-    hash = "sha256-oz81uDtpkdr2obHPmVvsvjaXR/zYRBHVCJ1VpA7krg0=";
+    inherit (pkgs.mmell.lib.data.cluster.charts.kyverno) repo name version hash;
     targetNamespace = "kyverno";
     createNamespace = true;
     values = {

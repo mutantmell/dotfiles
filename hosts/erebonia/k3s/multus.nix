@@ -209,10 +209,7 @@ in {
   # existing flannel pods are UNAFFECTED (regression, checklist F.3) before
   # cutting any VM over in D.4.
   services.k3s.autoDeployCharts.multus = {
-    repo = "https://rke2-charts.rancher.io";
-    name = "rke2-multus";
-    version = "4.2.411";
-    hash = "sha256-+Z98LpMLl4IHAuzkv1VBhWPC+raxtC9UlOiJTYHZEgI=";
+    inherit (pkgs.mmell.lib.data.cluster.charts.multus) repo name version hash;
     targetNamespace = "kube-system";
     values = {
       config = {

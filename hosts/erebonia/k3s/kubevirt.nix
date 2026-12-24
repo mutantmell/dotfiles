@@ -22,7 +22,7 @@
   #
   # Bump deliberately: refresh both `kubevirtVersion` and the operator manifest
   # hash together (the hash pins one release's YAML), then re-deploy.
-  kubevirtVersion = "v1.8.3";
+  kubevirtVersion = pkgs.mmell.lib.data.cluster.kubevirt.version;
 
   # The operator Deployment + its RBAC + the single `kubevirts.kubevirt.io` CRD,
   # and the `kubevirt` namespace. (The `VirtualMachine`/`VirtualMachineInstance`
@@ -32,7 +32,7 @@
   # it into the manifests dir and `kubectl apply`s it.
   kubevirtOperator = pkgs.fetchurl {
     url = "https://github.com/kubevirt/kubevirt/releases/download/${kubevirtVersion}/kubevirt-operator.yaml";
-    hash = "sha256-EoGkxQDbiBjJLabpF0EYFup5WDPyjeYY9IHTzjv+96k=";
+    hash = pkgs.mmell.lib.data.cluster.kubevirt.hash;
   };
 in {
   # The operator manifest, applied verbatim. Lands as `kubevirt-operator.yaml`.

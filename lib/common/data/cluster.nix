@@ -1,0 +1,91 @@
+{lib}: let
+  charts = {
+    flux-operator = {
+      name = "flux-operator";
+      repo = "oci://ghcr.io/controlplaneio-fluxcd/charts/flux-operator";
+      version = "0.65.0";
+      hash = "sha256-Dmlvg8mySgua+NYjBjtDE6JE7dFxe9wzGDkv/LqKydA=";
+    };
+    flux2 = {
+      repo = "https://fluxcd-community.github.io/helm-charts";
+      name = "flux2";
+      version = "2.18.4";
+      hash = "sha256-Ji8GRuYP/bUP+clE3QpkVcp+ZDWbI3/4ou3WC1kW9Xo=";
+    };
+    multus = {
+      repo = "https://rke2-charts.rancher.io";
+      name = "rke2-multus";
+      version = "4.2.411";
+      hash = "sha256-+Z98LpMLl4IHAuzkv1VBhWPC+raxtC9UlOiJTYHZEgI=";
+    };
+    kyverno = {
+      repo = "https://kyverno.github.io/kyverno";
+      name = "kyverno";
+      version = "3.8.1";
+      hash = "sha256-oz81uDtpkdr2obHPmVvsvjaXR/zYRBHVCJ1VpA7krg0=";
+    };
+    cert-manager = {
+      repo = "https://charts.jetstack.io";
+      name = "cert-manager";
+      version = "v1.20.2";
+      hash = "sha256-0qUL1EoJ2DjCV2qPPfyhUkWXxzk8+Ngqs+yKRlue63k=";
+    };
+  };
+  identity = chart: {inherit (chart) version hash;};
+  woodpecker = {
+    pluginGit = {
+      imageName = "docker.io/woodpeckerci/plugin-git";
+      imageDigest = "sha256:8995e4745cf57dcee659db94d43598fd181b1b370671db2c9ccf7b0b2a8f31c8";
+      hash = "sha256-62wLzNXA+U4I6r1b8tf2zIL3mi4Gf1hXeLmWhdPbTjE=";
+      finalImageName = "docker.io/woodpeckerci/plugin-git";
+      finalImageTag = "2.9.1";
+    };
+    agent = {
+      imageName = "docker.io/woodpeckerci/woodpecker-agent";
+      imageDigest = "sha256:aecf04600c2f19c7ea79202177fadda8b8331d105ed981f0a8fd4725cf1df9e7";
+      hash = "sha256-iClWLAbN0tsCyQ0B67IXVKqDAUxAmZmA4W5USd9Bsu8=";
+      finalImageName = "docker.io/woodpeckerci/woodpecker-agent";
+      finalImageTag = "v3.15.0";
+    };
+    busybox = {
+      imageName = "docker.io/library/busybox";
+      imageDigest = "sha256:cbf412bcf1379481c80f65208703910fe543b3a948ae74a32a10ca3789dc13ab";
+      hash = "sha256-lNRjxvfaVXfZzF6ddywsu1ybV+QRwjTo/BKvSb3DDbY=";
+      finalImageName = "busybox";
+      finalImageTag = "stable-musl";
+    };
+  };
+  localTags = {
+    pluginGitInternalCa = "2.9.1-internal-ca";
+    ci = "0.1.3";
+  };
+in {
+  inherit charts identity woodpecker localTags;
+  refs =
+    (lib.mapAttrs (_: image: "${image.finalImageName}:${image.finalImageTag}") woodpecker)
+    // {
+      pluginGitInternalCa = "localhost/woodpecker-plugin-git:${localTags.pluginGitInternalCa}";
+      ci = "localhost/dotfiles-ci-nix:${localTags.ci}";
+    };
+  kubevirt = {
+    version = "v1.8.3";
+    hash = "sha256-EoGkxQDbiBjJLabpF0EYFup5WDPyjeYY9IHTzjv+96k=";
+  };
+  operator = {
+    version = "0.65.0";
+    repository = "ghcr.io/controlplaneio-fluxcd/flux-operator";
+    # Linux amd64 manifest and embedded distribution layer.
+    digest = "sha256:38cedbde15af266115f81068b4a089920bafe89cfa94e2c40ce0e06b636ab44d";
+    layer = "sha256:5f285f73a75fb2cbb89c77773f03d5e19c3b01f66960355de48df34e0970bcfa";
+  };
+  flux = {
+    version = "2.8.8";
+    cli = "sha256:3113a880461938a47ab2ec877aecbf19c570e4df9848d20228d1b4d2c7f8a764";
+    controllers = {
+      source-controller = "sha256:65172e2405cf95b92c4b00cefd28d5e8ffd1f81d6d097f85c6e83a9c557c9def";
+      kustomize-controller = "sha256:70e2a25edeee82690e68662409fb1b60f7d3084c93435e8ab5337a6e0244ffed";
+      helm-controller = "sha256:b4b8f7715cc7cb61382eeb82bea108d1bdd965b00e7192c5dc9ab7436a33658b";
+      notification-controller = "sha256:75842ecfcca4397a788051d6b00ec34f96ea74788c92d9c360fc4d196ea04551";
+    };
+  };
+}

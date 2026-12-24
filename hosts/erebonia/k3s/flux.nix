@@ -20,15 +20,11 @@
   # (GitRepository + Kustomization + a read-only creil deploy key), tracked in
   # https://forgejo.internal/mutantmell-net/dotfiles/issues/206.
   #
-  # Community flux2 chart (CNCF Flux upstream), pinned. Image-automation and
-  # image-reflector controllers are disabled — they watch container registries
-  # for tag updates, which nothing here uses yet; drop them to stay lean on the
-  # single node. helm/kustomize/source/notification controllers are kept.
+  # Keep the current chart settings pending the #205 retention test. The chart
+  # recognizes imageReflectionController, so imageReflectorController below
+  # has no effect. The offline comparison uses the corrected four-controller set.
   services.k3s.autoDeployCharts.flux2 = {
-    repo = "https://fluxcd-community.github.io/helm-charts";
-    name = "flux2";
-    version = "2.18.4";
-    hash = "sha256-Ji8GRuYP/bUP+clE3QpkVcp+ZDWbI3/4ou3WC1kW9Xo=";
+    inherit (pkgs.mmell.lib.data.cluster.charts.flux2) repo name version hash;
     targetNamespace = "flux-system";
     createNamespace = true;
     values = {

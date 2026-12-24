@@ -87,7 +87,7 @@ in {
       ${images.ciWorker} | k3s ctr --namespace k8s.io images import -
 
       k3s crictl images | grep -F 'localhost/dotfiles-ci-nix'
-      k3s crictl images | grep -F '0.1.3'
+      k3s crictl images | grep -F '${pkgs.mmell.lib.data.cluster.localTags.ci}'
       k3s crictl images | grep -F 'localhost/ci-worker-base'
     '';
     serviceConfig = {
@@ -118,7 +118,7 @@ in {
       k3s crictl images >/dev/null
 
       k3s crictl images \
-        | awk '$1 == "localhost/dotfiles-ci-nix" && $2 != "0.1.3" && $2 != "<none>" { print $1 ":" $2 }' \
+        | awk '$1 == "localhost/dotfiles-ci-nix" && $2 != "${pkgs.mmell.lib.data.cluster.localTags.ci}" && $2 != "<none>" { print $1 ":" $2 }' \
         | while read -r image; do
             k3s crictl rmi "$image" || true
           done
@@ -353,7 +353,7 @@ in {
             containers = [
               {
                 name = "agent";
-                image = "docker.io/woodpeckerci/woodpecker-agent:v3.15.0";
+                image = pkgs.mmell.lib.data.cluster.refs.agent;
                 imagePullPolicy = "IfNotPresent";
                 env = [
                   {

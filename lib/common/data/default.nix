@@ -3,6 +3,7 @@
   network = import ./network.nix {inherit lib;};
 in {
   inherit network;
+  cluster = import ./cluster.nix {inherit lib;};
   dns = import ./dns.nix {
     inherit lib;
     net = network;

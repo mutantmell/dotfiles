@@ -3,6 +3,7 @@
   nixpkgs,
 }: let
   pki = pkgs.mmell.lib.data.pki;
+  inherit (pkgs.mmell.lib.data.cluster) woodpecker;
   uid = 1000;
   gid = 1000;
   internalCaBundle = pkgs.runCommand "internal-ca-bundle.crt" {} ''
@@ -13,28 +14,16 @@
     system = pkgs.stdenv.hostPlatform.system;
     caCerts = with pki; [root intermediate];
   };
-  pluginGitImage = pkgs.dockerTools.pullImage {
-    imageName = "docker.io/woodpeckerci/plugin-git";
-    imageDigest = "sha256:8995e4745cf57dcee659db94d43598fd181b1b370671db2c9ccf7b0b2a8f31c8";
-    hash = "sha256-62wLzNXA+U4I6r1b8tf2zIL3mi4Gf1hXeLmWhdPbTjE=";
-    finalImageName = "docker.io/woodpeckerci/plugin-git";
-    finalImageTag = "2.9.1";
-  };
+  pluginGitImage = pkgs.dockerTools.pullImage woodpecker.pluginGit;
 in {
-  agent = pkgs.dockerTools.pullImage {
-    imageName = "docker.io/woodpeckerci/woodpecker-agent";
-    imageDigest = "sha256:aecf04600c2f19c7ea79202177fadda8b8331d105ed981f0a8fd4725cf1df9e7";
-    hash = "sha256-iClWLAbN0tsCyQ0B67IXVKqDAUxAmZmA4W5USd9Bsu8=";
-    finalImageName = "docker.io/woodpeckerci/woodpecker-agent";
-    finalImageTag = "v3.15.0";
-  };
+  agent = pkgs.dockerTools.pullImage woodpecker.agent;
 
   pluginGit = pluginGitImage;
 
   pluginGitInternalCa = pkgs.dockerTools.buildImage {
     fromImage = pluginGitImage;
     name = "localhost/woodpecker-plugin-git";
-    tag = "2.9.1-internal-ca";
+    tag = pkgs.mmell.lib.data.cluster.localTags.pluginGitInternalCa;
     copyToRoot = pkgs.runCommand "woodpecker-plugin-git-internal-ca-root" {} ''
       mkdir -p "$out/etc/ssl/certs"
       cat ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt ${internalCaBundle} > "$out/etc/ssl/certs/ca-certificates.crt"
@@ -50,13 +39,7 @@ in {
     };
   };
 
-  busybox = pkgs.dockerTools.pullImage {
-    imageName = "docker.io/library/busybox";
-    imageDigest = "sha256:cbf412bcf1379481c80f65208703910fe543b3a948ae74a32a10ca3789dc13ab";
-    hash = "sha256-lNRjxvfaVXfZzF6ddywsu1ybV+QRwjTo/BKvSb3DDbY=";
-    finalImageName = "busybox";
-    finalImageTag = "stable-musl";
-  };
+  busybox = pkgs.dockerTools.pullImage woodpecker.busybox;
 
   ciWorker = ciWorkerImage;
 
@@ -64,7 +47,7 @@ in {
     name = "localhost/dotfiles-ci-nix";
     # Bump this tag whenever the image runtime contents or filesystem metadata
     # change; k3s/containerd may keep serving an existing node-local tag.
-    tag = "0.1.3";
+    tag = pkgs.mmell.lib.data.cluster.localTags.ci;
 
     contents = with pkgs; [
       alejandra
