@@ -15,7 +15,7 @@
     '';
   # Derive the expected Helm job image ID from the pinned k3s release bundle.
   helmImage = pkgs.runCommand "helm-image" {nativeBuildInputs = [pkgs.zstd pkgs.jq];} ''
-    tar --zstd -xOf ${pkgs.k3s_1_36.airgap-images} index.json |
+    tar --zstd -xOf ${pkgs.mmell.k3s.airgap-images} index.json |
       jq -er '.manifests[] | select(.annotations["io.containerd.image.name"] |
         startswith("docker.io/rancher/klipper-helm:")) | "docker.io/rancher/klipper-helm@" + .digest' > "$out"
   '';
@@ -23,7 +23,7 @@ in
   pkgs.testers.runNixOSTest {
     name = "flux-bootstrap";
     nodes.machine = {
-      imports = [../tests/lib/test-minimal-base.nix bootstrapModule];
+      imports = [../lib/test-minimal-base.nix bootstrapModule];
       virtualisation = {
         memorySize = 4096;
         cores = 2;
@@ -34,9 +34,9 @@ in
       networking.dhcpcd.denyInterfaces = ["cni0" "flannel.*" "veth*"];
       services.k3s = {
         enable = true;
-        package = pkgs.k3s_1_36;
-        extraFlags = ["--disable=traefik,servicelb,metrics-server,local-storage"];
-        images = [pkgs.k3s_1_36.airgap-images] ++ pkgs.lib.mapAttrsToList fixture preloads;
+        package = pkgs.mmell.k3s;
+        disable = ["traefik" "servicelb" "metrics-server" "local-storage"];
+        images = [pkgs.mmell.k3s.airgap-images] ++ pkgs.lib.mapAttrsToList fixture preloads;
       };
     };
     testScript = ''

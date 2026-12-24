@@ -16,13 +16,13 @@ The existing k3s state is local SQLite on a persisted btrfs subvolume with sched
 
 ## Registry and offline bootstrap comparison
 
-[Cluster dependency pins](../../lib/common/data/cluster.nix) feed the Erebonia k3s modules and the [bootstrap renderer](../../kubernetes/default.nix). Nix builds the offline Erebonia Flux Operator candidate in the Nix store. Keep only its Nix definition and pins in Git. It requires the matching Nix-supplied local chart archive and must not be applied alongside the active community release.
+[Cluster dependency pins](../../lib/common/data/cluster.nix) feed the Erebonia k3s modules and the [bootstrap renderer](../../kubernetes/default.nix). The renderer and VM use the same [Flux bootstrap module](../../modules/flux-bootstrap/default.nix). Nix builds the offline Erebonia Flux Operator candidate in the Nix store. Keep only its Nix definition and pins in Git. It requires the matching Nix-supplied local chart archive and must not be applied alongside the active community release.
 
 The Flux Operator, controllers and CLI use image records with `registry`, `repository` and `digest` fields. Keep the registry hostname out of the repository path and include the `sha256:` prefix in the digest. The [OCI helpers](../../lib/common/oci.nix) format references for Helm and runtime checks. The Operator uses its embedded distribution and the node pulls images from the registry during a normal installation.
 
 When updating the Operator chart, move the outgoing version and hash to `flux.comparisonChart` and update `charts.flux-operator`. This keeps the chart-only upgrade check on the most recent pair.
 
-After changing an image digest, run `nix run .#flux-preload-hashes`. It uses the same Skopeo command as the offline checks and prints a replacement `flux.preloadHashes` block for review. Apply the changed hashes in the registry. These Nix hashes cover the downloaded OCI layouts for testing. The image digests still select the deployed images. A changed reference gives the download a new store path, so the old cache entry cannot mask a stale hash.
+After changing an image digest, run `nix run .#flux-preload-hashes`. It uses the same Skopeo command as the offline checks and prints a replacement `flux.preloadHashes` block for review. The refresh command respects the configured Skopeo signature policy. To require a specific policy, run `nix run .#flux-preload-hashes -- --policy /path/to/policy.json`. If there is no local policy, the packaged default permits unsigned images. Apply the changed hashes in the registry. These Nix hashes cover the downloaded OCI layouts for testing. The image digests still select the deployed images. A changed reference gives the download a new store path, so the old cache entry cannot mask a stale hash.
 
 Inspect the generated bootstrap and run the checks.
 
@@ -38,9 +38,9 @@ Erebonia's active charts use [a separate URL compatibility rule](../../hosts/ere
 
 ### Testing the bootstrap in a VM
 
-Run `./scripts/run-checks.sh flux-bootstrap` on an x86_64 Linux builder with KVM. The VM imports the opt-in `bootstrapModule` from [the Kubernetes package](../../kubernetes/default.nix) on an empty k3s node. The module declares the chart through `services.k3s.autoDeployCharts` and the FluxInstance through `extraDeploy`. NixOS fetches the pinned Helm chart and supplies the local chart and manifests to k3s. The module rejects configurations that also declare Erebonia's community `flux2` chart.
+Run `./scripts/run-checks.sh flux-bootstrap` on an x86_64 Linux builder with KVM. The [VM test](../../tests/modules/flux-bootstrap.nix) boots an empty k3s node with the opt-in bootstrap module. Importing `nixosModules.flux-bootstrap` alone leaves it disabled. The [configured module](../../kubernetes/default.nix) enables it with the selected pins. The module declares the chart through `services.k3s.autoDeployCharts` and the FluxInstance through `extraDeploy`. NixOS fetches the pinned Helm chart and supplies the local chart and manifests to k3s. The module rejects configurations that also declare Erebonia's community `flux2` chart.
 
-The VM supplies its own k3s air-gap bundle and five preloaded images. Skopeo copies the pinned Linux amd64 content while preserving upstream digests. The VM fixture adds the containerd import name and archives the layout for k3s. This exercises the native bootstrap offline. It does not test registry connectivity from a production node.
+The VM supplies the selected k3s package’s air-gap bundle and five [test images](../../tests/lib/flux-images.nix). Skopeo copies the pinned Linux amd64 content while preserving upstream digests. The VM fixture adds the containerd import name and archives the layout for k3s. This exercises the native bootstrap offline. It does not test registry connectivity from a production node.
 
 The check compares the running Operator and four controller image IDs with the registry and the Helm installer image ID with the k3s bundle. After restarting k3s, the test deletes the notification controller Deployment and requests reconciliation. It verifies that the Operator recreates the Deployment, the controllers become healthy and the FluxInstance keeps its original UID.
 
@@ -48,7 +48,7 @@ A passing cold boot establishes that the candidate can install on an empty clust
 
 ### Current pin coverage
 
-- Erebonia selects k3s 1.36 and host runtimes from locked Nixpkgs.
+- Erebonia and the Flux and Woodpecker VM tests share `pkgs.mmell.k3s`, currently k3s 1.36 from locked Nixpkgs.
 - Nix supplies verified archives for Flux, cert-manager, Kyverno and Multus. The offline Flux baseline pins controller and CLI hook images. The existing host retains its controller selection pending adoption checks. Other chart-managed images still need qualification during add-on migration.
 - Nix verifies the KubeVirt operator YAML. Operator-selected images and the macvtap DaemonSet tag remain outside bootstrap validation.
 

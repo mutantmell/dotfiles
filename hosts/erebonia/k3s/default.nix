@@ -99,7 +99,7 @@ in {
     inherit (activeCharts) autoDeployCharts charts;
     enable = true;
     role = "server";
-    package = pkgs.k3s_1_36; # pinned minor; bump deliberately (nixpkgs default is 1_35)
+    package = pkgs.mmell.k3s;
     extraFlags = [
       # No --data-dir: k3s uses the default /var/lib/rancher/k3s, which tmpfiles
       # symlinks onto the persistent subvolume (see the dataDir comment above).

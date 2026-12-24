@@ -199,7 +199,10 @@
         mmell =
           (prev.mmell or {})
           // self.packages.${prev.stdenv.hostPlatform.system}
-          // {inherit stevenblack-hosts;};
+          // {
+            inherit stevenblack-hosts;
+            k3s = final.k3s_1_36;
+          };
       };
 
       lib = final: prev: {
@@ -478,7 +481,7 @@
         formatting = treefmtEval.${system}.config.build.check self;
       }
       // (nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
-        flux-bootstrap = (import ./kubernetes {inherit pkgs;}).bootstrapTest;
+        flux-bootstrap = (import ./tests/lib/cluster-dependencies.nix {inherit pkgs;}).bootstrapTest;
         woodpecker-admission = import ./kubernetes/admission-test.nix {
           inherit pkgs;
           policies = self.nixosConfigurations.erebonia.config.services.k3s.manifests.kyverno-builds-policies.source;
@@ -486,7 +489,7 @@
       })
       // (nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
         woodpecker-preloads = import ./kubernetes/preload-test.nix {inherit pkgs;};
-        cluster-dependencies = (import ./kubernetes {inherit pkgs;}).check;
+        cluster-dependencies = (import ./tests/lib/cluster-dependencies.nix {inherit pkgs;}).check;
         # The host evaluation excludes Angbar's standalone user profile.
         home-eval-angbar = evalCheck "home-eval-angbar" self.homeConfigurations."mutantmell@angbar".activationPackage;
 

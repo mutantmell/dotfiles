@@ -31,8 +31,8 @@ in
       virtualisation.cores = 2;
       services.k3s = {
         enable = true;
-        package = pkgs.k3s_1_36;
-        extraFlags = ["--disable=traefik,servicelb,coredns,metrics-server,local-storage"];
+        package = pkgs.mmell.k3s;
+        disable = ["traefik" "servicelb" "coredns" "metrics-server" "local-storage"];
       };
     };
     testScript = ''
