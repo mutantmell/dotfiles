@@ -3,6 +3,10 @@
   pkgs,
   ...
 }: {
+  # Each Foot window starts its own session. Leave other shells alone.
+  programs.foot.settings.main.shell = "${config.programs.zellij.package}/bin/zellij";
+  programs.zellij.settings.nested_session_handling = "fullscreen";
+
   programs.firefox = {
     # Force the wrapper to select XDG even if a legacy profile remains.
     configPath = "${config.xdg.configHome}/mozilla/firefox";
