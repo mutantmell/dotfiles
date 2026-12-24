@@ -80,9 +80,15 @@
         token=$(curl --retry 3 -fsSL "https://ghcr.io/token?service=ghcr.io&scope=repository:${repo}:pull" | jq -er .token)
         curl --retry 3 -fsSL -H "Authorization: Bearer $token" -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json' https://ghcr.io/v2/${repo}/${kind}/${digest} -o $out
       '';
+  refs =
+    lib.mapAttrs (name: digest: "ghcr.io/fluxcd/${name}@${digest}") flux.controllers
+    // {
+      flux-operator = "${operator.repository}@${operator.digest}";
+    };
+  bootstrapModule = import ./bootstrap-module.nix {inherit pkgs op refs fetchOCI;};
 in {
-  inherit manifests;
-  bootstrapTest = import ./bootstrap-test.nix {inherit pkgs op registry fetchOCI;};
+  inherit manifests bootstrapModule;
+  bootstrapTest = import ./bootstrap-test.nix {inherit pkgs refs bootstrapModule;};
   check = assert import ./test-pins.nix {inherit pkgs registry;};
     pkgs.runCommand "cluster-dependencies" {
       nativeBuildInputs = [pkgs.kubernetes-helm (pkgs.python3.withPackages (p: [p.pyyaml p.jsonschema]))];

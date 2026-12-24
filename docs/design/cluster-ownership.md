@@ -32,11 +32,11 @@ Erebonia's active charts use [a separate URL compatibility rule](../../hosts/ere
 
 ### Testing the bootstrap in a VM
 
-Run `./scripts/run-checks.sh flux-bootstrap` on an x86_64 Linux builder with KVM. The VM installs the same Nix-rendered candidate described above on an empty k3s node. Its own kernel provides the CPU cgroup controller that k3s needs.
+Run `./scripts/run-checks.sh flux-bootstrap` on an x86_64 Linux builder with KVM. The VM imports the opt-in `bootstrapModule` from [the Kubernetes package](../../kubernetes/default.nix) on an empty k3s node. The module supplies the local chart, rendered bootstrap manifest and five Flux images. The VM supplies k3s, its air-gap bundle and a kernel with the required CPU cgroup controller. The module rejects configurations that also declare the community `flux2` chart currently used by Erebonia.
 
 Update the Operator and controller pins in [the cluster registry](../../lib/common/data/cluster.nix). The test follows those pins automatically. Nix reads the pinned OCI manifests during evaluation to discover the Linux amd64 image descriptors, then fetches each configuration and layer by digest. This check requires `allow-import-from-derivation` and access to GHCR for uncached objects. Nix assembles the archives in the sandbox. The VM boots offline with those archives and the k3s air-gap bundle.
 
-The check compares the running Operator and four controller image IDs with the registry and the Helm installer image ID with the k3s bundle. It deletes the notification controller Deployment, requests reconciliation, and then restarts k3s. Each time it checks for healthy controllers and the original FluxInstance UID.
+The check compares the running Operator and four controller image IDs with the registry and the Helm installer image ID with the k3s bundle. After restarting k3s, the test deletes the notification controller Deployment and requests reconciliation. It verifies that the Operator recreates the Deployment, the controllers become healthy and the FluxInstance keeps its original UID.
 
 A passing cold boot establishes that the candidate can install on an empty cluster. Rehearse adoption from the existing community chart separately before switching Erebonia.
 
