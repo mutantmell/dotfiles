@@ -23,6 +23,23 @@
     hash = rehearsal.cliHash;
   });
   pins = images // {image-reflector-controller = rehearsal.reflector;};
+  # Verify the community tags before importing candidate images under them.
+  # Include the tagged reference in the cache key even when the digest is unchanged.
+  verifyTag = name: tag: let
+    image =
+      if name == "flux-cli"
+      then flux.cli
+      else pins.${name};
+    ref = "${oci.imageName image}:${tag}";
+  in
+    pkgs.runCommand "baseline-${name}-${builtins.hashString "sha256" ref}.json" {
+      nativeBuildInputs = [pkgs.skopeo pkgs.cacert];
+      impureEnvVars = lib.fetchers.proxyImpureEnvVars;
+      outputHashAlgo = "sha256";
+      outputHash = lib.removePrefix "sha256:" image.digest;
+    } ''
+      skopeo inspect --retry-times 3 --raw ${lib.escapeShellArg "docker://${ref}"} > "$out"
+    '';
   layouts =
     preloads
     // {
@@ -33,6 +50,7 @@ in
     name = "flux-adoption";
     nodes.machine = {
       imports = [../lib/test-minimal-base.nix baseline];
+      system.extraDependencies = lib.mapAttrsToList verifyTag (rehearsal.tags // {flux-cli = "v${flux.version}";});
       virtualisation = {
         memorySize = 4096;
         cores = 2;
