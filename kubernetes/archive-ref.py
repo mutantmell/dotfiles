@@ -3,14 +3,14 @@ import hashlib
 import json
 import sys
 import tarfile
+from pathlib import Path
 
 
 def digest(blob):
     return "sha256:" + hashlib.sha256(blob).hexdigest()
 
 
-# Keep memory bounded even for the streamed KubeVirt disk. containerd uses
-# uncompressed layers for Docker archives imported without --compress-blobs.
+# Hash the uncompressed dockerTools layers without buffering the worker disk.
 blobs = {}
 with tarfile.open(fileobj=sys.stdin.buffer, mode="r|*", bufsize=1024 * 1024) as archive:
     for member in archive:
@@ -41,4 +41,22 @@ image = {
     "config": descriptor(manifest["Config"], "container.image.v1+json"),
     "layers": [descriptor(path, "image.rootfs.diff.tar") for path in manifest["Layers"]],
 }
-print(tag.rsplit(":", 1)[0] + "@" + digest(json.dumps(image, separators=(",", ":")).encode()))
+output = Path(sys.argv[2])
+output.mkdir()
+manifest_bytes = json.dumps(image, separators=(",", ":")).encode()
+checksum = digest(manifest_bytes)
+(output / "ref").write_text(tag.rsplit(":", 1)[0] + "@" + checksum + "\n")
+(output / "manifest").write_bytes(manifest_bytes)
+paths = [manifest["Config"], *manifest["Layers"]]
+(output / "blobs").write_text(json.dumps({p: blobs[p][0] for p in paths}))
+index = {
+    "schemaVersion": 2,
+    "mediaType": "application/vnd.oci.image.index.v1+json",
+    "manifests": [{
+        "mediaType": image["mediaType"],
+        "digest": checksum,
+        "size": len(manifest_bytes),
+        "annotations": {"io.containerd.image.name": tag},
+    }],
+}
+(output / "index.json").write_text(json.dumps(index))

@@ -2,7 +2,7 @@
   pkgs,
   images,
 }: let
-  inherit (pkgs.mmell.lib.data.cluster) localTags;
+  inherit (pkgs.mmell.lib.data.cluster) localTags woodpecker;
   tags = {
     pluginGitInternalCa = "localhost/woodpecker-plugin-git:${localTags.pluginGitInternalCa}";
     dotfilesCiNix = "localhost/dotfiles-ci-nix:${localTags.ci}";
@@ -10,19 +10,21 @@
   };
   # Tags are temporary import handles only. Bind consumers to the actual
   # archive bytes at build time without import-from-derivation.
-  refs =
+  source = name:
+    if name == "ciWorker"
+    then images.${name}
+    else "cat ${images.${name}}";
+  metadata =
     builtins.mapAttrs (name: tag:
       pkgs.runCommand "${name}-reference" {} ''
         set -o pipefail
-        ${
-          if name == "ciWorker"
-          then images.${name}
-          else "cat ${images.${name}}"
-        } | ${pkgs.python3}/bin/python ${./archive-ref.py} ${tag} > "$out"
+        ${source name} | ${pkgs.python3}/bin/python ${./archive-ref.py} ${tag} "$out"
       '')
-    tags;
+    (tags // builtins.mapAttrs (_: pin: "${pin.imageName}:${pin.finalImageTag}") woodpecker);
+  refs = builtins.mapAttrs (name: _: "${metadata.${name}}/ref") tags;
 in {
   inherit refs tags;
+  stream = name: "${source name} | ${pkgs.python3}/bin/python ${./stream-oci.py} ${metadata.${name}}";
   manifest = names: items: let
     template = pkgs.writeText "k3s-template.json" (builtins.toJSON {
       apiVersion = "v1";

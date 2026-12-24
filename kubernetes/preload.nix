@@ -1,5 +1,4 @@
-# The upstream index digest differs from the manifest reconstructed by
-# containerd. Validate that manifest before exposing a digest reference.
+# Supply an explicit manifest so cached compressed layers cannot change its digest.
 {
   pkgs,
   images,
@@ -18,15 +17,11 @@
       then refs.${name}
       else "$(cat ${local.refs.${name}})";
   in ''
-    ${
-      if name == "ciWorker"
-      then "${images.${name}} | k3s ctr -n k8s.io images import -"
-      else "k3s ctr -n k8s.io images import ${images.${name}}"
-    }
+    ${local.stream name} | k3s ctr -n k8s.io images import -
     ref="${ref}"
     actual=$(k3s ctr -n k8s.io images ls | ${pkgs.gawk}/bin/awk '$1 == "${tag}" {print $3}')
     if [ "$actual" != "''${ref##*@}" ]; then
-      echo "Unexpected imported digest for ${tag}: $actual" >&2
+      echo "Unexpected imported digest for ${tag}: $actual (expected $ref)" >&2
       exit 1
     fi
     k3s ctr -n k8s.io images tag --force ${tag} "$ref"

@@ -38,6 +38,16 @@ in
     testScript = ''
       machine.start()
       machine.wait_until_succeeds("k3s crictl images", timeout=120)
+      # Simulate a pull that cached a gzip equivalent of the agent's empty tar layer.
+      machine.succeed("""
+        set -euo pipefail
+        head -c 1024 /dev/zero > /tmp/empty.tar
+        gzip -nc /tmp/empty.tar > /tmp/empty.gz
+        raw=$(sha256sum /tmp/empty.tar | cut -d ' ' -f1)
+        gz=$(sha256sum /tmp/empty.gz | cut -d ' ' -f1)
+        k3s ctr -n k8s.io content ingest --expected-digest sha256:$gz empty < /tmp/empty.gz
+        k3s ctr -n k8s.io content label sha256:$gz containerd.io/uncompressed=sha256:$raw containerd.io/gc.root=1
+      """)
       machine.succeed("${preload}")
       # Host activation can re-import an existing archive.
       machine.succeed("${preload}")
