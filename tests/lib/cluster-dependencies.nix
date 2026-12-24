@@ -30,6 +30,30 @@
     assert builtins.match "sha256:[0-9a-f]{64}" digest != null; "${preloads.flux-operator}/blobs/sha256/${lib.removePrefix "sha256:" digest}";
 in {
   bootstrapTest = import ../modules/flux-bootstrap.nix {inherit pkgs images preloads bootstrapModule;};
+  migrationTest = let
+    pins = {
+      source-controller = { digest = "sha256:16f21ac1795528df80ddef51ccbb14a57b78ea26e66dc8551636ef9a3cec71b3"; hash = "sha256-H2Nqes+LQ2R+Bd5o4HaFEo12pA7Xq96Avz8CvOis83s="; };
+      kustomize-controller = { digest = "sha256:e8ca82d66dafdd8ef77e0917f4adec53478075130ac61264dc0f91eb0f8cb6ce"; hash = "sha256-wwLHteCT5Bt7Vpi6/e6p5VZT5QTXlDnqgbhgUHGZ4JI="; };
+      helm-controller = { digest = "sha256:d8d8fc2fb46c554e28071f1e4879be33491e71fdd3e0e41f61bb494a72c6dffc"; hash = "sha256-JipHAvVl4qRgYOe5CWwmZe01TnVS2O7mxIOdwiwWeiU="; };
+      notification-controller = { digest = "sha256:ba723a55f7c7c7feedd50bb5db0ff2dd9a3b0ae85b50f61a0457184025b38c54"; hash = "sha256-tIlRiwoqFO7n/gxuFp9K6U30D0zPQW0f5aRgPg67ppc="; };
+
+    };
+    inherit (import ./flux-images.nix {inherit pkgs;}) fixture download;
+    older = lib.mapAttrs (name: pin: images.${name} // {inherit (pin) digest;}) pins;
+  in import ../modules/flux-bootstrap.nix {
+    inherit pkgs;
+    images = images // older;
+    preloads = preloads // lib.mapAttrs (name: image: download name image pins.${name}.hash) older;
+    bootstrapModule = {
+      imports = [bootstrapModule];
+      services.flux-bootstrap.distribution.version = lib.mkForce "2.7.5";
+    };
+    migration = {
+      inherit op;
+      refs = lib.mapAttrs (_: pkgs.mmell.lib.oci.imageRef) images;
+      extras = lib.mapAttrsToList (name: image: fixture image "candidate" name preloads.${name}) flux.controllers;
+    };
+  };
   chartUpgradeTest = import ../modules/flux-bootstrap.nix {
     inherit pkgs images preloads;
     bootstrapModule = comparisonModule;

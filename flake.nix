@@ -134,6 +134,7 @@
         else null
       } =
         (import ./tests/lib/cluster-dependencies.nix {inherit pkgs;}).chartUpgradeTest;
+      flux-migration = (import ./tests/lib/cluster-dependencies.nix {inherit pkgs;}).migrationTest;
       cluster-manifests = (import ./kubernetes {inherit pkgs;}).manifests;
       jenv = import packages/jenv.nix {
         inherit (pkgs) lib stdenv fetchFromGitHub installShellFiles;

@@ -4,6 +4,7 @@
   preloads,
   bootstrapModule,
   upgrade ? null,
+  migration ? null,
 }: let
   refs = pkgs.lib.mapAttrs (_: pkgs.mmell.lib.oci.imageRef) images;
   inherit (import ../lib/flux-images.nix {inherit pkgs;}) fixture;
@@ -16,7 +17,7 @@
 in
   pkgs.testers.runNixOSTest {
     name =
-      if upgrade == null
+      if migration != null then "flux-migration" else if upgrade == null
       then "flux-bootstrap"
       else "flux-chart-upgrade";
     nodes.machine = {
@@ -26,7 +27,7 @@ in
         cores = 2;
         diskSize = 8192;
       };
-      environment.etc =
+      environment.etc = pkgs.lib.optionalAttrs (migration != null) {"candidate.yaml".source = migration.op.source;} //
         {
           "helm-image".source = helmImage;
         }
@@ -35,14 +36,15 @@ in
           "upgrade/current.yaml".source = upgrade.op.source;
           "upgrade/broken.yaml".source = upgrade.broken.source;
         };
-      environment.systemPackages = pkgs.lib.optional (upgrade != null) pkgs.kubernetes-helm;
+      environment.systemPackages = pkgs.lib.optional (upgrade != null) pkgs.kubernetes-helm ++ pkgs.lib.optional (migration != null) pkgs.sqlite;
+
       networking.firewall.trustedInterfaces = ["cni0" "flannel.1"];
       networking.dhcpcd.denyInterfaces = ["cni0" "flannel.*" "veth*"];
       services.k3s = {
         enable = true;
         package = pkgs.mmell.k3s;
         disable = ["traefik" "servicelb" "metrics-server" "local-storage"];
-        images = [pkgs.mmell.k3s.airgap-images] ++ pkgs.lib.mapAttrsToList (name: fixture images.${name} "preloaded" name) preloads;
+        images = [pkgs.mmell.k3s.airgap-images] ++ pkgs.lib.mapAttrsToList (name: fixture images.${name} "preloaded" name) preloads ++ pkgs.lib.optionals (migration != null) migration.extras;
       };
     };
     testScript = ''
@@ -91,6 +93,8 @@ in
 
       ${pkgs.lib.optionalString (upgrade != null) (builtins.readFile ./flux-chart-upgrade.py)}
 
+      ${pkgs.lib.optionalString (migration != null) (builtins.readFile ./flux-migration.py)}
+
       def restart_and_repair() -> None:
           machine.succeed("systemctl restart k3s")
           assert healthy() == uid
@@ -117,7 +121,8 @@ in
               assert helm["imageID"] == expected, helm
 
           ${
-        if upgrade == null
+        if migration != null then ''migrate(machine, refs, ${builtins.toJSON migration.refs}, healthy, restart_and_repair)''
+        else if upgrade == null
         then "restart_and_repair()"
         else ''rehearse(machine, healthy, restart_and_repair, "${upgrade.from}", "${upgrade.to}")''
       }
