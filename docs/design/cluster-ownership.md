@@ -76,6 +76,8 @@ The test then submits an invalid Deployment strategy and verifies that Helm reco
 2. Inspect `helm -n flux-system history flux-operator` using the cluster's administrative kubeconfig. Select the last successfully deployed revision and run `helm -n flux-system rollback flux-operator <revision>`. In the rehearsal this is revision 2, the working **new** chart.
 3. Wait for the k3s Helm job to complete. Verify the deployed release, controller image IDs, RBAC and retained resource identities. Confirm that reconciliation still works after restarting k3s.
 
+The rehearsal compares Flux toolkit and Operator CRD UIDs throughout the upgrade and recovery. It checks the full HelmChart values against revision 2 before rollback, after recovery and after restart. Helm history’s `rollback_revision` identifies the restored revision.
+
 This exercise covers a rejected Deployment update. It does not exercise Flux distribution changes, storage version migration or recovery from lost cluster state.
 
 ### Current pin coverage
