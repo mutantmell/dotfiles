@@ -14,7 +14,7 @@ KubeVirt supplies the same [VM management capabilities](cluster-ownership.md#kub
 | Private bootstrap identities      | Operator passage store        | Supplies the private guest age/SSH/enrollment identities out of band                                                      |
 | Ordinary guest service secrets    | In-guest sops-nix             | Decrypts with the private identity already seeded into the guest                                                          |
 
-Standalone user home-manager state remains user-managed where intended; guest system convergence must not silently take it over. Host rebuilds must no longer be the ordinary guest OS update trigger. Ephemeral dev-machine VMs have a different lifecycle and do not inherit this persistent-workstation contract.
+Standalone user home-manager state remains user-managed where intended; guest system convergence must not silently take it over. Host rebuilds must no longer be the ordinary guest OS update trigger. This persistent-workstation contract excludes on-demand development sessions.
 
 ## Offline private identity delivery
 

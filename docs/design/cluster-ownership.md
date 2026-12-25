@@ -12,11 +12,11 @@ Migrate add-ons one at a time, with exactly one reconciler owning each resource.
 
 For cluster workloads, classify each resource by who maintains it. A single service can span several tiers. Git describes the rules for running a build or replacing a game server. Starting a build or replacing a crashed pod requires no Git change.
 
-| Tier                               | Lifecycle owner                                          | What changes here                                                                                                |
-| ---------------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| 1. Foundations                     | NixOS and host services                                  | Hosts, persistent core services, credentials, k3s, image availability and the minimum Flux bootstrap             |
-| 2. Declared workloads and policies | Flux after adoption                                      | Workload and coordinator definitions, capacity, access rules and network policies from reviewed manifests        |
-| 3. Runtime resources               | The responsible agent, operator or Kubernetes controller | Job processes, build pods, VM instances and other resources created in response to demand or a declared workload |
+| Tier                               | Lifecycle owner                                  | What changes here                                                                                                |
+| ---------------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| 1. Foundations                     | NixOS and host services                          | Hosts, persistent core services, credentials, k3s, image availability and the minimum Flux bootstrap             |
+| 2. Declared workloads and policies | Flux after adoption                              | Workload and coordinator definitions, capacity, access rules and network policies from reviewed manifests        |
+| 3. Runtime resources               | An agent, operator tool or Kubernetes controller | Job processes, build pods, VM instances and other resources created in response to demand or a declared workload |
 
 The tiers describe responsibility. Review trust boundaries and deployment order separately. A controller can create durable resources, and an always-running service can replace its pods frequently. Keep controller-generated children and one-off operator requests, including recovery jobs, out of the Flux inventory.
 
@@ -33,13 +33,9 @@ For a departure from the model, record the constraint, its consequences and what
 
 ### KubeVirt as a shared platform
 
-KubeVirt provides VM management for both cluster workloads and operator workstations. The purpose of a VM determines who controls its lifecycle.
+KubeVirt runs VM instances for both cluster workloads and operator workstations. A service or an authorized operator tool can request a VM on demand. In either case, Flux can reconcile the shared platform and its policies while the requester creates and retires the individual VM definition. KubeVirt manages the running instance.
 
-- **Cluster workloads.** A CI worker fits the three tiers. The host supplies virtualization and images, Flux would declare the worker or its coordinator, and KubeVirt runs the requested VM instance.
-- **Operator workstations.** In the [Edith migration plan](workstation-lifecycle.md#ownership), Flux would maintain the VM definition and volume references. The operator fences the VM for offline identity seeding and recovery. Comin inside the guest would update its OS. Keep private decryption identities outside cluster desired state.
-- **Development sessions.** The [operator CLI](../dev-machine.md) creates and removes each session VM and its SSH public-key Secret. The platform can manage the namespace and network attachments independently.
-
-Workstation provisioning and development sessions have their own lifecycle contracts. Sharing KubeVirt does not make either a departure from the cluster workload model.
+For a persistent workstation such as [Edith](workstation-lifecycle.md#ownership), Flux would also maintain the VM definition and volume references. The operator fences the VM for offline identity seeding and recovery. Comin inside the guest would update its OS. Keep private decryption identities outside cluster desired state.
 
 ### Woodpecker on Erebonia
 
