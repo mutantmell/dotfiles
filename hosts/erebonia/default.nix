@@ -34,8 +34,13 @@
   nix.gc = {
     automatic = true;
     dates = "weekly";
-    options = "-d";
   };
+  # Keep the current system and one rollback generation, regardless of age.
+  # Global -d would also delete the generation we just preserved.
+  systemd.services.nix-gc.preStart = ''
+    ${config.nix.package}/bin/nix-env --profile /nix/var/nix/profiles/system --delete-generations +2
+  '';
+
   services.journald.settings.Journal = {
     SystemMaxUse = "100M";
     MaxFileSec = "7day";

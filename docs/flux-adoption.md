@@ -25,11 +25,9 @@ bootctl list
 
 Confirm the saved system matches the community boot entry’s `init=` path. Git already tracks the lockfile. Update the downstream pin to the reviewed Operator revision.
 
-Erebonia runs weekly `nix-collect-garbage -d`, which can delete the fallback generation. The timer can catch up at boot. In the downstream Erebonia module temporarily set `nix.gc.automatic = lib.mkForce false;` (include `lib` in the module arguments). Commit this override with the pin update so one Git revert restores both. Avoid manual generation pruning through fallback. **Build only** and keep the reviewed inputs fixed through reboot.
+Erebonia’s new weekly GC keeps the current system profile generation and its immediate predecessor. Commit the downstream pin update separately so it can be reverted. **Build only** and keep these inputs fixed through reboot. Avoid additional system generations and manual pruning through fallback, since either can displace the saved generation.
 
 ```bash
-gc=$(nix eval --json .#nixosConfigurations.erebonia.config.nix.gc.automatic)
-test "$gc" = false
 nixos-rebuild build --flake .#erebonia
 readlink -f ./result > "$save/candidate"
 nix store diff-closures /run/current-system ./result
@@ -107,7 +105,7 @@ bootctl list
 
 Confirm the candidate is the default and the saved generation is still selectable. Then run `reboot`.
 
-After reboot, confirm the weekly GC timer is absent with `systemctl list-timers --all nix-gc.timer`. Wait for k3s and the Operator Helm job and FluxInstance to appear. From a new root Bash session:
+After reboot, verify `systemctl is-active nix-gc.timer` and confirm the saved generation is still in `bootctl list`. Wait for k3s and the Operator Helm job and FluxInstance to appear. From a new root Bash session:
 
 ```bash
 set -eo pipefail
@@ -125,7 +123,7 @@ k3s kubectl get clusterrolebinding crd-controller-flux-system -o yaml
 
 Verify the Operator is the sole Flux owner, with no flux2 or reflector. The binding must reference the matching ClusterRole and only the source, kustomize, helm and notification controller service accounts in flux-system. Check persisted policies, Saint-Arkh and CI before resuming automation. Record results on #205. Git sync follows separately in #206.
 
-Keep the saved generation and checkpoint until the operator ends fallback under #354. Then remove only the temporary GC override, deploy normally and confirm `systemctl is-active nix-gc.timer`. Retire the private checkpoint directory, including the token and any failed database copy, when recovery is no longer needed.
+Keep the saved generation and checkpoint until the operator ends fallback under #354. Retire the private checkpoint directory, including the token and any failed database copy, when recovery is no longer needed.
 
 ## Recover if adoption fails
 
@@ -155,4 +153,4 @@ mv "$server/db" "$save/failed-db"
 cp -a "$save/db" "$server/db"
 ```
 
-Reboot directly into the saved community generation. **Select it manually** and prevent unattended reboots until the default is restored. Verify `/run/current-system` against the saved system. Use `git revert` on the downstream pin and GC change. Check against the original revision in `/persist/flux-handoff/revision`. Run `nixos-rebuild switch --flake .#erebonia` from that checkout and verify the default and next boot with `bootctl status`. Check the original release, all five controllers, absence of the Operator and health of other host services before resuming automation.
+Reboot directly into the saved community generation. **Select it manually** and prevent unattended reboots until the default is restored. Verify `/run/current-system` against the saved system. Use `git revert` on the downstream pin update. The old generation uses aggressive GC again, so restore the system profile promptly. Check against the original revision in `/persist/flux-handoff/revision`. Run `nixos-rebuild switch --flake .#erebonia` from that checkout and verify the default and next boot with `bootctl status`. Check the original release, all five controllers, absence of the Operator and health of other host services before resuming automation.
