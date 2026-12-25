@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 
-source, busybox = sys.argv[1:]
+source = sys.argv[1]
 policies = Path("policies")
 policies.mkdir()
 for policy in json.loads(Path(source).read_text())["items"]:
@@ -15,6 +15,7 @@ for policy in json.loads(Path(source).read_text())["items"]:
     if name == "restrict-image-registry-in-builds":
         validation = policy["spec"]["rules"][0]["validate"]
         allowed = validation["foreach"][0]["deny"]["conditions"]["all"][0]["value"]
+        workspace, = [ref for ref in allowed if ref.startswith("localhost/woodpecker-workspace-init@sha256:")]
         clone, = [ref for ref in allowed if ref.startswith("localhost/woodpecker-plugin-git@sha256:")]
 
 # Woodpecker v3.15.0 pipeline/backend/kubernetes/pod.go, podInitContainer.
@@ -24,7 +25,7 @@ init = {
     "imagePullPolicy": "Always",
     "args": ["mkdir", "-p", "/woodpecker/src"],
 }
-pinned = dict(init, image=busybox, imagePullPolicy="Never")
+pinned = dict(init, image=workspace, imagePullPolicy="Never")
 
 
 def admit(initializers, image=clone, namespace="woodpecker-builds", reject=False):
@@ -55,5 +56,6 @@ assert admit([init], namespace="default")["initContainers"] == [init]
 admit([])
 admit([dict(init, name="unrelated")], reject=True)
 admit([dict(init, image="busybox:latest")], reject=True)
+admit([dict(pinned, image="localhost/woodpecker-workspace-init:1")], reject=True)
 admit([dict(init, imagePullPolicy="IfNotPresent")], reject=True)
 admit([init], image=init["image"], reject=True)

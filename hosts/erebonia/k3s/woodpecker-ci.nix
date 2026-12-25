@@ -45,7 +45,7 @@ in {
     images.agent
     images.pluginGit
     images.pluginGitInternalCa
-    images.busybox
+    images.workspaceInit
     images.dotfilesCiNix
   ];
 
@@ -63,7 +63,7 @@ in {
       images.agent
       images.pluginGit
       images.pluginGitInternalCa
-      images.busybox
+      images.workspaceInit
       images.dotfilesCiNix
       images.ciWorker
     ];

@@ -13,6 +13,6 @@ in
   } ''
     export HOME=$TMPDIR
     tar -xzf ${cli} kyverno
-    python ${./test-admission.py} ${policies} ${pkgs.mmell.lib.data.cluster.refs.busybox}
+    python ${./test-admission.py} ${policies}
     touch "$out"
   ''

@@ -39,7 +39,19 @@ in {
     };
   };
 
-  busybox = pkgs.dockerTools.pullImage woodpecker.busybox;
+  # Woodpecker supplies args ["mkdir", "-p", workDir] and no command.
+  # Keep a distinct image ID from any kubelet-managed BusyBox pulls.
+  workspaceInit = pkgs.dockerTools.buildImage {
+    name = "localhost/woodpecker-workspace-init";
+    tag = pkgs.mmell.lib.data.cluster.localTags.workspaceInit;
+    copyToRoot = pkgs.runCommand "woodpecker-workspace-root" {} ''
+      install -Dm755 ${pkgs.pkgsStatic.coreutils.override {singleBinary = false;}}/bin/mkdir "$out/bin/mkdir"
+    '';
+    config = {
+      User = "${toString uid}:${toString gid}";
+      Env = ["PATH=/bin"];
+    };
+  };
 
   ciWorker = ciWorkerImage;
 

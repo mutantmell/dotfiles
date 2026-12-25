@@ -17,7 +17,7 @@
   # Exact image references allowed in CI build pods. These are preloaded through
   # services.k3s.images in woodpecker-ci.nix, so this is an allowlist of the
   # node-local CI platform images, not a broad registry trust policy.
-  allowedBuildImages = with pkgs.mmell.lib.data.cluster.refs; [agent pluginGit "@pluginGitInternalCa@" busybox "@dotfilesCiNix@"];
+  allowedBuildImages = with pkgs.mmell.lib.data.cluster.refs; [agent pluginGit "@pluginGitInternalCa@" "@workspaceInit@" "@dotfilesCiNix@"];
 
   mkBuildsMatch = {
     any = [
@@ -51,7 +51,7 @@ in {
   # background controller is disabled; enforcement is at admission only. Uses
   # rule-level `validate.failureAction` (Kyverno 1.12+; the spec-level
   # `validationFailureAction` is deprecated).
-  services.k3s.manifests.kyverno-builds-policies.source = local.manifest ["pluginGitInternalCa" "dotfilesCiNix"] [
+  services.k3s.manifests.kyverno-builds-policies.source = local.manifest ["workspaceInit" "pluginGitInternalCa" "dotfilesCiNix"] [
     {
       apiVersion = "kyverno.io/v1";
       kind = "ClusterPolicy";
@@ -109,7 +109,7 @@ in {
                 patchStrategicMerge.spec.initContainers = [
                   {
                     name = "{{ element.name }}";
-                    image = pkgs.mmell.lib.data.cluster.refs.busybox;
+                    image = "@workspaceInit@";
                     imagePullPolicy = "Never";
                   }
                 ];

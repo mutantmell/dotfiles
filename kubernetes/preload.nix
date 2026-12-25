@@ -28,4 +28,4 @@
     k3s crictl inspecti "$ref" >/dev/null
   '';
 in
-  pkgs.lib.concatMapStrings preload (builtins.attrNames woodpecker ++ ["pluginGitInternalCa" "dotfilesCiNix" "ciWorker"])
+  pkgs.lib.concatMapStrings preload (builtins.attrNames woodpecker ++ ["pluginGitInternalCa" "workspaceInit" "dotfilesCiNix" "ciWorker"])

@@ -4,6 +4,7 @@
 }: let
   inherit (pkgs.mmell.lib.data.cluster) localTags woodpecker;
   tags = {
+    workspaceInit = "localhost/woodpecker-workspace-init:${localTags.workspaceInit}";
     pluginGitInternalCa = "localhost/woodpecker-plugin-git:${localTags.pluginGitInternalCa}";
     dotfilesCiNix = "localhost/dotfiles-ci-nix:${localTags.ci}";
     ciWorker = "localhost/ci-worker-base:latest";

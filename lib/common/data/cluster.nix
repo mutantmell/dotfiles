@@ -56,20 +56,13 @@
       finalImageName = "docker.io/woodpeckerci/woodpecker-agent";
       finalImageTag = "v3.15.0";
     };
-    busybox = {
-      imageName = "docker.io/library/busybox";
-      imageDigest = "sha256:cbf412bcf1379481c80f65208703910fe543b3a948ae74a32a10ca3789dc13ab";
-      hash = "sha256-lNRjxvfaVXfZzF6ddywsu1ybV+QRwjTo/BKvSb3DDbY=";
-      finalImageName = "busybox";
-      finalImageTag = "stable-musl";
-    };
   };
   importedDigests = {
     agent = "sha256:ca82786e6ab92cec9afd4b6ea5c740a42a88212dedb1e62dd0cad798e7403ace";
     pluginGit = "sha256:368b1c32f4d3f574cc1021025fc9c44b8fb6924fe4e71af967715f3eb47c1b39";
-    busybox = "sha256:e132c997145ac95b86626f3ffe0086ea93e9706615cd687d5c828834ca302cb8";
   };
   localTags = {
+    workspaceInit = "1";
     pluginGitInternalCa = "2.9.1-internal-ca";
     ci = "0.1.3";
   };
