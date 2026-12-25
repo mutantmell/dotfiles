@@ -4,7 +4,7 @@
 
 ## Prepare without activating
 
-Plan a normal host outage with independent console access. CI jobs can be interrupted and retried. Pause automatic host updates and prevent new Flux objects through the handoff. Preserve the old boot generation and defer garbage collection through fallback. Use root Bash with jq and Helm in the clean downstream flake directory. If needed, enter `nix shell nixpkgs#kubernetes-helm` first. Stop on errors or unexpected results.
+Plan a normal host outage with independent console access. CI jobs can be interrupted and retried. Pause automatic host updates and prevent new Flux objects through the handoff. Use root Bash with jq and Helm in the clean downstream flake directory. If needed, enter `nix shell nixpkgs#kubernetes-helm` first. Stop on errors or unexpected results.
 
 ```bash
 set -eo pipefail
@@ -17,13 +17,19 @@ status=$(git status --porcelain)
 test -z "$status"
 mkdir -m700 "$save"
 git rev-parse HEAD > "$save/revision"
-cp flake.lock "$save/"
 readlink -f /run/current-system > "$save/system"
+test "$(readlink -f /nix/var/nix/profiles/system)" = "$(cat "$save/system")"
+cat "$save/system"
+bootctl list
 ```
 
-Confirm this clean revision and lock correspond to the working community generation. Update the downstream pin to the reviewed Operator revision. **Build only** and inspect the changes. Keep these inputs fixed through reboot.
+Confirm the saved system matches the community boot entry’s `init=` path. Git already tracks the lockfile. Update the downstream pin to the reviewed Operator revision.
+
+Erebonia runs weekly `nix-collect-garbage -d`, which can delete the fallback generation. The timer can catch up at boot. In the downstream Erebonia module temporarily set `nix.gc.automatic = lib.mkForce false;` (include `lib` in the module arguments). Commit this override with the pin update so one Git revert restores both. Avoid manual generation pruning through fallback. **Build only** and keep the reviewed inputs fixed through reboot.
 
 ```bash
+gc=$(nix eval --json .#nixosConfigurations.erebonia.config.nix.gc.automatic)
+test "$gc" = false
 nixos-rebuild build --flake .#erebonia
 readlink -f ./result > "$save/candidate"
 nix store diff-closures /run/current-system ./result
@@ -40,7 +46,7 @@ Verify registry access separately if cached. Check disk space and keep the local
 ```bash
 test -L "$legacy"
 test -s "$legacy"
-cp -a "$legacy" "$save/"
+readlink "$legacy" > "$save/legacy-target"
 systemctl stop k3s
 test -s "$server/db/state.db"
 cp -a "$server/db" "$save/db"
@@ -70,12 +76,12 @@ while read -r resource; do
 done < "$save/types"
 ```
 
-Require 13 successful checks. Both the manifest directory and the cluster database survive reboot. [Removing a manifest alone](https://docs.k3s.io/installation/packaged-components#auto-deploying-manifests-addons) leaves the HelmChart deployed. Unlink only the old manifest, then let k3s uninstall the release. Leave the chart archive for fallback. Avoid running tmpfiles or reactivating the old generation, which can recreate the link.
+Require 13 successful checks. Both the manifest directory and the cluster database survive reboot. [Removing a manifest alone](https://docs.k3s.io/installation/packaged-components#auto-deploying-manifests-addons) leaves the HelmChart deployed. Unlink only the old manifest, then let k3s uninstall the release. Leave the chart archive alone. Avoid running tmpfiles or reactivating the old generation, which can recreate the link.
 
 ```bash
 test -f "$save/complete"
 test -L "$legacy"
-test "$(readlink "$legacy")" = "$(readlink "$save/flux2.yaml")"
+test "$(readlink "$legacy")" = "$(cat "$save/legacy-target")"
 unlink "$legacy"
 k3s kubectl -n kube-system delete helmchart.helm.cattle.io/flux2 --timeout=180s
 k3s kubectl -n kube-system get helmchart.helm.cattle.io/flux2 --ignore-not-found -o name
@@ -90,12 +96,18 @@ k3s kubectl -n flux-system get pods -o name
 
 ```bash
 [[ ! -L "$legacy" && ! -e "$legacy" ]]
+# Stop the running generation’s timer before changing the system profile.
+systemctl stop nix-gc.timer
+test "$(systemctl show nix-gc.service -p ActiveState --value)" = inactive
 nixos-rebuild boot --flake .#erebonia
 test "$(readlink -f /nix/var/nix/profiles/system)" = "$(cat "$save/candidate")"
-reboot
+cat "$save/system"
+bootctl list
 ```
 
-After reboot, wait for k3s and the Operator Helm job and FluxInstance to appear. From a new root Bash session:
+Confirm the candidate is the default and the saved generation is still selectable. Then run `reboot`.
+
+After reboot, confirm the weekly GC timer is absent with `systemctl list-timers --all nix-gc.timer`. Wait for k3s and the Operator Helm job and FluxInstance to appear. From a new root Bash session:
 
 ```bash
 set -eo pipefail
@@ -111,7 +123,9 @@ k3s kubectl -n flux-system get pods -o json |
 k3s kubectl get clusterrolebinding crd-controller-flux-system -o yaml
 ```
 
-Verify the Operator is the sole Flux owner, with no flux2 or reflector. The binding must reference the matching ClusterRole and only the source, kustomize, helm and notification controller service accounts in flux-system. Check persisted policies, Saint-Arkh and CI before resuming automation. Record results on #205. Keep fallback inputs until the operator ends the window under #354. Git sync follows separately in #206.
+Verify the Operator is the sole Flux owner, with no flux2 or reflector. The binding must reference the matching ClusterRole and only the source, kustomize, helm and notification controller service accounts in flux-system. Check persisted policies, Saint-Arkh and CI before resuming automation. Record results on #205. Git sync follows separately in #206.
+
+Keep the saved generation and checkpoint until the operator ends fallback under #354. Then remove only the temporary GC override, deploy normally and confirm `systemctl is-active nix-gc.timer`. Retire the private checkpoint directory, including the token and any failed database copy, when recovery is no longer needed.
 
 ## Recover if adoption fails
 
@@ -125,7 +139,7 @@ cat "$save/system"
 bootctl list
 ```
 
-From the independent console, restore the checkpoint and manifest before booting the community generation.
+From the independent console, remove stale Operator links and restore the checkpoint. The community generation recreates its own manifest and chart links via tmpfiles at boot.
 
 ```bash
 test -f "$save/complete"
@@ -137,14 +151,8 @@ for path in "$server/manifests/flux-operator.yaml" "$server/static/charts/flux-o
   if test -L "$path"; then unlink "$path"; fi
   test ! -e "$path"
 done
-test -s "$save/flux2.yaml"
-test -s "$server/static/charts/flux2.tgz"
-legacy=$server/manifests/flux2.yaml
-if [[ ! -L "$legacy" && ! -e "$legacy" ]]; then cp -a "$save/flux2.yaml" "$legacy"; fi
-test -L "$legacy"
-test "$(readlink "$legacy")" = "$(readlink "$save/flux2.yaml")"
 mv "$server/db" "$save/failed-db"
 cp -a "$save/db" "$server/db"
 ```
 
-Reboot directly into the saved community generation. **Select it manually** and prevent unattended reboots until the default is restored. Verify `/run/current-system` against the saved system. Restore the downstream revision and lock recorded under `/persist/flux-handoff` with Git, reverting the pin change where appropriate. Run `nixos-rebuild switch --flake .#erebonia` from that checkout and verify the default and next boot with `bootctl status`. Check the original release, all five controllers, absence of the Operator and health of other host services before resuming automation.
+Reboot directly into the saved community generation. **Select it manually** and prevent unattended reboots until the default is restored. Verify `/run/current-system` against the saved system. Use `git revert` on the downstream pin and GC change. Check against the original revision in `/persist/flux-handoff/revision`. Run `nixos-rebuild switch --flake .#erebonia` from that checkout and verify the default and next boot with `bootctl status`. Check the original release, all five controllers, absence of the Operator and health of other host services before resuming automation.
