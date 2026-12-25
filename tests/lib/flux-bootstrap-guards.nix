@@ -1,7 +1,6 @@
 {pkgs}: let
   inherit (pkgs) lib;
   inherit (import ../../kubernetes {inherit pkgs;}) bootstrapModule;
-  registry = pkgs.mmell.lib.data.cluster;
 
   # Avoid unrelated bootloader and filesystem assertions in these evaluation-only hosts.
   evaluate = module: k3s: let
@@ -37,7 +36,13 @@ in
   == serverRequired;
   assert (enabled {
     enable = true;
-    autoDeployCharts.flux2 = registry.charts.flux2;
+    # Only the conflicting chart key matters for this evaluation.
+    autoDeployCharts.flux2 = {
+      name = "flux2";
+      repo = "https://charts.example.invalid";
+      version = "0.0.0";
+      hash = lib.fakeHash;
+    };
   }).failures
   == ["Remove the community flux2 chart before enabling the Flux Operator bootstrap."];
     pkgs.runCommand "flux-bootstrap-guards" {} ''

@@ -15,12 +15,6 @@
       version = "0.65.0";
       hash = "sha256-Dmlvg8mySgua+NYjBjtDE6JE7dFxe9wzGDkv/LqKydA=";
     };
-    flux2 = {
-      repo = "https://fluxcd-community.github.io/helm-charts";
-      name = "flux2";
-      version = "2.18.4";
-      hash = "sha256-Ji8GRuYP/bUP+clE3QpkVcp+ZDWbI3/4ou3WC1kW9Xo=";
-    };
     multus = {
       repo = "https://rke2-charts.rancher.io";
       name = "rke2-multus";
@@ -40,7 +34,6 @@
       hash = "sha256-0qUL1EoJ2DjCV2qPPfyhUkWXxzk8+Ngqs+yKRlue63k=";
     };
   };
-  identity = chart: {inherit (chart) version hash;};
   woodpecker = lib.mapAttrs (_: import ../../../kubernetes/archive-pin.nix) {
     pluginGit = {
       imageName = "docker.io/woodpeckerci/plugin-git";
@@ -67,7 +60,7 @@
     ci = "0.1.3";
   };
 in {
-  inherit charts identity woodpecker importedDigests localTags;
+  inherit charts woodpecker importedDigests localTags;
   refs =
     lib.mapAttrs (name: image: "${image.imageName}@${importedDigests.${name}}") woodpecker;
   kubevirt = {
@@ -87,19 +80,6 @@ in {
   flux = {
     version = "2.8.8";
     namespace = fluxNamespace;
-    # Offline tags required by the existing 2.18.4 chart, including its hook.
-    rehearsal = {
-      reflector = fluxImage "image-reflector-controller" "sha256:45b219b1baddedcc0d6cd09da77c57d235bd225652eafb168981fb78cede640d";
-      reflectorHash = "sha256-Kic6Q0YbomfznKz4kJdKbILj8YZUK/+X3LKhyNsrMQs=";
-      cliHash = "sha256-h9aTVOFxlRadZpwx64hfBsOeMY6OC1Fo7VVO4vjJWs8=";
-      tags = {
-        image-reflector-controller = "v1.1.2";
-        helm-controller = "v1.5.5";
-        kustomize-controller = "v1.8.5";
-        notification-controller = "v1.8.4";
-        source-controller = "v1.8.5";
-      };
-    };
     # Real chart-only comparison with the current Operator image.
     comparisonChart = {
       version = "0.64.0";
@@ -113,7 +93,6 @@ in {
       notification-controller = "sha256-LSM0+u405vkqMyqTcrD/+PiB+5+QZHCxMFz3DRFjylI=";
       source-controller = "sha256-Yyn8jSnBuo/ScpJJdG3ILieOX9Nx+C1uGL06XM9WjG0=";
     };
-    cli = fluxImage "flux-cli" "sha256:3113a880461938a47ab2ec877aecbf19c570e4df9848d20228d1b4d2c7f8a764";
     controllers = lib.mapAttrs fluxImage {
       source-controller = "sha256:65172e2405cf95b92c4b00cefd28d5e8ffd1f81d6d097f85c6e83a9c557c9def";
       kustomize-controller = "sha256:70e2a25edeee82690e68662409fb1b60f7d3084c93435e8ab5337a6e0244ffed";

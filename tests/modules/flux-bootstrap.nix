@@ -1,10 +1,9 @@
 {
   pkgs,
   images,
-  preloads,
+  fixtures,
 }: let
   refs = pkgs.lib.mapAttrs (_: pkgs.mmell.lib.oci.imageRef) images;
-  inherit (import ../lib/flux-images.nix {inherit pkgs;}) fixture;
   # Derive the expected Helm job image ID from the pinned k3s release bundle.
   helmImage = pkgs.runCommand "helm-image" {nativeBuildInputs = [pkgs.zstd pkgs.jq];} ''
     tar --zstd -xOf ${pkgs.mmell.k3s.airgap-images} index.json |
@@ -28,7 +27,7 @@ in
         enable = true;
         package = pkgs.mmell.k3s;
         disable = ["traefik" "servicelb" "metrics-server" "local-storage"];
-        images = [pkgs.mmell.k3s.airgap-images] ++ pkgs.lib.mapAttrsToList (name: fixture images.${name} "preloaded" name) preloads;
+        images = [pkgs.mmell.k3s.airgap-images] ++ fixtures;
       };
     };
     testScript = ''

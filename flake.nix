@@ -122,12 +122,6 @@
       pkgs,
       ...
     }: {
-      ${
-        if system == "x86_64-linux"
-        then "flux-adoption-rehearsal"
-        else null
-      } =
-        import ./tests/modules/flux-adoption.nix {inherit pkgs;};
       cluster-manifests = (import ./kubernetes {inherit pkgs;}).manifests;
       jenv = import packages/jenv.nix {
         inherit (pkgs) lib stdenv fetchFromGitHub installShellFiles;

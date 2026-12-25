@@ -8,7 +8,7 @@ from pathlib import Path
 import jsonschema
 import yaml
 
-pins, manifest, op, chart, community, baseline, previous, old_chart = sys.argv[1:]
+pins, manifest, op, chart, previous, old_chart = sys.argv[1:]
 registry = json.loads(Path(pins).read_text())
 operator = registry["operator"]
 flux = registry["flux"]
@@ -42,7 +42,6 @@ assert image_name(flux["namespace"]) == "ghcr.io/fluxcd"
 for name, pin in controllers.items():
     assert image_name(pin) == "ghcr.io/fluxcd/" + name
     assert digest.fullmatch(pin["digest"]) and images[image_name(pin)] == pin["digest"], name
-assert image_name(flux["cli"]) == "ghcr.io/fluxcd/flux-cli"
 
 
 def image_refs(obj):
@@ -58,7 +57,7 @@ def image_refs(obj):
 
 
 def render(source, package, expected):
-    res, *extra = yaml.safe_load(Path(source).read_text())["items"]
+    res, instance = yaml.safe_load(Path(source).read_text())["items"]
     assert res["kind"] == "HelmChart"
     name = res["metadata"]["name"]
     spec = res["spec"]
@@ -73,25 +72,21 @@ def render(source, package, expected):
     refs = list(image_refs(docs))
     assert sorted(refs) == sorted(expected), refs
     assert all(digest.fullmatch(ref.split("@")[-1]) for ref in refs)
-    if extra:
-        instance, = extra
-        crd, = [doc for doc in docs if doc["metadata"]["name"] == "fluxinstances.fluxcd.controlplane.io"]
-        schema, = [v["schema"]["openAPIV3Schema"] for v in crd["spec"]["versions"]
-                   if v["served"] and instance["apiVersion"] == crd["spec"]["group"] + "/" + v["name"]]
-        jsonschema.Draft4Validator(schema).validate(instance)
-        assert instance["kind"] == "FluxInstance"
-        assert instance["spec"]["components"] == sorted(controllers)
-        assert instance["spec"]["distribution"] == {"registry": "ghcr.io/fluxcd", "version": flux["version"]}
+    crd, = [doc for doc in docs if doc["metadata"]["name"] == "fluxinstances.fluxcd.controlplane.io"]
+    schema, = [v["schema"]["openAPIV3Schema"] for v in crd["spec"]["versions"]
+               if v["served"] and instance["apiVersion"] == crd["spec"]["group"] + "/" + v["name"]]
+    jsonschema.Draft4Validator(schema).validate(instance)
+    assert instance["kind"] == "FluxInstance"
+    assert instance["spec"]["components"] == sorted(controllers)
+    assert instance["spec"]["distribution"] == {"registry": "ghcr.io/fluxcd", "version": flux["version"]}
     identity = values.pop("nixBootstrap")
     spec["valuesContent"] = values
-    return identity, (res, extra)
+    return identity, (res, instance)
 
 
 expected = [image_name(operator["image"]) + ":v" + operator["version"] + "@" + operator["image"]["digest"]]
 current, resources = render(op, chart, expected)
 old, before = render(previous, old_chart, expected)
-assert resources[1] and resources == before
+assert resources == before
 assert current != old
 assert current == {k: registry["charts"]["flux-operator"][k] for k in ("version", "hash")}
-render(community, baseline, [image_name(pin) + "@" + pin["digest"]
-                             for pin in [*controllers.values(), flux["cli"]]])

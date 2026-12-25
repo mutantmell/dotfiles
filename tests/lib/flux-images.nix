@@ -10,26 +10,26 @@
       skopeo "''${policy[@]}" copy --retry-times 3 --multi-arch linux/amd64 --preserve-digests \
         ${lib.escapeShellArg "docker://${oci.imageRef image}"} "oci:$out:latest"
     '';
-  download = name: image: hash:
+  preload = name: image:
     pkgs.runCommand "vm-${name}-${builtins.hashString "sha256" (oci.imageRef image)}" {
       outputHashMode = "recursive";
-      outputHash = hash;
+      outputHash = flux.preloadHashes.${name};
       nativeBuildInputs = [pkgs.skopeo pkgs.cacert];
       impureEnvVars = lib.fetchers.proxyImpureEnvVars;
     } ''
       policy=(--policy ${defaultPolicy})
       ${fetchPreload image}
     '';
-  preload = name: image: download name image flux.preloadHashes.${name};
   preloads = lib.mapAttrs preload images;
   # Skopeo provides the entire OCI layout. Add the containerd import name
   # to its outer index so k3s registers the original repository and digest.
-  fixture = image: tag: name: layout:
+  fixture = name: layout:
     pkgs.runCommand "${name}.tar" {nativeBuildInputs = [pkgs.jq];} ''
-      jq --arg ref "${pkgs.mmell.lib.oci.imageName image}:${tag}" \
+      jq --arg ref "${oci.imageName images.${name}}:preloaded" \
         '.manifests[0].annotations["io.containerd.image.name"] = $ref' ${layout}/index.json > index.json
       tar --sort=name --mtime=@1 --owner=0 --group=0 -cf "$out" index.json -C ${layout} oci-layout blobs
     '';
 in {
-  inherit download fixture images preloads preload fetchPreload defaultPolicy;
+  fixtures = lib.mapAttrsToList fixture preloads;
+  inherit images preloads preload fetchPreload defaultPolicy;
 }
