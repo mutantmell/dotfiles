@@ -384,11 +384,9 @@ in {
       };
       spec = {
         replicas = 1;
-        # Avoid overlapping schedulers during a rollout.
-        strategy.rollingUpdate = {
-          maxSurge = 0;
-          maxUnavailable = 1;
-        };
+        # Drain before rollout. Wait for the old agent to terminate before
+        # starting the replacement, even if termination takes a while.
+        strategy.type = "Recreate";
         selector.matchLabels."app.kubernetes.io/name" = "woodpecker-agent";
         template = {
           metadata.labels."app.kubernetes.io/name" = "woodpecker-agent";

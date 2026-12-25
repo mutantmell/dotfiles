@@ -2,6 +2,16 @@
   pkgs,
   manifests,
 }: let
+  # The VM omits the live scheduler. Check its rendered settings here.
+  scheduler =
+    (pkgs.lib.findSingle
+      (item: item.kind == "Deployment" && item.metadata.name == "woodpecker-agent")
+      (throw "Missing Woodpecker agent Deployment")
+      (throw "Multiple Woodpecker agent Deployments")
+      manifests).spec;
+  agent = builtins.head scheduler.template.spec.containers;
+  slots = builtins.filter (entry: entry.name == "WOODPECKER_MAX_WORKFLOWS") agent.env;
+
   # Exercise the real CA plugin and both dockerTools output formats without
   # building an entire KubeVirt disk or the CI toolchain for every VM test.
   images =
@@ -32,6 +42,16 @@ in
     nodes.machine = {
       imports = [../tests/lib/test-minimal-base.nix ../hosts/erebonia/k3s/runtimes.nix];
       systemd.tmpfiles.rules = ["L+ /var/lib/rancher/k3s - - - - /persist/k3s"];
+      assertions = [
+        {
+          assertion = scheduler.replicas == 1 && scheduler.strategy == {type = "Recreate";};
+          message = "Woodpecker must replace its single scheduler with Recreate";
+        }
+        {
+          assertion = agent.name == "agent" && map (entry: entry.value) slots == ["1"];
+          message = "The Kubernetes scheduler must run one workflow at a time";
+        }
+      ];
       virtualisation.memorySize = 3072;
       virtualisation.cores = 2;
       services.k3s = {
@@ -159,30 +179,66 @@ in
           command = "echo " + shlex.quote(json.dumps(obj)) + " | " + agent + "create -f - 2>&1"
           if rejection:
               output = machine.fail(command)
+              print(output)
               assert rejection in output, output
           else:
               machine.succeed(command)
 
-      # Hold two unscheduled pods without generating real load.
+      # Pending pods exercise admission without generating load. Drop the
+      # defaulted init so its storage limit cannot raise a small pod's total.
       spec.pop("nodeName")
+      spec.pop("initContainers")
       spec["nodeSelector"] = {"unavailable": "true"}
-      for key, excessive in [("cpu", "251m"), ("memory", "257Mi"), ("ephemeral-storage", "257Mi")]:
-          resources["limits"][key] = excessive
-          create("Pod", "oversize", spec, "maximum " + key)
-          del resources["limits"][key]
-      create("Pod", "privileged", dict(spec, hostNetwork=True), "violates PodSecurity")
-      create("Pod", "first", spec)
-      create("Pod", "second", spec)
-      create("Pod", "third", spec, "exceeded quota")
-      machine.succeed(kubectl + "delete pods first second --wait=true")
+      small = resources["requests"]
+
+      def pod(limits, count=1):
+          template = spec["containers"][0]
+          return dict(spec, containers=[
+              dict(template, name=f"step-{i}", resources={"requests": small, "limits": limits})
+              for i in range(count)
+          ])
+
+      # A single over-limit container must trip its own rule even when the
+      # pod rule also fires. Two legal containers isolate the pod rule.
+      for key, excessive, half_plus in [
+          ("cpu", "251m", "126m"),
+          ("memory", "257Mi", "129Mi"),
+          ("ephemeral-storage", "257Mi", "129Mi"),
+      ]:
+          create("Pod", "oversize", pod({**small, key: excessive}), f"maximum {key} usage per Container")
+          create("Pod", "combined", pod({**small, key: half_plus}, 2), f"maximum {key} usage per Pod")
+      create("Pod", "privileged", dict(pod(small), hostNetwork=True), "violates PodSecurity")
 
       def claim(size):
           return {"accessModes": ["ReadWriteOnce"], "resources": {"requests": {"storage": size}}}
 
-      create("PersistentVolumeClaim", "oversize", claim("11G"), "maximum storage")
-      create("PersistentVolumeClaim", "first", claim("10G"))
-      create("PersistentVolumeClaim", "second", claim("1G"), "exceeded quota")
-      machine.succeed(kubectl + "delete pvc first --wait=true")
-      machine.wait_until_succeeds(kubectl + "get quota builds -o jsonpath='{.status.used.pods},{.status.used.persistentvolumeclaims}' | grep -x 0,0")
+      def cleanup():
+          machine.succeed(kubectl + "delete pods first second --wait=true")
+          machine.succeed(kubectl + "delete pvc first --wait=true")
+          machine.wait_until_succeeds(kubectl + "get quota builds -o jsonpath='{.status.used.pods},{.status.used.persistentvolumeclaims}' | grep -x 0,0")
+
+      # All three small pods and both claims would fit the aggregate budgets.
+      create("Pod", "first", pod(small))
+      create("Pod", "second", pod(small))
+      create("Pod", "third", pod(small), "exceeded quota: builds, requested: pods=1")
+      create("PersistentVolumeClaim", "oversize", claim("11G"), "maximum storage usage per PersistentVolumeClaim")
+      create("PersistentVolumeClaim", "first", claim("1G"))
+      create("PersistentVolumeClaim", "second", claim("1G"), "exceeded quota: builds, requested: persistentvolumeclaims=1")
+      cleanup()
+
+      # Production object counts make the aggregate limits unreachable on
+      # their own. Relax only counts in this disposable cluster and exceed
+      # each aggregate separately with individually legal objects.
+      patch = {"spec": {"hard": {"pods": "3", "persistentvolumeclaims": "2"}}}
+      machine.succeed(kubectl + "patch quota builds --type merge -p " + shlex.quote(json.dumps(patch)))
+      machine.wait_until_succeeds(kubectl + "get quota builds -o jsonpath='{.status.hard.pods},{.status.hard.persistentvolumeclaims}' | grep -x 3,2")
+      medium = {"cpu": "200m", "memory": "200Mi", "ephemeral-storage": "200Mi"}
+      create("Pod", "first", pod(medium))
+      create("Pod", "second", pod(medium))
+      for key, extra in [("cpu", "125m"), ("memory", "128Mi"), ("ephemeral-storage", "128Mi")]:
+          create("Pod", "third", pod({**small, key: extra}), f"exceeded quota: builds, requested: limits.{key}=")
+      create("PersistentVolumeClaim", "first", claim("9G"))
+      create("PersistentVolumeClaim", "second", claim("2G"), "exceeded quota: builds, requested: requests.storage=")
+      cleanup()
     '';
   }

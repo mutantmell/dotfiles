@@ -60,7 +60,7 @@ This budget targets the [tested lightweight checkout and workspace probe](https:
 
 Use the `woodpecker-build-step` service account with `runsc` for every step including clone. Leave token automount disabled and omit service account token projections. Restricted Pod Security and the approved image policy still apply.
 
-Drain the Kubernetes lane before activating new limits. Verify `require-runsc-in-builds` is Ready, then compare the following before and after a checkout and workspace write. Ensure the agent removed completed pods and claims and that quota usage returned to baseline. An abandoned claim can block the next workflow. Check its owner and active mounts before cleanup.
+Drain the Kubernetes lane before rolling out the scheduler or changing limits. The Deployment uses `Recreate` to wait for the old agent to terminate during upgrades. This does not wait for active workflows to finish. Verify `require-runsc-in-builds` is Ready, then compare the following before and after a checkout and workspace write. Ensure the agent removed completed pods and claims and that quota usage returned to baseline. An abandoned claim can block the next workflow. Check its owner and active mounts before cleanup.
 
 ```bash
 k3s kubectl -n woodpecker-builds describe limitrange/build-step resourcequota/builds
