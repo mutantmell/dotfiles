@@ -25,6 +25,11 @@ save=/persist/flux-handoff
 mkdir -m700 "$save"
 k3s kubectl -n kube-system get helmcharts.helm.cattle.io
 helm list -n flux-system
+community_revision() {
+  helm history flux2 -n flux-system -o json |
+    jq -er '.[-1] | select(.status == "deployed" and .chart == "flux2-2.18.4") | .revision | tonumber'
+}
+before_revision=$(community_revision)
 k3s kubectl -n flux-system get deploy,pods
 k3s kubectl get imagerepositories.image.toolkit.fluxcd.io,imagepolicies.image.toolkit.fluxcd.io,imageupdateautomations.image.toolkit.fluxcd.io -A
 inventory() {
@@ -94,7 +99,9 @@ Wait for a new successful Helm revision, check release history and verify all 13
 
 ```bash
 helm history flux2 -n flux-system
-helm get manifest flux2 -n flux-system |
+kept_revision=$(community_revision)
+test "$kept_revision" -gt "$before_revision"
+helm get manifest flux2 -n flux-system --revision "$kept_revision" |
   yq ea -N 'select(.kind == "CustomResourceDefinition" and .metadata.annotations."helm.sh/resource-policy" == "keep") | .metadata.name' - |
   sort > "$save/kept"
 inventory > "$save/current"
@@ -107,6 +114,8 @@ cut -f1 "$save/crds" | xargs k3s kubectl get crd -o json |
 Only after the release and live checks pass, remove the temporary symlink. The old generation still has a tmpfiles rule until the switch. Keep the deployment freeze in effect and stop if the link returns. [Removing the manifest alone leaves resources deployed](https://docs.k3s.io/installation/packaged-components#auto-deploying-manifests-addons). Explicitly delete the HelmChart once the release passes the checks above.
 
 ```bash
+current_revision=$(community_revision)
+test "$current_revision" = "$kept_revision"
 test "$(readlink "$legacy")" = "$save/keep.yaml"
 unlink "$legacy"
 [[ ! -L "$legacy" && ! -e "$legacy" ]]
