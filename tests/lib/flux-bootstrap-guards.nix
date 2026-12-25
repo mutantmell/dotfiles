@@ -37,6 +37,7 @@ in
   == serverRequired;
   assert (enabled {
     enable = true;
+    # TODO(#354): Replace the retired pin with a fixture. Keep the conflict guard.
     autoDeployCharts.flux2 = registry.charts.flux2;
   }).failures
   == ["Remove the community flux2 chart before enabling the Flux Operator bootstrap."];

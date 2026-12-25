@@ -5,6 +5,7 @@
   inherit (import ../../kubernetes {inherit pkgs;}) bootstrapModule moduleFor render op manifests bootstrapPath;
   inherit (import ./flux-images.nix {inherit pkgs;}) images preload preloads;
   previous = (render (moduleFor (charts.flux-operator // flux.comparisonChart))).flux-operator;
+  # TODO(#354): Remove the flux2 baseline, its validator arguments and identity plumbing.
   baseline =
     (render {
       services.k3s.autoDeployCharts.flux2 =

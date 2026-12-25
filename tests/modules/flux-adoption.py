@@ -1,3 +1,4 @@
+# TODO(#354): Remove this handoff rehearsal with flux-adoption.nix.
 import json
 from datetime import timedelta
 

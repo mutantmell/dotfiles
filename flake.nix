@@ -122,6 +122,7 @@
       pkgs,
       ...
     }: {
+      # TODO(#354): Remove the adoption rehearsal package after fallback ends.
       ${
         if system == "x86_64-linux"
         then "flux-adoption-rehearsal"

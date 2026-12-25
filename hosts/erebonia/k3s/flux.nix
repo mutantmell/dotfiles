@@ -4,6 +4,8 @@
   pkgs,
   ...
 }: let
+  # TODO(#354): After fallback ends, remove fluxStage and all handoff branches.
+  # Import bootstrapModule unconditionally and drop the downstream stage setting.
   stage = config.erebonia.fluxStage;
   inherit (import ../../../kubernetes {inherit pkgs;}) bootstrapModule;
 in {
