@@ -2,9 +2,9 @@
   inherit (pkgs) lib;
   registry = pkgs.mmell.lib.data.cluster;
   inherit (registry) charts operator flux;
-  inherit (import ../../kubernetes {inherit pkgs;}) moduleFor render op manifests bootstrapPath;
+  inherit (import ../../kubernetes {inherit pkgs;}) renderOperator op manifests bootstrapPath;
   inherit (import ./flux-images.nix {inherit pkgs;}) images preload preloads fixtures;
-  previous = (render (moduleFor (charts.flux-operator // flux.comparisonChart))).flux-operator;
+  previous = renderOperator (charts.flux-operator // flux.comparisonChart);
   operatorBlob = digest:
     assert builtins.match "sha256:[0-9a-f]{64}" digest != null; "${preloads.flux-operator}/blobs/sha256/${lib.removePrefix "sha256:" digest}";
 in {

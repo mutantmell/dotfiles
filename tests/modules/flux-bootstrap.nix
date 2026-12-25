@@ -38,7 +38,18 @@ in
       flux = "k3s kubectl -n flux-system "
       timeout = timedelta(minutes=5)
 
-      ${builtins.readFile ../lib/flux-rbac.py}
+      def check_controller_binding(binding: dict, controllers: set[str]) -> None:
+          assert binding["roleRef"] == {
+              "apiGroup": "rbac.authorization.k8s.io",
+              "kind": "ClusterRole",
+              "name": "crd-controller-flux-system",
+          }, binding["roleRef"]
+          expected = [
+              {"kind": "ServiceAccount", "namespace": "flux-system", "name": name}
+              for name in sorted(controllers)
+          ]
+          subjects = binding["subjects"]
+          assert sorted(subjects, key=lambda subject: subject["name"]) == expected, subjects
 
       def status(pod: dict, name: str) -> dict:
           containers = pod["status"]["containerStatuses"]
@@ -59,6 +70,7 @@ in
           check_controller_binding(binding, set(refs) - {"flux-operator"})
           deployments = json.loads(machine.succeed(flux + "get deployments -o json"))["items"]
           selectors = {d["metadata"]["name"]: d["spec"]["selector"]["matchLabels"] for d in deployments}
+          assert set(selectors) == set(refs), selectors
           pods = json.loads(machine.succeed(flux + "get pods -o json"))["items"]
           for name, ref in refs.items():
               labels = selectors[name]

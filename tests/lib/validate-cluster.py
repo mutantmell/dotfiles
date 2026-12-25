@@ -90,3 +90,4 @@ old, before = render(previous, old_chart, expected)
 assert resources == before
 assert current != old
 assert current == {k: registry["charts"]["flux-operator"][k] for k in ("version", "hash")}
+assert old == flux["comparisonChart"]
