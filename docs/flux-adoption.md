@@ -25,7 +25,7 @@ bootctl list
 
 Confirm the saved system matches the community boot entry’s `init=` path. Git already tracks the lockfile. Update the downstream pin to the reviewed Operator revision.
 
-Erebonia’s new weekly GC keeps the current system profile generation and its immediate predecessor. Commit the downstream pin update separately so it can be reverted. **Build only** and keep these inputs fixed through reboot. Avoid additional system generations and manual pruning through fallback, since either can displace the saved generation.
+Weekly `nh clean all` keeps the two newest generations per profile and protects the selected generation if older. After a rollback this does not guarantee another step back. Commit the downstream pin update separately so it can be reverted. **Build only** and keep these inputs fixed through reboot. Avoid additional system generations and manual pruning through fallback, since either can displace the saved generation.
 
 ```bash
 nixos-rebuild build --flake .#erebonia
@@ -105,7 +105,7 @@ bootctl list
 
 Confirm the candidate is the default and the saved generation is still selectable. Then run `reboot`.
 
-After reboot, verify `systemctl is-active nix-gc.timer` and confirm the saved generation is still in `bootctl list`. Wait for k3s and the Operator Helm job and FluxInstance to appear. From a new root Bash session:
+After reboot, verify `systemctl is-active nh-clean.timer` and confirm the saved generation is still in `bootctl list`. Wait for k3s and the Operator Helm job and FluxInstance to appear. From a new root Bash session:
 
 ```bash
 set -eo pipefail

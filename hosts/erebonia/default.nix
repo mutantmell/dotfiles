@@ -31,15 +31,15 @@
   boot.extraModprobeConfig = "options kvm_intel nested=1";
 
   nix.settings.auto-optimise-store = true;
-  nix.gc = {
-    automatic = true;
-    dates = "weekly";
+  programs.nh = {
+    enable = true;
+    clean = {
+      enable = true;
+      dates = "weekly";
+      # Keep the newest two generations per profile and leave other GC roots alone.
+      extraArgs = "--keep 2 --no-gcroots";
+    };
   };
-  # Keep the current system and one rollback generation, regardless of age.
-  # Global -d would also delete the generation we just preserved.
-  systemd.services.nix-gc.preStart = ''
-    ${config.nix.package}/bin/nix-env --profile /nix/var/nix/profiles/system --delete-generations +2
-  '';
 
   services.journald.settings.Journal = {
     SystemMaxUse = "100M";
