@@ -8,6 +8,48 @@ NixOS owns hosts, the k3s runtime, and the minimum Flux bootstrap. Flux is the i
 
 Migrate add-ons one at a time, with exactly one reconciler owning each resource. Transfer ownership without deleting persistent data. Define CRD ordering, dependency/health checks, Helm remediation, suspension, and pruning policy before migration.
 
+## Three tiers of ownership
+
+Classify each resource by who maintains it. A single service can span several tiers. Git describes the rules for running a build or replacing a game server. Starting a build or replacing a crashed pod requires no Git change.
+
+| Tier                               | Lifecycle owner                                          | What changes here                                                                                                |
+| ---------------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| 1. Foundations                     | NixOS and host services                                  | Hosts, persistent core services, credentials, k3s, image availability and the minimum Flux bootstrap             |
+| 2. Declared workloads and policies | Flux after adoption                                      | Workload and coordinator definitions, capacity, access rules and network policies from reviewed manifests        |
+| 3. Runtime resources               | The responsible agent, operator or Kubernetes controller | Job processes, build pods, VM instances and other resources created in response to demand or a declared workload |
+
+The tiers describe responsibility. Review trust boundaries and deployment order separately. A controller can create durable resources, and an always-running service can replace its pods frequently. Keep controller-generated children out of the Flux inventory.
+
+### Workload review
+
+For each new workload or [ownership transfer](https://forgejo.internal/mutantmell-net/dotfiles/issues/207), record answers to four questions.
+
+1. **Desired state.** Which reconciler owns each declaration? Identify the handoff from the current owner and the prerequisites for switching.
+2. **Runtime lifecycle.** Who creates each child, and who cleans it up after completion, cancellation or a controller failure?
+3. **Persistence.** What survives a job, replacement or pruning? Specify retention, backup and restore expectations for each durable resource.
+4. **Independent recovery.** If Git, Flux or CI is down, how can an operator suspend reconciliation, recover the service and safely resume? Test that path without relying on the failed component.
+
+For a departure from the model, record the constraint, its consequences and what would justify changing the arrangement.
+
+### Woodpecker on Erebonia
+
+The [server on Saint-Arkh](../../hosts/erebonia/microvm/guests/saint-arkh/modules/woodpecker.nix) coordinates both backends. Keeping its state and credentials under NixOS lets the service start independently of cluster reconciliation. Erebonia still supplies both worker definitions through k3s. In the proposed handoff, Flux would take over those definitions and their policies. Host services would continue to provide secrets and preload images. Verify those inputs before starting a worker on a new digest.
+
+- **Kubernetes builds.** Flux would declare the [agent Deployment, service accounts, RBAC and network policies](../../hosts/erebonia/k3s/woodpecker-ci.nix). The agent creates temporary build pods and manages their cleanup. Admission policies constrain the pods even though they never appear in Git.
+- **Nested virtualization.** The [full checks](../../.woodpecker/full-checks.yml) need KVM inside the worker for NixOS VM tests. Today KubeVirt keeps a [worker VM](../../hosts/erebonia/k3s/woodpecker-ci-worker-vm.nix) running with `runStrategy: Always`. Its local agent starts job processes inside the guest. Those processes end, but worker state can cross job boundaries. Moving the VM definition to Flux leaves that risk unchanged. Test both backends separately.
+
+The preferred end state is a disposable VM for each workflow requiring nested virtualization. A coordinator would provision a worker, collect results and remove the worker even on cancellation. Keep the current VM until a [replacement](https://forgejo.internal/mutantmell-net/dotfiles/issues/308) demonstrates nested KVM in the Nix sandbox, scoped registration, reliable cleanup and acceptable startup cost.
+
+### Game worlds and other durable state
+
+In the [proposed game service](https://forgejo.internal/mutantmell-net/dotfiles/issues/273), host infrastructure supplies storage and networking. Flux would declare the server workload, resource limits, allowed ports and persistent volume claim. Kubernetes would replace a failed server pod while the world stays on durable storage. A dedicated game coordinator is optional. Quiesce writes before a CSI snapshot, resume play and verify the world by restoring into an isolated instance. Define snapshot retention separately from backups.
+
+For workload TLS, NixOS runs step-ca on Basel. After adoption, Flux could declare [cert-manager and the issuer](../../hosts/erebonia/k3s/cert-manager.nix) along with a workload’s `Certificate`. cert-manager tracks renewal and writes the resulting TLS Secret. Leave that Secret under its control.
+
+### Bootstrap and recovery
+
+Keep the Operator bootstrap and the [planned root GitRepository and Kustomization](https://forgejo.internal/mutantmell-net/dotfiles/issues/206) under NixOS, outside the inventory they enable. This lets an operator repair the bootstrap without relying on a working Git sync.
+
 Flux and Comin will consume protected `release`; resource health does not order NixOS host activation. See [fleet delivery](fleet-delivery.md) for exact-commit publication, verification, offline rejoin, and recovery requirements. Runtime dependencies must constrain deployed bytes through digests or verified immutable chart artifacts; CI fetch hashes alone do not pin what a cluster downloads.
 
 Use a Nix dependency registry for charts, raw manifests, bootstrap releases, and selected controller images. Keep update PRs narrow and regeneration deterministic. Preserve an operator bootstrap/recovery path outside k3s.
