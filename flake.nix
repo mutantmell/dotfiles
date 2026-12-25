@@ -489,7 +489,10 @@
         };
       })
       // (nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-        woodpecker-preloads = import ./kubernetes/preload-test.nix {inherit pkgs;};
+        woodpecker-preloads = import ./kubernetes/preload-test.nix {
+          inherit pkgs;
+          manifests = self.nixosConfigurations.erebonia.config.services.k3s.manifests.woodpecker-ci.content;
+        };
         cluster-dependencies = (import ./tests/lib/cluster-dependencies.nix {inherit pkgs;}).check;
         # The host evaluation excludes Angbar's standalone user profile.
         home-eval-angbar = evalCheck "home-eval-angbar" self.homeConfigurations."mutantmell@angbar".activationPackage;

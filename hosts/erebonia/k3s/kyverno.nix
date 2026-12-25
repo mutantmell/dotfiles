@@ -68,6 +68,25 @@ in {
               pattern.spec.runtimeClassName = "runsc";
             };
           }
+          {
+            name = "require-build-identity";
+            match = mkBuildsMatch;
+            validate = {
+              failureAction = "Enforce";
+              message = "Build pods must use the unprivileged build account without Kubernetes tokens.";
+              pattern.spec = {
+                serviceAccountName = "woodpecker-build-step";
+                "=(automountServiceAccountToken)" = false;
+                "=(volumes)" = [
+                  {
+                    "=(projected)".sources = [
+                      {"X(serviceAccountToken)" = "null";}
+                    ];
+                  }
+                ];
+              };
+            };
+          }
         ];
       };
     }

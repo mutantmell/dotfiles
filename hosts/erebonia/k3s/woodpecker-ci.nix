@@ -10,6 +10,17 @@
   agentNamespace = "woodpecker-system";
   agentServiceAccount = "woodpecker-agent";
   buildStepServiceAccount = "woodpecker-build-step";
+  workspaceSize = "10G";
+
+  # The Kubernetes lane handles a lightweight clone and workspace check.
+  # Keep one workflow with room for two simultaneous step pods. The KVM
+  # worker in woodpecker-ci-workers has a separate budget.
+  stepLimits = {
+    cpu = "250m";
+    memory = "256Mi";
+    "ephemeral-storage" = "256Mi";
+  };
+
   images = import ./woodpecker-images.nix {
     inherit pkgs;
     inherit (inputs) nixpkgs;
@@ -188,6 +199,50 @@ in {
     }
     {
       apiVersion = "v1";
+      kind = "LimitRange";
+      metadata = {
+        name = "build-step";
+        namespace = buildsNamespace;
+      };
+      spec.limits = [
+        {
+          type = "Container";
+          default = stepLimits;
+          defaultRequest = {
+            cpu = "50m";
+            memory = "64Mi";
+            "ephemeral-storage" = "16Mi";
+          };
+          max = stepLimits;
+        }
+        {
+          type = "Pod";
+          max = stepLimits;
+        }
+        {
+          type = "PersistentVolumeClaim";
+          max.storage = workspaceSize;
+        }
+      ];
+    }
+    {
+      apiVersion = "v1";
+      kind = "ResourceQuota";
+      metadata = {
+        name = "builds";
+        namespace = buildsNamespace;
+      };
+      spec.hard = {
+        pods = "2";
+        "limits.cpu" = "500m";
+        "limits.memory" = "512Mi";
+        "limits.ephemeral-storage" = "512Mi";
+        persistentvolumeclaims = "1";
+        "requests.storage" = workspaceSize;
+      };
+    }
+    {
+      apiVersion = "v1";
       kind = "ServiceAccount";
       metadata = {
         name = agentServiceAccount;
@@ -329,6 +384,11 @@ in {
       };
       spec = {
         replicas = 1;
+        # Avoid overlapping schedulers during a rollout.
+        strategy.rollingUpdate = {
+          maxSurge = 0;
+          maxUnavailable = 1;
+        };
         selector.matchLabels."app.kubernetes.io/name" = "woodpecker-agent";
         template = {
           metadata.labels."app.kubernetes.io/name" = "woodpecker-agent";
@@ -356,6 +416,10 @@ in {
                     value = "kubernetes";
                   }
                   {
+                    name = "WOODPECKER_MAX_WORKFLOWS";
+                    value = "1";
+                  }
+                  {
                     name = "WOODPECKER_BACKEND_K8S_NAMESPACE";
                     value = buildsNamespace;
                   }
@@ -365,7 +429,7 @@ in {
                   }
                   {
                     name = "WOODPECKER_BACKEND_K8S_VOLUME_SIZE";
-                    value = "10G";
+                    value = workspaceSize;
                   }
                   {
                     name = "WOODPECKER_BACKEND_K8S_SECCTX_NONROOT";

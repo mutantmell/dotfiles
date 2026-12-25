@@ -28,8 +28,10 @@ init = {
 pinned = dict(init, image=workspace, imagePullPolicy="Never")
 
 
-def admit(initializers, image=clone, namespace="woodpecker-builds", reject=False):
+def admit(initializers, image=clone, namespace="woodpecker-builds", reject=None, **overrides):
     spec = {"runtimeClassName": "runsc", "containers": [{"name": "clone", "image": image}]}
+    spec["serviceAccountName"] = "woodpecker-build-step"
+    spec.update(overrides)
     if initializers:
         spec["initContainers"] = initializers
     pod = {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "build", "namespace": namespace}, "spec": spec}
@@ -41,7 +43,8 @@ def admit(initializers, image=clone, namespace="woodpecker-builds", reject=False
         check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
     )
     if reject:
-        assert result.returncode == 1 and "validate-registry validation failure" in result.stdout, result.stdout
+        assert result.returncode == 1 and f"{reject} validation " in result.stdout, result.stdout
+        assert "fail: 1, warn: 0, error: 0" in result.stdout, result.stdout
         return
     assert result.returncode == 0, result.stdout
     if output.exists() and output.stat().st_size:
@@ -54,8 +57,16 @@ assert admit([init, dict(init, name="init-build")])["initContainers"] == [pinned
 assert admit([pinned])["initContainers"] == [pinned]
 assert admit([init], namespace="default")["initContainers"] == [init]
 admit([])
-admit([dict(init, name="unrelated")], reject=True)
-admit([dict(init, image="busybox:latest")], reject=True)
-admit([dict(pinned, image="localhost/woodpecker-workspace-init:1")], reject=True)
-admit([dict(init, imagePullPolicy="IfNotPresent")], reject=True)
-admit([init], image=init["image"], reject=True)
+admit([dict(init, name="unrelated")], reject="validate-registry")
+admit([dict(init, image="busybox:latest")], reject="validate-registry")
+admit([dict(pinned, image="localhost/woodpecker-workspace-init:1")], reject="validate-registry")
+admit([dict(init, imagePullPolicy="IfNotPresent")], reject="validate-registry")
+admit([init], image=init["image"], reject="validate-registry")
+admit([], runtimeClassName="runc-kvm", reject="require-runsc")
+admit([], serviceAccountName="default", reject="require-build-identity")
+admit([], automountServiceAccountToken=True, reject="require-build-identity")
+admit([], automountServiceAccountToken=False, volumes=[{"name": "workspace", "emptyDir": {}}])
+admit([], volumes=[
+    {"name": "workspace", "emptyDir": {}},
+    {"name": "credentials", "projected": {"sources": [{"serviceAccountToken": {"path": "token"}}]}},
+], reject="require-build-identity")

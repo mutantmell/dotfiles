@@ -46,6 +46,31 @@ The [server on Saint-Arkh](../../hosts/erebonia/microvm/guests/saint-arkh/module
 
 The always-on worker is a compromise. In the proposed design, Flux would declare the worker coordinator. For each workflow requiring nested virtualization, the coordinator would provision a disposable VM, collect results and remove the VM even on cancellation. Keep the current VM until a replacement demonstrates [nested KVM and UID-range systemd-nspawn tests in the Nix sandbox](https://forgejo.internal/mutantmell-net/dotfiles/issues/308#issuecomment-1309), scoped registration, reliable cleanup and acceptable startup cost.
 
+### Woodpecker build limits
+
+The Kubernetes agent runs one workflow at a time. The [build namespace](../../hosts/erebonia/k3s/woodpecker-ci.nix) has room for two active step pods and one 10G workspace claim. Its LimitRange fills missing container requests and limits. The same maximum applies to the whole pod.
+
+| Resource          | Default request | Container and pod maximum | Namespace total limits |
+| ----------------- | --------------: | ------------------------: | ---------------------: |
+| CPU               |             50m |                      250m |                   500m |
+| Memory            |            64Mi |                     256Mi |                  512Mi |
+| Ephemeral storage |            16Mi |                     256Mi |                  512Mi |
+
+This budget targets the [tested lightweight checkout and workspace probe](https://forgejo.internal/mutantmell-net/dotfiles/pulls/351/files). Keep larger scratch files under the mounted workspace. The ephemeral storage allowance covers writable layers, logs and disk-backed emptyDir. The PVC quota bounds requested capacity. Verify actual filesystem usage and eviction behavior separately before relying on disk isolation.
+
+Use the `woodpecker-build-step` service account with `runsc` for every step including clone. Leave token automount disabled and omit service account token projections. Restricted Pod Security and the approved image policy still apply.
+
+Drain the Kubernetes lane before activating new limits. Verify `require-runsc-in-builds` is Ready, then compare the following before and after a checkout and workspace write. Ensure the agent removed completed pods and claims and that quota usage returned to baseline. An abandoned claim can block the next workflow. Check its owner and active mounts before cleanup.
+
+```bash
+k3s kubectl -n woodpecker-builds describe limitrange/build-step resourcequota/builds
+k3s kubectl -n woodpecker-builds get pods,pvc
+k3s kubectl -n woodpecker-builds top pods --containers
+k3s kubectl -n woodpecker-ci-workers top pods --containers
+```
+
+Sample both lanes while busy. Short steps may finish between metrics scrapes. Compare worker scratch usage inside the guest before and after full checks, including the Nix store and builds. The local worker's single workflow can run four checks concurrently on eight virtual cores with a 16Gi memory request and a 100Gi scratch disk. The Kubernetes build namespace quota does not cover that VM or its Nix daemon.
+
 ### Game worlds and other durable state
 
 In the [proposed game service](https://forgejo.internal/mutantmell-net/dotfiles/issues/273), host infrastructure supplies storage and networking. Flux would declare the server workload, resource limits, Service, NetworkPolicy and persistent volume claim. [Friend access](deferred-decisions.md) also requires independent firewall rules on the NixOS subnet router. A standard Kubernetes workload controller can replace a failed server pod without a dedicated game coordinator. The world stays on durable storage. Quiesce writes before a CSI snapshot, resume play and verify the world by restoring into an isolated instance. Define snapshot retention separately from backups.
