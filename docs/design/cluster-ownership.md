@@ -4,7 +4,7 @@ Status: current bootstrap and agreed target, reviewed against this checkout. Liv
 
 NixOS owns hosts, the k3s runtime, and the minimum Flux bootstrap. Flux is the intended owner of Kubernetes add-ons and workloads. Nix owns dependency selection, pinning, rendering, and validation. Commit generated YAML only for resources Flux reads from Git. CI must reproduce those files from their Nix definitions. The source is this monorepo on `mutantmell-net/dotfiles`, with separate paths for each cluster.
 
-See the [production handoff and recovery procedure](../flux-adoption.md) **before switching** an existing Erebonia installation.
+See the [production handoff and recovery procedure](../flux-adoption.md) **before booting or switching** an existing Erebonia installation.
 
 `hosts/erebonia/k3s/flux.nix` imports the shared bootstrap. NixOS supplies the pinned Operator HelmChart and FluxInstance. The Operator reconciles the four selected controllers and Flux CRDs. The bootstrap does not declare a GitRepository, Kustomization, watched path, or source credential. Several platform add-ons are still NixOS-managed. Installing controllers does not mean GitOps delivery is operational.
 
@@ -48,7 +48,7 @@ The upstream Flux 2.8.8 CRD controller binding also names the optional image ref
 
 The check compares the running Operator and four controller image IDs with the registry and the Helm installer image ID with the k3s bundle. After restarting k3s, the test deletes the notification controller Deployment and requests reconciliation. It verifies that the Operator recreates the Deployment, the controllers become healthy and the FluxInstance keeps its original UID.
 
-A passing cold boot establishes that the candidate can install on an empty cluster. Rehearse adoption from the existing community chart separately before switching Erebonia.
+A passing cold boot establishes that the candidate can install on an empty cluster. For Erebonia’s verified empty inventory, follow the [one-time uninstall and reboot procedure](../flux-adoption.md). The retention rehearsal below covers a populated installation separately.
 
 ### Rehearsing adoption from the community chart
 
