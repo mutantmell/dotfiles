@@ -2,7 +2,7 @@
 
 Erebonia runs Flux Operator. [Live acceptance and historical tests](https://forgejo.internal/mutantmell-net/dotfiles/issues/205) cover the 2026-12-25 deployment of Operator 0.65.0 and Flux 2.8.8.
 
-NixOS owns hosts, the k3s runtime, and the minimum Flux bootstrap. Flux is the intended owner of Kubernetes add-ons and workloads. Nix owns dependency selection, pinning, rendering, and validation. Commit generated YAML only for resources Flux reads from Git. CI must reproduce those files from their Nix definitions. The source is this monorepo on `mutantmell-net/dotfiles`, with separate paths for each cluster.
+NixOS owns hosts, the k3s runtime, and the minimum Flux bootstrap. Flux will reconcile the add-ons and workload definitions assigned to it. Nix owns dependency selection, pinning, rendering, and validation. Commit generated YAML only for resources Flux reads from Git. CI must reproduce those files from their Nix definitions. The source is this monorepo on `mutantmell-net/dotfiles`, with separate paths for each cluster.
 
 `hosts/erebonia/k3s/flux.nix` imports the shared bootstrap. NixOS supplies the pinned Operator HelmChart and FluxInstance. The Operator reconciles the four selected controllers and Flux CRDs. The bootstrap does not declare a GitRepository, Kustomization, watched path, or source credential. Several platform add-ons are still NixOS-managed. Installing controllers does not mean GitOps delivery is operational.
 
@@ -10,7 +10,7 @@ Migrate add-ons one at a time, with exactly one reconciler owning each resource.
 
 ## Three tiers of ownership
 
-Classify each resource by who maintains it. A single service can span several tiers. Git describes the rules for running a build or replacing a game server. Starting a build or replacing a crashed pod requires no Git change.
+For cluster workloads, classify each resource by who maintains it. A single service can span several tiers. Git describes the rules for running a build or replacing a game server. Starting a build or replacing a crashed pod requires no Git change.
 
 | Tier                               | Lifecycle owner                                          | What changes here                                                                                                |
 | ---------------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
@@ -18,7 +18,7 @@ Classify each resource by who maintains it. A single service can span several ti
 | 2. Declared workloads and policies | Flux after adoption                                      | Workload and coordinator definitions, capacity, access rules and network policies from reviewed manifests        |
 | 3. Runtime resources               | The responsible agent, operator or Kubernetes controller | Job processes, build pods, VM instances and other resources created in response to demand or a declared workload |
 
-The tiers describe responsibility. Review trust boundaries and deployment order separately. A controller can create durable resources, and an always-running service can replace its pods frequently. Keep controller-generated children out of the Flux inventory.
+The tiers describe responsibility. Review trust boundaries and deployment order separately. A controller can create durable resources, and an always-running service can replace its pods frequently. Keep controller-generated children and one-off operator requests, including recovery jobs, out of the Flux inventory.
 
 ### Workload review
 
@@ -31,18 +31,28 @@ For each new workload or [ownership transfer](https://forgejo.internal/mutantmel
 
 For a departure from the model, record the constraint, its consequences and what would justify changing the arrangement.
 
+### KubeVirt as a shared platform
+
+KubeVirt provides VM management for both cluster workloads and operator workstations. The purpose of a VM determines who controls its lifecycle.
+
+- **Cluster workloads.** A CI worker fits the three tiers. The host supplies virtualization and images, Flux would declare the worker or its coordinator, and KubeVirt runs the requested VM instance.
+- **Operator workstations.** In the [Edith migration plan](workstation-lifecycle.md#ownership), Flux would maintain the VM definition and volume references. The operator fences the VM for offline identity seeding and recovery. Comin inside the guest would update its OS. Keep private decryption identities outside cluster desired state.
+- **Development sessions.** The [operator CLI](../dev-machine.md) creates and removes each session VM and its SSH public-key Secret. The platform can manage the namespace and network attachments independently.
+
+Workstation provisioning and development sessions have their own lifecycle contracts. Sharing KubeVirt does not make either a departure from the cluster workload model.
+
 ### Woodpecker on Erebonia
 
-The [server on Saint-Arkh](../../hosts/erebonia/microvm/guests/saint-arkh/modules/woodpecker.nix) coordinates both backends. Keeping its state and credentials under NixOS lets the service start independently of cluster reconciliation. Erebonia still supplies both worker definitions through k3s. In the proposed handoff, Flux would take over those definitions and their policies. Host services would continue to provide secrets and preload images. Verify those inputs before starting a worker on a new digest.
+The [server on Saint-Arkh](../../hosts/erebonia/microvm/guests/saint-arkh/modules/woodpecker.nix) coordinates both backends. Keeping its state and credentials under NixOS lets the service start independently of cluster reconciliation. Erebonia still supplies both worker definitions through k3s. In the proposed handoff, Flux would take over those definitions and their policies. Host services would continue to provide secrets and preload images. The host secret services wait for the namespaces. Verify credentials and images before starting agents. Drain the VM worker before rotating its credentials. The host applies the cloud-init Secret and deletes the running VM instance, prompting KubeVirt to recreate it.
 
 - **Kubernetes builds.** Flux would declare the [agent Deployment, service accounts, RBAC and network policies](../../hosts/erebonia/k3s/woodpecker-ci.nix). The agent creates temporary build pods and manages their cleanup. Admission policies constrain the pods even though they never appear in Git.
 - **Nested virtualization.** The [full checks](../../.woodpecker/full-checks.yml) need KVM inside the worker for NixOS VM tests. Today KubeVirt keeps a [worker VM](../../hosts/erebonia/k3s/woodpecker-ci-worker-vm.nix) running with `runStrategy: Always`. Its local agent starts job processes inside the guest. Those processes end, but worker state can cross job boundaries. Moving the VM definition to Flux leaves that risk unchanged. Test both backends separately.
 
-In the proposed design, Flux would declare the worker coordinator. For each workflow requiring nested virtualization, the coordinator would provision a disposable VM, collect results and remove the VM even on cancellation. [#308](https://forgejo.internal/mutantmell-net/dotfiles/issues/308) evaluates alternatives. Keep the current VM until a replacement demonstrates nested KVM in the Nix sandbox, scoped registration, reliable cleanup and acceptable startup cost.
+The always-on worker is a compromise. In the proposed design, Flux would declare the worker coordinator. For each workflow requiring nested virtualization, the coordinator would provision a disposable VM, collect results and remove the VM even on cancellation. Keep the current VM until a replacement demonstrates [nested KVM and UID-range systemd-nspawn tests in the Nix sandbox](https://forgejo.internal/mutantmell-net/dotfiles/issues/308#issuecomment-1309), scoped registration, reliable cleanup and acceptable startup cost.
 
 ### Game worlds and other durable state
 
-In the [proposed game service](https://forgejo.internal/mutantmell-net/dotfiles/issues/273), host infrastructure supplies storage and networking. Flux would declare the server workload, resource limits, allowed ports and persistent volume claim. A standard Kubernetes workload controller can replace a failed server pod without a dedicated game coordinator. The world stays on durable storage. Quiesce writes before a CSI snapshot, resume play and verify the world by restoring into an isolated instance. Define snapshot retention separately from backups.
+In the [proposed game service](https://forgejo.internal/mutantmell-net/dotfiles/issues/273), host infrastructure supplies storage and networking. Flux would declare the server workload, resource limits, Service, NetworkPolicy and persistent volume claim. [Friend access](deferred-decisions.md) also requires independent firewall rules on the NixOS subnet router. A standard Kubernetes workload controller can replace a failed server pod without a dedicated game coordinator. The world stays on durable storage. Quiesce writes before a CSI snapshot, resume play and verify the world by restoring into an isolated instance. Define snapshot retention separately from backups.
 
 For workload TLS, NixOS runs step-ca on Basel. After adoption, Flux could declare [cert-manager and the issuer](../../hosts/erebonia/k3s/cert-manager.nix) along with a workload’s `Certificate`. cert-manager tracks renewal and writes the resulting TLS Secret. Leave that Secret under its control.
 

@@ -134,10 +134,10 @@ activation.
 ## 5. k3s and workload ownership
 
 The updater must run as a host service independently of k3s/Flux. NixOS owns the
-host OS, networking, mounts, k3s runtime and bootstrap. Flux is the intended owner
-of Kubernetes add-ons, applications, and KubeVirt resource definitions after the
-Git source/reconciliation path is wired; installed controllers alone do not mean
-that migration is complete. Comin must not independently reconcile those resources.
+host OS, networking, mounts, k3s runtime and bootstrap. After Git sync and an
+explicit handoff, Flux reconciles the assigned add-ons, applications and VM
+definitions. Comin must not reconcile those objects. See [cluster ownership](cluster-ownership.md#three-tiers-of-ownership)
+for the boundary between declarations, VM instances and operator sessions.
 
 Flux follows the same protected `release` branch, using read-only source credentials
 distinct from promotion credentials. Use a committed per-standalone-cluster path

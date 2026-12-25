@@ -4,6 +4,8 @@ The operator selected this design for Edith’s migration. Edith remains configu
 
 ## Ownership
 
+KubeVirt supplies the same [VM management capabilities](cluster-ownership.md#kubevirt-as-a-shared-platform) used for cluster workloads. Edith retains its own provisioning, update and recovery procedures.
+
 | Surface                           | Owner                         | Boundary                                                                                                                  |
 | --------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | Long-lived VM shell               | Flux                          | VM/run strategy, CPU/RAM, disks/PVC references, network attachments and snapshot policy; no guest OS activation           |

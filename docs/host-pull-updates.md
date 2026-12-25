@@ -21,8 +21,8 @@ host updates: maintenance/pause controls and health observation must be validate
 before unattended rollout. Existing operator deployment tools remain the recovery
 and provisioning path.
 
-NixOS owns the host and k3s runtime/bootstrap; Flux is the intended Kubernetes
-resource reconciler once its Git source is wired. Host updates and recovery must
+NixOS owns the host, k3s runtime and bootstrap. After Git sync and handoff,
+Flux reconciles [assigned cluster declarations](design/cluster-ownership.md#three-tiers-of-ownership). Host updates and recovery must
 work while k3s is unavailable. Cluster upgrades additionally require datastore
 backup/recovery and cluster health checks, beyond OS-generation rollback.
 
