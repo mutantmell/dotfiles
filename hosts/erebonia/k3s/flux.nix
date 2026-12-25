@@ -1,34 +1,38 @@
 {
   config,
-  pkgs,
   lib,
+  pkgs,
   ...
-}: {
-  # ── Chunk 2c — Flux (GitOps controllers) ────────────────────────────────────
-  # Flux owns the cluster's *dynamic* layer: net-new workloads land as
-  # Flux-watched manifests (see k3s-cluster-workloads-plan.md), not as NixOS
-  # modules. This flake provides the *platform* (runtimes, cert-manager, Kyverno,
-  # Flux itself); Flux reconciles everything above it.
-  #
-  # At bootstrap we install the **controllers only**. The GitRepository +
-  # Kustomization that point Flux at the dynamic-manifest path are still NOT
-  # created here — but open decision #4 (monorepo path vs. separate repo) is now
-  # **resolved to the monorepo**: Flux's source is *this* repo (dotfiles on
-  # creil), manifests under a watched path here, hand-written YAML for now and
-  # Nix-generated once CI can render-and-commit them. See
-  # `docs/design/cluster-ownership.md`. What remains is the concrete wiring
-  # (GitRepository + Kustomization + a read-only creil deploy key), tracked in
-  # https://forgejo.internal/mutantmell-net/dotfiles/issues/206.
-  #
-  # Keep the current chart settings pending the #205 retention test. The chart
-  # recognizes imageReflectionController, so imageReflectorController below
-  # has no effect. The offline comparison uses the corrected four-controller set.
-  services.k3s.autoDeployCharts.flux2 = {
-    targetNamespace = "flux-system";
-    createNamespace = true;
-    values = {
-      imageAutomationController.create = false;
-      imageReflectorController.create = false;
-    };
+}: let
+  stage = config.erebonia.fluxStage;
+  inherit (import ../../../kubernetes {inherit pkgs;}) bootstrapModule;
+in {
+  imports = [../../../modules/flux-bootstrap];
+  options.erebonia.fluxStage = lib.mkOption {
+    type = lib.types.enum ["community" "retain" "withdraw" "operator"];
+    default = "community";
+    description = "Manual Flux handoff stage. Follow docs/flux-adoption.md in order.";
   };
+
+  config = lib.mkMerge [
+    (lib.mkIf (builtins.elem stage ["community" "retain"]) {
+      services.k3s.autoDeployCharts.flux2 = {
+        targetNamespace = "flux-system";
+        createNamespace = true;
+        values =
+          {
+            imageAutomationController.create = false;
+            # Preserve the original unrecognized setting and running reflector.
+            imageReflectorController.create = false;
+          }
+          // lib.optionalAttrs (stage == "retain") {
+            crds.annotations."helm.sh/resource-policy" = "keep";
+          };
+      };
+    })
+    # Withdrawal only stops publishing the old manifest. Uninstall explicitly.
+    (lib.mkIf (stage == "operator") {
+      services.flux-bootstrap = bootstrapModule.services.flux-bootstrap;
+    })
+  ];
 }

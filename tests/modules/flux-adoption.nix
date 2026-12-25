@@ -13,7 +13,7 @@
   keep =
     (render {
       imports = [baseline];
-      services.k3s.autoDeployCharts.flux2.values.crds.annotations."helm.sh/resource-policy" = "keep";
+      erebonia.fluxStage = "retain";
     }).flux2;
   # flux-cli uses a Docker manifest list, not an OCI index.
   cli = pkgs.dockerTools.pullImage (import ../../kubernetes/archive-pin.nix {

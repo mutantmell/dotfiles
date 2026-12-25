@@ -4,6 +4,8 @@ Status: current bootstrap and agreed target, reviewed against this checkout. Liv
 
 NixOS owns hosts, the k3s runtime, and the minimum Flux bootstrap. Flux is the intended owner of Kubernetes add-ons and workloads. Nix owns dependency selection, pinning, rendering, and validation. Commit generated YAML only for resources Flux reads from Git. CI must reproduce those files from their Nix definitions. The source is this monorepo on `mutantmell-net/dotfiles`, with separate paths for each cluster.
 
+See the [production handoff and recovery procedure](../flux-adoption.md) for the opt-in Erebonia stages.
+
 Today `hosts/erebonia/k3s/flux.nix` installs controllers through `autoDeployCharts.flux2`. It does not declare a GitRepository, Kustomization, watched path, or source credential. Several platform add-ons are still NixOS-managed. Installing controllers does not mean GitOps delivery is operational.
 
 The target bootstrap is pinned Nix-generated Flux manifests applied by NixOS/k3s. Migrate add-ons one at a time, with exactly one reconciler owning each resource. Transfer ownership without deleting persistent data. Define CRD ordering, dependency/health checks, Helm remediation, suspension, and pruning policy before migration.
