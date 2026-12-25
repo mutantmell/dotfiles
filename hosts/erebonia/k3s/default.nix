@@ -5,8 +5,6 @@
   ...
 }: let
   activeCharts = import ./active-charts.nix {
-    # TODO(#354): Remove the community chart selector after handoff.
-    community = builtins.elem config.erebonia.fluxStage ["community" "retain"];
     inherit lib;
     inherit (pkgs.mmell.lib.data.cluster) charts;
     packages = config.services.k3s.autoDeployCharts;

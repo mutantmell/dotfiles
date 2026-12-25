@@ -8,13 +8,22 @@
   inherit (import ../../kubernetes {inherit pkgs;}) render op;
   inherit (import ../lib/flux-images.nix {inherit pkgs;}) fixture download images preloads;
   baseline = {
-    imports = [../../hosts/erebonia/k3s/flux.nix];
-    services.k3s.autoDeployCharts.flux2 = charts.flux2;
+    services.k3s.autoDeployCharts.flux2 =
+      charts.flux2
+      // {
+        targetNamespace = "flux-system";
+        createNamespace = true;
+        values = {
+          imageAutomationController.create = false;
+          # Preserve the historical typo so the reflector runs during adoption.
+          imageReflectorController.create = false;
+        };
+      };
   };
   keep =
     (render {
       imports = [baseline];
-      erebonia.fluxStage = "retain";
+      services.k3s.autoDeployCharts.flux2.values.crds.annotations."helm.sh/resource-policy" = "keep";
     }).flux2;
   # flux-cli uses a Docker manifest list, not an OCI index.
   cli = pkgs.dockerTools.pullImage (import ../../kubernetes/archive-pin.nix {
