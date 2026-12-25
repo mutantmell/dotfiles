@@ -4,11 +4,11 @@ Status: current bootstrap and agreed target, reviewed against this checkout. Liv
 
 NixOS owns hosts, the k3s runtime, and the minimum Flux bootstrap. Flux is the intended owner of Kubernetes add-ons and workloads. Nix owns dependency selection, pinning, rendering, and validation. Commit generated YAML only for resources Flux reads from Git. CI must reproduce those files from their Nix definitions. The source is this monorepo on `mutantmell-net/dotfiles`, with separate paths for each cluster.
 
-See the [production handoff and recovery procedure](../flux-adoption.md) for the opt-in Erebonia stages.
+See the [production handoff and recovery procedure](../flux-adoption.md) **before switching** an existing Erebonia installation.
 
-Today `hosts/erebonia/k3s/flux.nix` installs controllers through `autoDeployCharts.flux2`. It does not declare a GitRepository, Kustomization, watched path, or source credential. Several platform add-ons are still NixOS-managed. Installing controllers does not mean GitOps delivery is operational.
+`hosts/erebonia/k3s/flux.nix` imports the shared bootstrap. NixOS supplies the pinned Operator HelmChart and FluxInstance. The Operator reconciles the four selected controllers and Flux CRDs. The bootstrap does not declare a GitRepository, Kustomization, watched path, or source credential. Several platform add-ons are still NixOS-managed. Installing controllers does not mean GitOps delivery is operational.
 
-The target bootstrap is pinned Nix-generated Flux manifests applied by NixOS/k3s. Migrate add-ons one at a time, with exactly one reconciler owning each resource. Transfer ownership without deleting persistent data. Define CRD ordering, dependency/health checks, Helm remediation, suspension, and pruning policy before migration.
+Migrate add-ons one at a time, with exactly one reconciler owning each resource. Transfer ownership without deleting persistent data. Define CRD ordering, dependency/health checks, Helm remediation, suspension, and pruning policy before migration.
 
 Flux and Comin will consume protected `release`; resource health does not order NixOS host activation. See [fleet delivery](fleet-delivery.md) for exact-commit publication, verification, offline rejoin, and recovery requirements. Runtime dependencies must constrain deployed bytes through digests or verified immutable chart artifacts; CI fetch hashes alone do not pin what a cluster downloads.
 
@@ -18,7 +18,7 @@ The existing k3s state is local SQLite on a persisted btrfs subvolume with sched
 
 ## Registry and offline bootstrap comparison
 
-[Cluster dependency pins](../../lib/common/data/cluster.nix) feed the Erebonia k3s modules and the [bootstrap renderer](../../kubernetes/default.nix). The renderer and VM use the same [Flux bootstrap module](../../modules/flux-bootstrap/default.nix). Nix builds the offline Erebonia Flux Operator candidate in the Nix store. Keep only its Nix definition and pins in Git. It requires the matching Nix-supplied local chart archive and must not be applied alongside the active community release.
+[Cluster dependency pins](../../lib/common/data/cluster.nix) feed the Erebonia k3s modules and the [bootstrap renderer](../../kubernetes/default.nix). The production host, renderer and VM use the same [Flux bootstrap module](../../modules/flux-bootstrap/default.nix). Nix builds the Erebonia Flux Operator manifest in the Nix store. Keep only its Nix definition and pins in Git. It requires the matching Nix-supplied local chart archive and must not be applied alongside the active community release.
 
 The Flux Operator, controllers and CLI use image records with `registry`, `repository` and `digest` fields. Keep the registry hostname out of the repository path and include the `sha256:` prefix in the digest. The [OCI helpers](../../lib/common/oci.nix) format references for Helm and runtime checks. The Operator uses its embedded distribution and the node pulls images from the registry during a normal installation.
 
@@ -36,7 +36,7 @@ cat "$out/erebonia/flux-bootstrap.yaml"
 
 The first build needs access to the pinned chart and image artifacts or a populated Nix cache. The validation step runs without a cluster or network. It reads the same bootstrap output shown above, renders the actual Helm archives including hooks, validates FluxInstance against the packaged CRD and compares the four controller digests with the selected Operator image's embedded distribution. For an Operator update, record its Linux amd64 manifest digest, the digest of the layer containing `data/flux-images/v<version>/upstream-alpine.yaml` and the selected controller digests. Verify running workloads separately during the lifecycle test. A chart-only comparison holds the Operator image fixed while changing the chart archive. The chart hash and version in Helm values make that change visible despite the stable k3s chart URL.
 
-Erebonia's active charts use [a separate URL compatibility rule](../../hosts/erebonia/k3s/active-charts.nix). Keep the original fingerprints fixed when updating pins. The original records retain their existing static URLs to avoid an unintended Helm upgrade. A changed record gets a unique local chart URL pointing to the verified archive, so even a same-version repack changes the HelmChart specification. Check that the release reconciles after activation.
+Cert-manager, Kyverno and Multus use [a separate URL compatibility rule](../../hosts/erebonia/k3s/active-charts.nix). Keep the original fingerprints fixed when updating pins. The original records retain their existing static URLs to avoid an unintended Helm upgrade. A changed record gets a unique local chart URL pointing to the verified archive, so even a same-version repack changes the HelmChart specification. Check that the release reconciles after activation.
 
 ### Testing the bootstrap in a VM
 
@@ -54,7 +54,7 @@ A passing cold boot establishes that the candidate can install on an empty clust
 
 Run `nix build --no-link -L .#flux-adoption-rehearsal` on an x86_64 Linux KVM builder. Add `--rebuild` to repeat an already cached run. This opt-in exercise uses a disposable VM with no live kubeconfig or production data. It deliberately interrupts Flux reconciliation. The permanent `flux-bootstrap` check covers clean installation separately.
 
-The starting point is Erebonia's community chart 2.18.4 with its current values. The chart recognizes `imageReflectionController`, so the existing `imageReflectorController` setting leaves the reflector running. Expect five controller Deployments and 13 CRDs. The four-controller Operator configuration omits the reflector. Preserving the image CRDs does not preserve a running controller for image policies or repositories. Inventory consumers before retiring that controller.
+The starting point is Erebonia's community chart 2.18.4 with its historical values. The chart recognizes `imageReflectionController`, so the existing `imageReflectorController` setting leaves the reflector running. Expect five controller Deployments and 13 CRDs. The four-controller Operator configuration omits the reflector. Preserving the image CRDs does not preserve a running controller for image policies or repositories. Inventory consumers before retiring that controller.
 
 The [rehearsal](../../tests/modules/flux-adoption.nix) loads the exact tags requested by the community chart from pinned images. The `flux.rehearsal` records in the registry are specific to this comparison. Before boot, Nix verifies the raw registry manifests for the five controller tags and the CLI tag against their pinned digests. These checks are cached by tagged reference and digest. If the candidate diverges from the community release, supply separate baseline images before repeating the rehearsal. The pre-install Flux CLI hook uses a Docker archive and the reflector uses a Skopeo layout. To refresh either fixture after a pin change, set its fixture hash to `lib.fakeHash`, build the rehearsal, review the reported hash and update the registry. The normal five-image refresh command covers the Operator and its four controllers.
 
