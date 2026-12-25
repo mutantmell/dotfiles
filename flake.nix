@@ -123,6 +123,15 @@
       ...
     }: {
       cluster-manifests = (import ./kubernetes {inherit pkgs;}).manifests;
+      # Keep this larger integration VM outside the parallel CI suite.
+      ${
+        if system == "x86_64-linux"
+        then "woodpecker-integration"
+        else null
+      } = import ./kubernetes/woodpecker-integration.nix {
+        inherit pkgs;
+        inherit (self.nixosConfigurations.erebonia.config.services) k3s;
+      };
       jenv = import packages/jenv.nix {
         inherit (pkgs) lib stdenv fetchFromGitHub installShellFiles;
       };

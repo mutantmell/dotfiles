@@ -60,11 +60,19 @@ This budget targets the [tested lightweight checkout and workspace probe](https:
 
 Use the `woodpecker-build-step` service account with `runsc` for every step including clone. Leave token automount disabled and omit service account token projections. Restricted Pod Security and the approved image policy still apply.
 
-Drain the Kubernetes lane before rolling out the scheduler or changing limits. The Deployment uses `Recreate` to wait for the old agent to terminate during upgrades. This does not wait for active workflows to finish. Verify `require-runsc-in-builds` is Ready, then compare the following before and after a checkout and workspace write. Ensure the agent removed completed pods and claims and that quota usage returned to baseline. An abandoned claim can block the next workflow. Check its owner and active mounts before cleanup.
+Drain the Kubernetes lane before rolling out the scheduler, policies, images or limits. The Deployment uses `Recreate` to wait for the old agent to terminate during upgrades. This does not wait for active workflows to finish.
+
+Keep normal scheduling paused through these checks on Erebonia.
+
+1. Verify `woodpecker-ci-import-images` succeeded. From the deployed checkout as root with `jq` installed, run [`./scripts/check-woodpecker-admission.sh`](../../scripts/check-woodpecker-admission.sh). Stop on any failure.
+2. Require all three ClusterPolicies Ready (`require-runsc-in-builds`, `pin-woodpecker-workspace-init` and `restrict-image-registry-in-builds`). The script checks that the first contains an enforcing `require-build-identity` rule for build pods, token automount is disabled on the build service account, live defaults and quota match the table, usage is zero, and the single scheduler completed its rollout with the expected service account and workflow limit.
+3. Admit only a controlled Kubernetes checkout and workspace write using the [preloaded images](#woodpecker-preloads). During execution inspect the actual build pod, including the init image, runtime class, service account, requests and limits. Verify the helper ran with `Never`, the step used `runsc` and `woodpecker-build-step`, and UID 1000 could write the workspace. Verify pod and claim cleanup and rerun the script before resuming normal scheduling. An abandoned claim can block the next workflow. Check its owner and active mounts before cleanup.
 
 ```bash
 k3s kubectl -n woodpecker-builds describe limitrange/build-step resourcequota/builds
 k3s kubectl -n woodpecker-builds get pods,pvc
+k3s kubectl -n woodpecker-builds get pods -o json | jq '.items[].spec |
+  {runtimeClassName,serviceAccountName,init:[.initContainers[]? | {image,imagePullPolicy,resources}],steps:[.containers[].resources]}'
 k3s kubectl -n woodpecker-builds top pods --containers
 k3s kubectl -n woodpecker-ci-workers top pods --containers
 ```
@@ -170,7 +178,11 @@ The registry records three different identities for each external image. The reg
 
 Woodpecker agent 3.15.0 creates a workspace init container for some non-root steps. In `woodpecker-builds`, Kyverno rewrites its `init-*` container from `busybox:stable-musl` with pull policy `Always` to the digest of `localhost/woodpecker-workspace-init` with `Never` before validating the pod. The helper contains only a static `/bin/mkdir` and defaults to UID/GID 1000. Woodpecker supplies the arguments `mkdir -p <working-directory>`. Its distinct image ID avoids sharing [kubelet pull records](https://kubernetes.io/docs/concepts/containers/images/#ensure-image-pull-credential-verification) with upstream BusyBox. Build steps still require approved digests. Run `woodpecker-admission` after agent or Kyverno updates and keep the test CLI aligned with the chart.
 
-Pause Kubernetes builds while updating the helper and Kyverno policies. Confirm `woodpecker-ci-import-images` succeeded and both `pin-woodpecker-workspace-init` and `restrict-image-registry-in-builds` are Ready. Run a Kubernetes workflow with a non-root checkout and a write under the mounted workspace. Use an approved build image for the step. The helper has no shell. The dotfiles `nixos-kvm` workflow runs on a different backend and cannot verify workspace admission.
+Follow the [drained rollout checks](#woodpecker-build-limits) while updating the helper and Kyverno policies. Use an approved build image for the workspace step. The helper has no shell. The dotfiles `nixos-kvm` workflow runs on a different backend and cannot verify workspace admission.
+
+Run `nix build --no-link -L .#woodpecker-integration` separately on an x86_64 Linux KVM worker after changing the scheduler, admission rules or preload pins. This 4 GiB disposable VM stays outside the parallel checks. It uses the production HelmChart, Kyverno webhooks, policies, scheduler, runsc and build image. A [test coordinator](../../kubernetes/woodpecker-coordinator.py) uses the pinned agent protocol and synthetic credentials to submit two steps. The agent provisions a local-path workspace, runs a non-root write and read, then cleans up. The test repeats the rollout checks and submits modified copies of the generated pod for server-side dry-run denial.
+
+The fixture bypasses the Woodpecker server, workflow compiler and Git checkout. A real checkout on the drained lane remains necessary. Update the [VM's Kyverno image and RPC pins](../../kubernetes/woodpecker-integration.nix) with their corresponding chart or agent version. The pinned agent reports `next-0812d5e790` in its logs, matching the commit of the upstream `v3.15.0` tag.
 
 When updating an external image, bump the source digest, archive hash and final tag together. Run `woodpecker-preloads` in the disposable VM. Review the reported imported digest against the selected archive before updating `importedDigests`. Rerun the check to verify all six images resolve through CRI after repeated imports. A digest mismatch stops the import service. Inspect `journalctl -u woodpecker-ci-import-images` and roll back the host generation if needed.
 
