@@ -15,7 +15,7 @@
   # Exercise the real CA plugin and both dockerTools output formats without
   # building an entire KubeVirt disk or the CI toolchain for every VM test.
   images =
-    (import ../hosts/erebonia/k3s/woodpecker-images.nix {
+    (import ../../hosts/erebonia/k3s/woodpecker-images.nix {
       inherit pkgs;
       nixpkgs = null;
     })
@@ -31,16 +31,16 @@
         contents = [pkgs.busybox];
       };
     };
-  inherit (import ./local-images.nix {inherit pkgs images;}) refs;
+  inherit (import ../../kubernetes/local-images.nix {inherit pkgs images;}) refs;
   preload = pkgs.writeShellScript "test-preload" ''
     set -euo pipefail
-    ${import ./preload.nix {inherit pkgs images;}}
+    ${import ../../kubernetes/preload.nix {inherit pkgs images;}}
   '';
 in
   pkgs.testers.runNixOSTest {
     name = "woodpecker-preloads";
     nodes.machine = {
-      imports = [../tests/lib/test-minimal-base.nix ../hosts/erebonia/k3s/runtimes.nix];
+      imports = [../lib/test-minimal-base.nix ../../hosts/erebonia/k3s/runtimes.nix];
       systemd.tmpfiles.rules = ["L+ /var/lib/rancher/k3s - - - - /persist/k3s"];
       assertions = [
         {

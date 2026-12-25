@@ -3,7 +3,7 @@
   k3s,
 }: let
   images =
-    (import ../hosts/erebonia/k3s/woodpecker-images.nix {
+    (import ../../hosts/erebonia/k3s/woodpecker-images.nix {
       inherit pkgs;
       nixpkgs = null;
     })
@@ -15,10 +15,10 @@
         contents = [pkgs.hello];
       };
     };
-  inherit (import ./local-images.nix {inherit pkgs images;}) refs;
+  inherit (import ../../kubernetes/local-images.nix {inherit pkgs images;}) refs;
   preload = pkgs.writeShellScript "preload" ''
     set -euo pipefail
-    ${import ./preload.nix {inherit pkgs images;}}
+    ${import ../../kubernetes/preload.nix {inherit pkgs images;}}
   '';
   kyvernoImage = name: imageDigest: hash:
     pkgs.dockerTools.pullImage {
@@ -59,7 +59,7 @@ in
   pkgs.testers.runNixOSTest {
     name = "woodpecker-integration";
     nodes.machine = {
-      imports = [../tests/lib/test-minimal-base.nix ../hosts/erebonia/k3s/runtimes.nix];
+      imports = [../lib/test-minimal-base.nix ../../hosts/erebonia/k3s/runtimes.nix];
       systemd.tmpfiles.rules = ["L+ /var/lib/rancher/k3s - - - - /persist/k3s"];
       virtualisation = {
         memorySize = 4096;
@@ -101,7 +101,7 @@ in
           machine.succeed("${python}/bin/python -u ${coordinator}/server.py ${refs.dotfilesCiNix} >/tmp/rpc.log 2>&1 &")
           machine.succeed(k + "-n woodpecker-system create secret generic woodpecker-agent-secret --from-literal=WOODPECKER_AGENT_SECRET=test-only")
           machine.succeed(k + "create -f ${deployment}")
-          check = "PATH=${pkgs.jq}/bin:$PATH bash ${../scripts/check-woodpecker-admission.sh}"
+          check = "PATH=${pkgs.jq}/bin:$PATH bash ${../../scripts/check-woodpecker-admission.sh}"
           machine.succeed(check)
           machine.succeed("touch /tmp/release-workflow")
           machine.wait_until_succeeds(builds + "get pod wp-prepare -o jsonpath='{.status.phase}' | grep -x Running", timeout=180)

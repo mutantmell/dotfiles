@@ -128,7 +128,7 @@
         if system == "x86_64-linux"
         then "woodpecker-integration"
         else null
-      } = import ./kubernetes/woodpecker-integration.nix {
+      } = import ./tests/modules/woodpecker-integration.nix {
         inherit pkgs;
         inherit (self.nixosConfigurations.erebonia.config.services) k3s;
       };
@@ -492,13 +492,13 @@
       // (nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
         flux-bootstrap-guards = import ./tests/lib/flux-bootstrap-guards.nix {inherit pkgs;};
         flux-bootstrap = (import ./tests/lib/cluster-dependencies.nix {inherit pkgs;}).bootstrapTest;
-        woodpecker-admission = import ./kubernetes/admission-test.nix {
+        woodpecker-admission = import ./tests/lib/woodpecker-admission.nix {
           inherit pkgs;
           policies = self.nixosConfigurations.erebonia.config.services.k3s.manifests.kyverno-builds-policies.source;
         };
       })
       // (nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-        woodpecker-preloads = import ./kubernetes/preload-test.nix {
+        woodpecker-preloads = import ./tests/modules/woodpecker-preloads.nix {
           inherit pkgs;
           manifests = self.nixosConfigurations.erebonia.config.services.k3s.manifests.woodpecker-ci.content;
         };
