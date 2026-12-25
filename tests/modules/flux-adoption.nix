@@ -1,4 +1,3 @@
-# TODO(#354): Remove this file and flux-adoption.py after fallback ends.
 # Opt-in rehearsal for the current community release. No live cluster access.
 {pkgs}: let
   inherit (pkgs) lib;

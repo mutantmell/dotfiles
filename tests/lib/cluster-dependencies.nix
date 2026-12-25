@@ -2,10 +2,9 @@
   inherit (pkgs) lib;
   registry = pkgs.mmell.lib.data.cluster;
   inherit (registry) charts operator flux identity;
-  inherit (import ../../kubernetes {inherit pkgs;}) bootstrapModule moduleFor render op manifests bootstrapPath;
+  inherit (import ../../kubernetes {inherit pkgs;}) moduleFor render op manifests bootstrapPath;
   inherit (import ./flux-images.nix {inherit pkgs;}) images preload preloads;
   previous = (render (moduleFor (charts.flux-operator // flux.comparisonChart))).flux-operator;
-  # TODO(#354): Remove the flux2 baseline, its validator arguments and identity plumbing.
   baseline =
     (render {
       services.k3s.autoDeployCharts.flux2 =
@@ -29,7 +28,7 @@
   operatorBlob = digest:
     assert builtins.match "sha256:[0-9a-f]{64}" digest != null; "${preloads.flux-operator}/blobs/sha256/${lib.removePrefix "sha256:" digest}";
 in {
-  bootstrapTest = import ../modules/flux-bootstrap.nix {inherit pkgs images preloads bootstrapModule;};
+  bootstrapTest = import ../modules/flux-bootstrap.nix {inherit pkgs images preloads;};
   check = assert import ./test-pins.nix {inherit pkgs registry preload images;};
     pkgs.runCommand "cluster-dependencies" {
       nativeBuildInputs = [pkgs.kubernetes-helm (pkgs.python3.withPackages (p: [p.pyyaml p.jsonschema]))];

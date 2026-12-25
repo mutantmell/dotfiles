@@ -2,7 +2,6 @@
   pkgs,
   images,
   preloads,
-  bootstrapModule,
 }: let
   refs = pkgs.lib.mapAttrs (_: pkgs.mmell.lib.oci.imageRef) images;
   inherit (import ../lib/flux-images.nix {inherit pkgs;}) fixture;
@@ -16,7 +15,7 @@ in
   pkgs.testers.runNixOSTest {
     name = "flux-bootstrap";
     nodes.machine = {
-      imports = [../lib/test-minimal-base.nix bootstrapModule];
+      imports = [../lib/test-minimal-base.nix (import ../../hosts/erebonia/k3s/flux.nix {inherit pkgs;})];
       virtualisation = {
         memorySize = 4096;
         cores = 2;

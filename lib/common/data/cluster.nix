@@ -15,7 +15,6 @@
       version = "0.65.0";
       hash = "sha256-Dmlvg8mySgua+NYjBjtDE6JE7dFxe9wzGDkv/LqKydA=";
     };
-    # TODO(#354): Remove the community chart pin after fallback ends.
     flux2 = {
       repo = "https://fluxcd-community.github.io/helm-charts";
       name = "flux2";
@@ -41,7 +40,6 @@
       hash = "sha256-0qUL1EoJ2DjCV2qPPfyhUkWXxzk8+Ngqs+yKRlue63k=";
     };
   };
-  # TODO(#354): Remove this community baseline helper and its export.
   identity = chart: {inherit (chart) version hash;};
   woodpecker = lib.mapAttrs (_: import ../../../kubernetes/archive-pin.nix) {
     pluginGit = {
@@ -90,7 +88,6 @@ in {
     version = "2.8.8";
     namespace = fluxNamespace;
     # Offline tags required by the existing 2.18.4 chart, including its hook.
-    # TODO(#354): Remove these rehearsal pins. Keep the Operator comparison below.
     rehearsal = {
       reflector = fluxImage "image-reflector-controller" "sha256:45b219b1baddedcc0d6cd09da77c57d235bd225652eafb168981fb78cede640d";
       reflectorHash = "sha256-Kic6Q0YbomfznKz4kJdKbILj8YZUK/+X3LKhyNsrMQs=";
@@ -116,7 +113,6 @@ in {
       notification-controller = "sha256-LSM0+u405vkqMyqTcrD/+PiB+5+QZHCxMFz3DRFjylI=";
       source-controller = "sha256-Yyn8jSnBuo/ScpJJdG3ILieOX9Nx+C1uGL06XM9WjG0=";
     };
-    # TODO(#354): Remove the community chart hook image.
     cli = fluxImage "flux-cli" "sha256:3113a880461938a47ab2ec877aecbf19c570e4df9848d20228d1b4d2c7f8a764";
     controllers = lib.mapAttrs fluxImage {
       source-controller = "sha256:65172e2405cf95b92c4b00cefd28d5e8ffd1f81d6d097f85c6e83a9c557c9def";

@@ -4,11 +4,25 @@
 
 Use an independent host console. Coordinate Saint-Arkh, drain CI, freeze unrelated cluster writes and schedule a Flux outage. Pause automated host deployments **before** updating the downstream pin. Keep them paused through acceptance. The old generation can recreate the community manifest. Do not reboot, run tmpfiles creation or reactivate the old configuration during the transfer. If interrupted, inspect both the files and the live owners before proceeding.
 
-Record the original downstream Git revision and lock, preserve the working boot generation and disable garbage collection through fallback. Pin the reviewed candidate in the downstream flake. From its directory, **build only**, inspect the diff and keep inputs unchanged. Stop on any error or unexpected result. Use a root Bash session with jq, Helm and Go yq v4. Keep all outputs private.
+Preserve the working boot generation and disable garbage collection through fallback. From the downstream flake directory record the clean, committed community revision and lock before changing the pin. Stop on any error or unexpected result. Use a root Bash session with jq, Helm and Go yq v4. Keep all outputs private.
 
 ```bash
 set -eo pipefail
 umask 077
+save=/persist/flux-handoff
+mkdir -m700 "$save"
+status=$(git status --porcelain)
+test -z "$status"
+git rev-parse HEAD > "$save/revision"
+cp flake.lock "$save/"
+readlink -f /run/current-system > "$save/system"
+nixos-rebuild build --flake .#erebonia
+test "$(readlink -f ./result)" = "$(cat "$save/system")"
+```
+
+Stop if the tree is dirty or the saved inputs do not reproduce the running system. Pin the reviewed candidate in the downstream flake, **build only**, inspect the diff and keep inputs unchanged.
+
+```bash
 nixos-rebuild build --flake .#erebonia
 candidate=$(readlink -f ./result)
 nix store diff-closures /run/current-system "$candidate"
@@ -21,8 +35,6 @@ On the running generation verify the existing deployed flux2 2.18.4 release, fiv
 ```bash
 export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 server=/persist/k3s/server
-save=/persist/flux-handoff
-mkdir -m700 "$save"
 k3s kubectl -n kube-system get helmcharts.helm.cattle.io
 helm list -n flux-system
 community_revision() {
@@ -54,7 +66,7 @@ while read -r ref; do k3s crictl pull "$ref"; done < "$save/images"
 Confirm registry access separately if cached. Agree on a mirror or preload plan first if disconnected recovery is required. Ensure space for a stopped database copy. Keep the checkpoint confidential. This is local recovery only.
 
 ```bash
-readlink -f /run/current-system > "$save/system"
+test "$(readlink -f /run/current-system)" = "$(cat "$save/system")"
 legacy=$server/manifests/flux2.yaml
 archive=$server/static/charts/flux2.tgz
 test -L "$legacy"
@@ -165,13 +177,19 @@ Require only the four controller service accounts in flux-system (source, kustom
 
 A NixOS rollback alone leaves Kubernetes state changed. [SQLite recovery](https://docs.k3s.io/datastore/backup-restore#backup-and-restore-with-sqlite) rewinds **all** cluster writes since the checkpoint. Get explicit agreement to that data loss. Once writes resume, reassess recovery before restoring. For a failed install, Helm abort requires manual intervention. Do not install flux2 over the Operator.
 
-Use Git to restore the original downstream revision and lock without switching. For a subsequent Operator upgrade, use [Helm recovery](design/cluster-ownership.md#recovering-a-failed-operator-chart-upgrade) first. For adoption rollback, confirm the saved community generation matches the boot entry you will use. From host console with k3s stopped, restore the manifest links before booting that generation. If the token differs or any file is unexpected, stop for manual recovery with the matching saved token.
+For a subsequent Operator upgrade, use [Helm recovery](design/cluster-ownership.md#recovering-a-failed-operator-chart-upgrade) first. For adoption rollback use the independent console. Identify the saved community generation in the boot menu by its `init=` path. **The default can still be the Operator generation.** Prevent unattended reboots until you have restored the default. If the token differs or a file is unexpected, keep k3s stopped and investigate with the matching saved token.
 
 ```bash
 set -eo pipefail
-server=/persist/k3s/server
 save=/persist/flux-handoff
+server=/persist/k3s/server
 cat "$save/system"
+bootctl list
+```
+
+Once you can select the community generation, stop k3s and restore the links and checkpoint.
+
+```bash
 systemctl stop k3s
 cmp "$server/token" "$save/token"
 test -s "$save/db/state.db"
@@ -198,4 +216,27 @@ mv "$server/db" "$save/failed-db"
 cp -a "$save/db" "$server/db"
 ```
 
-Reboot directly into the saved community generation without restarting k3s under the candidate. Recreate the shell variables and inventory function above without repeating the checkpoint. Verify the original release, all five controller rollouts (restart the reflector if required), matching inventory, absence of Operator release, persisted policies, Saint-Arkh and CI health before resuming writes.
+Reboot without restarting k3s under the candidate. **Manually select the saved community generation** and verify it is running. Keep automated deployments paused.
+
+```bash
+set -eo pipefail
+save=/persist/flux-handoff
+saved_system=$(cat "$save/system")
+test "$(readlink -f /run/current-system)" = "$saved_system"
+cat "$save/revision"
+```
+
+Restore the original downstream Git inputs and lock, using `git revert` on the pin change where appropriate. In that checkout verify the rebuilt system matches the saved closure, then switch normally to make recovery persistent.
+
+```bash
+cmp flake.lock "$save/flake.lock"
+nixos-rebuild build --flake .#erebonia
+test "$(readlink -f ./result)" = "$saved_system"
+nixos-rebuild switch --flake .#erebonia
+test "$(readlink -f /run/current-system)" = "$saved_system"
+test "$(readlink -f /nix/var/nix/profiles/system)" = "$saved_system"
+bootctl list
+bootctl status
+```
+
+Confirm the default and next boot both select the community generation before lifting the freeze. Recreate the shell variables and inventory function above without repeating the checkpoint. Verify the original release, all five controller rollouts (restart the reflector if required), matching inventory, absence of Operator release, persisted policies, Saint-Arkh and CI health before resuming writes.

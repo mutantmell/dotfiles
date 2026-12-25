@@ -42,7 +42,6 @@ assert image_name(flux["namespace"]) == "ghcr.io/fluxcd"
 for name, pin in controllers.items():
     assert image_name(pin) == "ghcr.io/fluxcd/" + name
     assert digest.fullmatch(pin["digest"]) and images[image_name(pin)] == pin["digest"], name
-# TODO(#354): Remove the community hook check with the CLI pin.
 assert image_name(flux["cli"]) == "ghcr.io/fluxcd/flux-cli"
 
 
@@ -94,6 +93,5 @@ old, before = render(previous, old_chart, expected)
 assert resources[1] and resources == before
 assert current != old
 assert current == {k: registry["charts"]["flux-operator"][k] for k in ("version", "hash")}
-# TODO(#354): Remove this render and its community and baseline arguments.
 render(community, baseline, [image_name(pin) + "@" + pin["digest"]
                              for pin in [*controllers.values(), flux["cli"]]])

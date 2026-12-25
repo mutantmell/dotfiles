@@ -40,7 +40,7 @@ Cert-manager, Kyverno and Multus use [a separate URL compatibility rule](../../h
 
 ### Testing the bootstrap in a VM
 
-Run `./scripts/run-checks.sh flux-bootstrap` on an x86_64 Linux builder with KVM. The [VM test](../../tests/modules/flux-bootstrap.nix) boots an empty k3s node with the opt-in bootstrap module. Importing `nixosModules.flux-bootstrap` alone leaves it disabled. The [configured module](../../kubernetes/default.nix) enables it with the selected pins. The module declares the chart through `services.k3s.autoDeployCharts` and the FluxInstance through `extraDeploy`. NixOS fetches the pinned Helm chart and supplies the local chart and manifests to k3s. Enabling the bootstrap requires an enabled k3s server. The module rejects agent nodes and configurations that also declare Erebonia's community `flux2` chart.
+Run `./scripts/run-checks.sh flux-bootstrap` on an x86_64 Linux builder with KVM. The [VM test](../../tests/modules/flux-bootstrap.nix) boots an empty k3s node with [Erebonia’s Flux module](../../hosts/erebonia/k3s/flux.nix). Importing `nixosModules.flux-bootstrap` alone leaves it disabled. The [configured module](../../kubernetes/default.nix) enables it with the selected pins. The module declares the chart through `services.k3s.autoDeployCharts` and the FluxInstance through `extraDeploy`. NixOS fetches the pinned Helm chart and supplies the local chart and manifests to k3s. Enabling the bootstrap requires an enabled k3s server. The module rejects agent nodes and configurations that also declare Erebonia's community `flux2` chart.
 
 The VM supplies the selected k3s package’s air-gap bundle and five [test images](../../tests/lib/flux-images.nix). Skopeo copies the pinned Linux amd64 content while preserving upstream digests. The VM fixture adds the containerd import name and archives the layout for k3s. This exercises the native bootstrap offline. It does not test registry connectivity from a production node.
 
@@ -90,7 +90,7 @@ Before switching distributions, compare each installed CRD's `status.storedVersi
 ### Current pin coverage
 
 - Erebonia and the Flux and Woodpecker VM tests share `pkgs.mmell.k3s`, currently k3s 1.36 from locked Nixpkgs.
-- Nix supplies verified archives for Flux, cert-manager, Kyverno and Multus. The offline Flux baseline pins controller and CLI hook images. The existing host retains its controller selection pending adoption checks. Other chart-managed images still need qualification during add-on migration.
+- Nix supplies verified archives for Flux, cert-manager, Kyverno and Multus. The offline Flux baseline pins controller and CLI hook images. Erebonia selects the source, Kustomize, Helm and notification controllers from the Operator’s pinned embedded distribution. Other chart-managed images still need qualification during add-on migration.
 - Nix verifies the KubeVirt operator YAML. Operator-selected images and the macvtap DaemonSet tag remain outside bootstrap validation.
 
 ### Woodpecker preloads
