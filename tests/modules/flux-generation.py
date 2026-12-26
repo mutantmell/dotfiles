@@ -1,6 +1,7 @@
 # The NixOS driver supplies machine and subtest and type-checks both.
 # ruff: noqa: F821
 import json
+import shlex
 import time
 from datetime import timedelta
 
@@ -43,6 +44,7 @@ def publish(version: str) -> None:
 
 
 def reconcile(resource: str, stamp: str) -> None:
+    stamp += f"-{time.monotonic_ns()}"
     machine.succeed(flux + f"annotate --overwrite {resource} reconcile.fluxcd.io/requestedAt={stamp}")
     machine.wait_until_succeeds(
         flux + f"get {resource} -o json | jq -e '.status.lastHandledReconcileAt == \"{stamp}\"'",
@@ -50,16 +52,75 @@ def reconcile(resource: str, stamp: str) -> None:
     )
 
 
-def import_image(path: str) -> str:
-    ref = read(path + "/ref")
-    tag = "localhost/proof:" + read(path + "/version")
+registry = "/run/registry"
+repo = registry + "/v2/proof"
+
+
+def serve(version: str) -> None:
+    machine.succeed("systemctl start registry")
+    machine.wait_for_open_port(5000)
     machine.succeed(
-        f"cd {path} && sha256sum -c checksums && k3s ctr images import image.tar",
-        f"""test "$(k3s ctr images ls | awk '$1 == "{tag}" {{print $3}}')" = "{ref.split('@')[1]}" """,
-        f"k3s ctr images tag --force {tag} {ref}",
-        f"k3s crictl inspecti {ref} >/dev/null",
+        f": >{registry}/access",
+        f"mkdir -p {repo}/{{manifests,blobs}}",
+        f"cd /etc/proof/{version} && ln -sf $PWD/blobs/sha256:* {repo}/blobs/ "
+        f"&& ln -sf $PWD/manifests/* {repo}/manifests/",
     )
-    return ref
+
+
+def digests(version: str) -> list[str]:
+    path = "/etc/proof/" + version
+    manifest = json.loads(read(path + "/meta/manifest"))
+    layer, = manifest["layers"]
+    return [read(path + "/ref").split("@")[1], manifest["config"]["digest"], layer["digest"]]
+
+
+def cold(version: str) -> None:
+    ref = read(f"/etc/proof/{version}/ref")
+    # Each fixture has one uncompressed layer. Its digest is also the snapshot chain ID.
+    manifest, config, layer = digests(version)
+    machine.succeed(
+        "k3s crictl ps -a --state Exited --name '^proof$' -q | xargs -r k3s crictl rm",
+        f"k3s crictl rmi {ref}",
+    )
+    machine.wait_until_succeeds(
+        "set -eo pipefail; "
+        "k3s ctr images ls >/tmp/images; k3s ctr content ls >/tmp/content; "
+        "k3s ctr snapshots ls >/tmp/snapshots; "
+        f"! grep -E '{manifest}|{config}|{layer}' /tmp/{{images,content,snapshots}}",
+        timeout=90,
+    )
+    machine.fail(f"k3s crictl inspecti {ref}")
+    print("Evicted", version, manifest, config, layer)
+
+
+def pulled(version: str) -> None:
+    for digest in digests(version):
+        machine.succeed(f"grep -E 'GET /v2/proof/(blobs|manifests)/{digest} HTTP/.* 200 ' {registry}/access")
+
+
+def blocked(commit: str, previous: str, ref: str, error: str) -> list[str]:
+    reconcile(source, "fetch-" + commit)
+    observed(commit, True)
+    reconcile(root, "health-" + commit)
+    machine.wait_until_succeeds(
+        flux + f"get {root} -o json | jq -e '"
+        f'(.status.lastAppliedRevision // "" | endswith("{previous}")) and '
+        f'(.status.lastAttemptedRevision // "" | endswith("{commit}")) and '
+        'any(.status.conditions[]; .type == "Ready" and .status == "False" and .reason == "HealthCheckFailed")\'',
+        timeout=limit,
+    )
+    machine.succeed(
+        k + "get pods -l app=proof -o json | jq -e '"
+        f'.items | length == 1 and (.[0].spec.containers[0].image == "{ref}") and '
+        '(.[0].status.containerStatuses[0] | .ready == false and .restartCount == 0 and '
+        '(.state.waiting.reason | test("ImagePullBackOff|ErrImagePull")))\'',
+        k + "get events -o json | jq -r '.items[].message' | "
+        f"grep -F '{ref}' | grep -iE '{error}'",
+    )
+    machine.fail(k + "rollout status deploy/proof --timeout=2s")
+    history = read("/var/lib/proof/history").splitlines()
+    print("Blocked", commit, ref, history, machine.succeed(flux + f"get {root} -o json | jq .status"))
+    return history
 
 
 def observed(commit: str, available: bool) -> None:
@@ -81,7 +142,13 @@ def check(digest: str, ref: str) -> list[str]:
         'any(.status.conditions[]; .type == "Ready" and .status == "True")\'',
         timeout=limit,
     )
+    # Require automatic recovery first, then exclude stale Ready after a reboot.
+    reconcile(source, "verified-source")
+    observed(digest, True)
+    reconcile(root, "verified-root")
     state = json.loads(machine.succeed(flux + f"get {root} -o json"))
+    assert state["status"]["lastAppliedRevision"].endswith(digest), state
+    assert any(c["type"] == "Ready" and c["status"] == "True" for c in state["status"]["conditions"]), state
     assert state["spec"]["sourceRef"]["name"] == "nixos", state
     assert [item["id"] for item in state["status"]["inventory"]["entries"]] == [
         "default_proof_apps_Deployment"
@@ -98,6 +165,8 @@ def check(digest: str, ref: str) -> list[str]:
         f"'.spec.template.spec.containers[0].image == \"{ref}\"'",
     )
     history = machine.succeed(k + "exec deploy/proof -- cat /data/history").splitlines()
+    assert machine.succeed(k + "exec deploy/proof -- cat /version").strip() == history[-1]
+    assert read(f"/etc/proof/{history[-1]}/ref") == ref
     print("Verified", digest, ref, history)
     return history
 
@@ -153,9 +222,13 @@ YAML""")
         machine.fail("systemctl is-active nginx")
         observed(a, False)
         machine.fail(k + "get deploy/proof")
-        image_a = import_image("/etc/proof")
+        image_a = read("/etc/proof/a/ref")
+        image_b = read("/etc/proof/b/ref")
+        assert image_a != image_b
+        serve("a")
         publish("a")
         assert check(a, image_a) == ["a"]
+        pulled("a")
         claim = uid()
     with subtest("An untrusted server cannot supply the next revision"):
         machine.succeed(
@@ -195,13 +268,23 @@ YAML""")
         )
         reconcile(root, "resumed")
         assert set(check(a, image_a)) == {"a"}
-    with subtest("An incomplete local import does not qualify B"):
-        candidate = second + "/etc/proof"
-        machine.fail(f"head -c 4096 {candidate}/image.tar | k3s ctr images import -")
-        machine.fail("k3s crictl inspecti " + read(candidate + "/ref"))
-        image_b = import_image(candidate)
-        assert image_b != image_a
-        assert set(check(a, image_a)) == {"a"}
+    with subtest("Invalid input cannot produce a candidate"):
+        render = "bash /etc/proof/render /etc/proof/b/template"
+        for value in ("", "$" + "{IMAGE}", "127.0.0.1:5000/proof:b", image_b[:-1], image_b + "g"):
+            machine.fail(f"IMAGE='{value}' {render} >/tmp/candidate")
+            machine.succeed("test ! -s /tmp/candidate")
+        machine.fail("env -u IMAGE " + render)
+        machine.fail("echo '${UNRESOLVED}' | IMAGE=" + image_b + " bash /etc/proof/render /dev/stdin")
+        prior = check(a, image_a)
+    with subtest("A syntactically valid but unavailable digest requires a corrected selection"):
+        publish("wrong")
+        wrong = read("/etc/remotes/wrong/revision")
+        # Inject only the fixture source pin, then restore the retained A pin.
+        select = flux + f"patch {source} --type=merge -p "
+        machine.succeed(select + shlex.quote(json.dumps({"spec": {"ref": {"commit": wrong}}})))
+        assert blocked(wrong, a, read("/etc/proof/wrong"), "not found|404") == prior
+        machine.succeed(select + shlex.quote(json.dumps({"spec": {"ref": {"commit": a}}})))
+        assert check(a, image_a) == prior + ["a"]
     with subtest("Switch during outage, then restore a Git remote missing the selected commit"):
         machine.succeed(
             "systemctl stop nginx",
@@ -215,28 +298,44 @@ YAML""")
         observed(b, False)
         machine.succeed(k + "exec deploy/proof -- cat /version | grep -Fx a")
         publish("b")
-        assert check(b, image_b)[-1] == "b"
+    with subtest("Publish B late while Git stays online"):
+        prior = prior + ["a"]
+        assert blocked(b, a, image_b, "not found|404") == prior
+        serve("b")
+        assert check(b, image_b) == prior + ["b"]
+        pulled("b")
     with subtest("Boot B, recover from delayed Git startup"):
         restart()
         observed(b, False)
         publish("b")
         assert check(b, image_b)[-1] == "b"
         assert uid() == claim
-    with subtest("Boot retained A with main still at B, restore A image and Git"):
+    with subtest("Cold rollback to A with Git restored before the registry"):
+        cold("a")
         machine.succeed(
-            f"k3s ctr images rm localhost/proof:a {image_a}",
             f"nix-env -p {profile} --rollback",
             f"test {profile} -ef {first}",
             f"{profile}/bin/switch-to-configuration boot",
         )
-        machine.fail(f"k3s crictl inspecti {image_a}")
         restart()
         machine.succeed(f"test /run/current-system -ef {first}")
         observed(a, False)
-        assert import_image("/etc/proof") == image_a
         publish("b")
-        history = check(a, image_a)
-        assert history[0] == history[-1] == "a" and "b" in history
+        prior = blocked(a, b, image_a, "connection refused")
+        serve("a")
+        assert check(a, image_a) == prior + ["a"]
+        pulled("a")
+        assert uid() == claim
+    with subtest("Reactivate retained B after complete workload cache loss"):
+        cold("b")
+        serve("b")
+        machine.succeed(
+            f"nix-env -p {profile} --set $(readlink -f {second})",
+            f"{profile}/bin/switch-to-configuration switch",
+        )
+        history = check(b, image_b)
+        pulled("b")
+        assert history == prior + ["a", "b"]
         assert uid() == claim
 finally:
-    print(machine.execute(k + "get pods -A; " + flux + "get gitrepositories,kustomizations -o yaml; journalctl -u nginx -u fcgiwrap-git -u k3s | tail -40"))
+    print(machine.execute(k + "get pods -A; " + flux + "get gitrepositories,kustomizations -o yaml; cat /run/registry/access; journalctl -u registry -u nginx -u fcgiwrap-git -u k3s | tail -40"))

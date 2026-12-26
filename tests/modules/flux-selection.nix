@@ -3,11 +3,14 @@
   pkgs,
   version,
 }: let
-  name = "localhost/proof";
-  image = pkgs.dockerTools.buildLayeredImage {
+  name = "127.0.0.1:5000/proof";
+  image = pkgs.dockerTools.buildImage {
     inherit name;
     tag = version;
-    contents = [pkgs.busybox (pkgs.writeTextDir "version" version)];
+    copyToRoot = pkgs.buildEnv {
+      name = "proof-root";
+      paths = [pkgs.busybox (pkgs.writeTextDir "version" version)];
+    };
   };
 in
   pkgs.runCommand "flux-fixture-${version}" {
@@ -17,10 +20,13 @@ in
     mkdir "$out"
     cd "$out"
     python ${../../kubernetes/archive-ref.py} ${name}:${version} meta <${image}
-    python ${../../kubernetes/stream-oci.py} meta <${image} >image.tar
+    python ${../../kubernetes/stream-oci.py} meta <${image} | tar xf -
     cp meta/ref .
     echo ${version} >version
-    cat >deployment.yaml <<YAML
+    mkdir manifests
+    cp meta/manifest "manifests/$(cut -d@ -f2 ref)"
+    for blob in blobs/sha256/*; do mv "$blob" "blobs/sha256:''${blob##*/}"; done
+    cat >template <<YAML
     apiVersion: apps/v1
     kind: Deployment
     metadata:
@@ -39,8 +45,8 @@ in
           terminationGracePeriodSeconds: 1
           containers:
             - name: proof
-              image: $(cat ref)
-              imagePullPolicy: Never
+              image: @IMAGE@
+              imagePullPolicy: IfNotPresent
               command:
                 - /bin/sh
                 - -ec
@@ -56,6 +62,5 @@ in
               persistentVolumeClaim:
                 claimName: proof
     YAML
-    if grep -F '$'{ deployment.yaml; then exit 1; fi
-    sha256sum image.tar ref >checksums
+    IMAGE=$(cat ref) bash ${./flux-render.sh} template >deployment.yaml
   ''

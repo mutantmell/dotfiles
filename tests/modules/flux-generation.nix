@@ -1,7 +1,8 @@
 {pkgs}: let
   inherit (pkgs) lib;
   image = version: import ./flux-selection.nix {inherit pkgs version;};
-  # Expose main at two points in its history using immutable snapshots.
+  wrong = "127.0.0.1:5000/proof@sha256:" + lib.concatStrings (lib.replicate 64 "0");
+  # Expose main at three points in its history using immutable snapshots.
   remote = pkgs.runCommand "flux-proof-git" {nativeBuildInputs = [pkgs.gitMinimal];} ''
     export HOME=$TMPDIR GIT_AUTHOR_DATE='2001-01-01T00:00:00Z'
     export GIT_COMMITTER_DATE=$GIT_AUTHOR_DATE
@@ -11,13 +12,22 @@
     git config user.email test@example.org
     mkdir -p clusters/test
     ${lib.concatMapStrings (v: ''
-      cp -f ${image v}/deployment.yaml clusters/test/
+      ${
+        if v == "wrong"
+        then ''
+          rm clusters/test/deployment.yaml
+          IMAGE=${wrong} bash ${./flux-render.sh} ${image "b"}/template >clusters/test/deployment.yaml
+        ''
+        else ''
+          cp -f ${image v}/deployment.yaml clusters/test/
+        ''
+      }
       git add clusters
       git commit -m ${v}
       mkdir -p "$out/${v}"
       git rev-parse HEAD >"$out/${v}/revision"
       cp -r .git "$out/${v}/proof.git"
-    '') ["a" "b"]}
+    '') ["a" "b" "wrong"]}
   '';
   revision = v: builtins.hashString "sha1" v;
 in
@@ -73,7 +83,39 @@ in
       };
       specialisation.b.configuration.services.flux-git.revision = revision "b";
       environment.systemPackages = [pkgs.jq];
-      environment.etc."proof".source = image version;
+      environment.etc."proof/a".source = image "a";
+      environment.etc."proof/b".source = image "b";
+      environment.etc."proof/render".source = ./flux-render.sh;
+      environment.etc."proof/wrong".text = wrong;
+      # Independent, read-only Distribution v2 subset for native kubelet pulls.
+      systemd.services.registry = {
+        serviceConfig = {
+          User = "nginx";
+          RuntimeDirectory = "registry";
+          RuntimeDirectoryPreserve = "yes";
+        };
+        script = ''
+          cd /run/registry
+          exec ${pkgs.nginx}/bin/nginx -p /run/registry -e stderr -c ${pkgs.writeText "registry.conf" ''
+            daemon off;
+            pid /run/registry/nginx.pid;
+            events {}
+            http {
+              access_log /run/registry/access;
+              server {
+                listen 127.0.0.1:5000;
+                root /run/registry;
+                location = /v2/ { return 200 "{}"; }
+                location ~ ^/v2/proof/manifests/(sha256:[a-f0-9]+)$ {
+                  default_type application/vnd.docker.distribution.manifest.v2+json;
+                  add_header Docker-Content-Digest $1;
+                }
+                location /v2/proof/blobs/ { default_type application/octet-stream; }
+              }
+            }
+          ''}
+        '';
+      };
       environment.etc."remotes".source = remote;
       system.activationScripts.gitFixture.deps = ["users"];
       system.activationScripts.gitFixture.text = ''
@@ -112,12 +154,14 @@ in
             fastcgi_param SCRIPT_FILENAME ${pkgs.gitMinimal}/libexec/git-core/git-http-backend;
             fastcgi_param GIT_PROJECT_ROOT /run/published;
             fastcgi_param GIT_HTTP_EXPORT_ALL 1;
-            # fcgiwrap reads these two root-owned, immutable Git directories.
-            fastcgi_param GIT_CONFIG_COUNT 2;
+            # fcgiwrap reads these three root-owned, immutable Git directories.
+            fastcgi_param GIT_CONFIG_COUNT 3;
             fastcgi_param GIT_CONFIG_KEY_0 safe.directory;
             fastcgi_param GIT_CONFIG_VALUE_0 ${remote}/a/proof.git;
             fastcgi_param GIT_CONFIG_KEY_1 safe.directory;
             fastcgi_param GIT_CONFIG_VALUE_1 ${remote}/b/proof.git;
+            fastcgi_param GIT_CONFIG_KEY_2 safe.directory;
+            fastcgi_param GIT_CONFIG_VALUE_2 ${remote}/wrong/proof.git;
             fastcgi_param PATH_INFO $uri;
             fastcgi_pass unix:/run/fcgiwrap-git.sock;
           '';

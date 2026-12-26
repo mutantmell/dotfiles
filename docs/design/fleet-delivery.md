@@ -138,19 +138,31 @@ resources. Deleting a pruning Kustomization can delete its workloads.
 Run `nix build -L --no-link .#flux-generation` on x86_64 Linux with KVM.
 The [VM](../../tests/modules/flux-generation.nix) boots a GRUB disk and
 uses the [shared bootstrap archives](../../kubernetes/flux-images.nix).
-It serves two local Git commits over anonymous HTTPS. Their manifests
+It serves A, B and a deliberately broken commit over anonymous HTTPS. Their manifests
 contain build-derived image digests, so the VM substitutes the fixture SHAs
 and a disposable public certificate at activation. The TLS private key
 stays in the VM. The [evaluation check](../../tests/lib/flux-bootstrap-guards.nix)
 separately exercises the production `self.rev` binding.
 
-The [driver](../../tests/modules/flux-generation.py) stages local proof
-images and controls Git availability. It checks startup without Git,
-rejection of an untrusted server, advancing main while reconciliation is
-active, suspension and drift, an unavailable commit, generation
-switch, delayed Git after reboot, rollback with main still advanced,
-running image identities and PVC continuity. The fixture does not qualify
-live Forgejo permissions, complete layer eviction, CSI or off-host recovery.
+The [driver](../../tests/modules/flux-generation.py) controls Git and a
+separate, read-only subset of the Distribution v2 API on loopback HTTP.
+Kubelet pulls the workload by digest. The [fixture renderer](../../tests/modules/flux-render.sh)
+requires a complete digest for that repository and rejects missing or
+unresolved inputs before emitting the Deployment. This guard covers only
+the disposable manifests. Production consumers need their own validation.
+
+The test covers startup without Git, an untrusted certificate, advancing
+main, suspension and drift repair, a missing commit, switch, reboot, GRUB
+rollback and reactivation. With Git online it distinguishes a healthy
+source from a failed rollout. A wrong pin requires selecting a retained
+commit. Late publication and a registry outage require only restoring the
+selected bytes. The driver checks fresh Flux status, pod image ID, live
+output and PVC history. It checks eviction of each fixture's manifest,
+config, unique layer and snapshot before reuse and requires fresh registry
+GETs. The fixture keeps registry bytes in the test closure. Recovery in
+service depends on the remote retaining and serving those exact bytes.
+This does not qualify production registry access, Forgejo permissions,
+host-local imports, CSI or off-host recovery.
 
 **Rolling back a generation restores the selected desired state only.**
 The persisted k3s database, CRD storage versions, application data, VM disks and
