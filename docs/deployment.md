@@ -1,7 +1,7 @@
 # Initial NixOS installation and operator recovery
 
 This describes `scripts/deploy-nixos-anywhere.sh`, not ongoing unattended updates.
-[Comin delivery](host-pull-updates.md) is still planned. Installation destroys
+[In-guest Comin delivery](host-pull-updates.md) is still planned. Installation destroys
 the configured target disks, including guest data on them. Back up required
 state and confirm the host's disko device identities before running it.
 

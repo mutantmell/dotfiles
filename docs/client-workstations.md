@@ -6,7 +6,7 @@ Edith on Calvard is the only Incus guest declared in this checkout. Incus image 
 
 Do not remove Incus modules, images, secrets or provisioning support until both workload and recovery consumers are retired. Guest identities remain independent of the intended substrate; operator private keys must not enter generated images or issue attachments.
 
-The persistent workstation migration follows the [selected ownership and private bootstrap contract](design/workstation-lifecycle.md), including explicitly enrolled in-guest Comin and old/new instance safeguards.
+The persistent workstation migration follows the [selected ownership and private bootstrap contract](design/workstation-lifecycle.md), including in-guest Comin following reviewed `main` after enrollment and old/new instance safeguards.
 
 ## Updating Angbar
 

@@ -2,7 +2,7 @@
 
 Erebonia runs Flux Operator. [Live acceptance and historical tests](https://forgejo.internal/mutantmell-net/dotfiles/issues/205) cover the 2026-12-25 deployment of Operator 0.65.0 and Flux 2.8.8.
 
-NixOS owns hosts, the k3s runtime, and the minimum Flux bootstrap. Flux will reconcile the add-ons and workload definitions assigned to it. Nix owns dependency selection, pinning, rendering, and validation. Commit generated YAML only for resources Flux reads from Git. CI must reproduce those files from their Nix definitions. The source is this monorepo on `mutantmell-net/dotfiles`, with separate paths for each cluster.
+For single-host Kubernetes clusters, the operator selects the platform and workload inputs together by activating a NixOS generation. Nix owns dependency selection, pinning, rendering and validation. Flux will reconcile the resources assigned to it. Keep each cluster independent.
 
 `hosts/erebonia/k3s/flux.nix` imports the shared bootstrap. NixOS supplies the pinned Operator HelmChart and FluxInstance. The Operator reconciles the four selected controllers and Flux CRDs. The bootstrap does not declare a GitRepository, Kustomization, watched path, or source credential. Several platform add-ons are still NixOS-managed. Installing controllers does not mean GitOps delivery is operational.
 
@@ -87,9 +87,9 @@ For workload TLS, NixOS runs step-ca on Basel. After adoption, Flux could declar
 
 ### Bootstrap and recovery
 
-Keep the Operator bootstrap and the [planned root GitRepository and Kustomization](https://forgejo.internal/mutantmell-net/dotfiles/issues/206) under NixOS, outside the inventory they enable. This lets an operator repair the bootstrap without relying on a working Git sync.
+Keep the Operator bootstrap and [planned root source and Kustomization](https://forgejo.internal/mutantmell-net/dotfiles/issues/366) under NixOS, outside the inventory they enable. The host must remain repairable without a functioning source.
 
-Flux and Comin will consume protected `release`; resource health does not order NixOS host activation. See [fleet delivery](fleet-delivery.md) for exact-commit publication, verification, offline rejoin, and recovery requirements. Runtime dependencies must constrain deployed bytes through digests or verified immutable chart artifacts; CI fetch hashes alone do not pin what a cluster downloads.
+The [generation delivery contract](fleet-delivery.md) pairs an immutable workload source with verified runtime artifacts. Test the transition and recovery as a unit. Flux health checks do not order host activation. Edith’s in-guest Comin will independently follow reviewed `main`. Reassess Git and CI promotion before expanding a cluster to multiple hosts.
 
 Use a Nix dependency registry for charts, raw manifests, bootstrap releases, and selected controller images. Keep update PRs narrow and regeneration deterministic. Preserve an operator bootstrap/recovery path outside k3s.
 

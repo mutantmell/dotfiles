@@ -10,7 +10,7 @@ KubeVirt supplies the same [VM management capabilities](cluster-ownership.md#kub
 | --------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | Long-lived VM shell               | Flux                          | VM/run strategy, CPU/RAM, disks/PVC references, network attachments and snapshot policy; no guest OS activation           |
 | Import, initial seed and recovery | One-shot operator provisioner | Stops/fences the VM, imports or restores a disk, seeds private files, validates, then exits; no continuous reconciliation |
-| Guest system closure              | Pinned Comin inside the guest | Follows the explicitly approved verified release; never creates/deletes VM resources                                      |
+| Guest system closure              | Pinned Comin inside the guest | Follows reviewed `main` independently of the host generation and leaves VM resources to Flux                              |
 | Private bootstrap identities      | Operator passage store        | Supplies the private guest age/SSH/enrollment identities out of band                                                      |
 | Ordinary guest service secrets    | In-guest sops-nix             | Decrypts with the private identity already seeded into the guest                                                          |
 
@@ -24,10 +24,12 @@ Do not deliver this root identity through cloud-init, configDrive, KubeVirt Secr
 
 Offline seeding does not make the storage or virtualization administrator unable to inspect a VM disk. The boundary prevents adding a standing Kubernetes/Flux secret-distribution root; cluster/storage administrator access remains part of the infrastructure trust model. A temporary privileged disk-attachment mechanism needs explicit operator control, bounded lifetime and cleanup rather than a continuously available decryption service.
 
-## Guest release enrollment and migration overlap
+## Guest update enrollment and migration overlap
 
-The [fleet release contract](fleet-delivery.md) applies only after explicit workstation enrollment. Add each guest to the trusted CI toplevel/complete-closure publication gate before it follows protected `release`. Pin Comin, set the exact remote/hostname, provision signature trust independently, disable testing branches and persist updater history under impermanence. Test cold evaluation/source/cache failures, local and remote compilation restrictions, pause controls, service/reboot failures and recovery; deployment history alone does not establish automatic rollback.
+After explicit enrollment, pin Comin and configure the exact read-only remote, `main` and guest hostname. Disable testing branches and persist updater state under impermanence. Merging can trigger activation before CI completes. Permit trusted substitutes and local compilation. Test cold starts, source and cache outages, build failures, pause and resume, interrupted activation and service or boot recovery. Protect known-good generations from garbage collection and verify manual rollback. Keep reboots under operator control.
+
+Prove that a running guest can update with the cluster API unavailable. Recovering a stopped VM may require platform repair. Rolling back [Calvard’s generation](fleet-delivery.md) must preserve Edith’s disk and independent guest history.
 
 Use the pinned updater's `machineId` safeguard and explicit pause/fencing controls during migration. A cloned disk must not cause the old Incus instance and new KubeVirt guest to converge as the same host unintentionally. Validate overlap in isolation; only one instance may use the production hostname/address/identity at a time. Keep the stopped Incus disk and operator deployment/recovery route until acceptance. The one-shot provisioner does not become another steady-state updater.
 
-Implementation and acceptance: [private provisioning](https://forgejo.internal/mutantmell-net/dotfiles/issues/255), [guest updates](https://forgejo.internal/mutantmell-net/dotfiles/issues/261), [edith cutover](https://forgejo.internal/mutantmell-net/dotfiles/issues/258).
+Implementation and acceptance: [private provisioning](https://forgejo.internal/mutantmell-net/dotfiles/issues/255), [guest updates](https://forgejo.internal/mutantmell-net/dotfiles/issues/367), [edith cutover](https://forgejo.internal/mutantmell-net/dotfiles/issues/258).

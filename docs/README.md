@@ -28,7 +28,7 @@ remaining work in Forgejo and update operator guidance as changes ship.
 - [Workload trust/network boundaries](network/workload-isolation.md)
 - [DNS](network/dns.md) and [IPv6](network/ipv6.md)
 - [Dated BT8 observed-state evidence](network/bt8-observed-state.md) — fresh capture required before deployment
-- [Planned host pull updates](host-pull-updates.md) and [full fleet-delivery contract](design/fleet-delivery.md)
+- [Planned guest pull updates](host-pull-updates.md) and [single-host generation delivery](design/fleet-delivery.md)
 - [Current and target cluster ownership](design/cluster-ownership.md)
 - [Selected persistent workstation ownership/bootstrap contract](design/workstation-lifecycle.md)
 - [Deferred decisions and revisit conditions](design/deferred-decisions.md)
