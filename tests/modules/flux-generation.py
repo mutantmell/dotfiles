@@ -27,16 +27,22 @@ def read(path: str) -> str:
     return machine.succeed("cat " + path).strip()
 
 
-def activate(*, offline: bool = False) -> tuple[str, str]:
-    # Model the host operator's two phases. Both read a single store directory.
-    path = machine.succeed("readlink -f /etc/proof").strip()
-    machine.succeed(f"cd {path} && sha256sum -c checksums")
+def stage(path: str = "/etc/proof", reader: str = "cat") -> tuple[str, str, str]:
+    # Anchor verification to the selected generation even for a damaged copy.
+    trusted = machine.succeed("readlink -f /etc/proof").strip()
+    if path == "/etc/proof":
+        path = trusted
+    status, output = machine.execute(f"cd {path} && sha256sum -c {trusted}/checksums")
+    if status:
+        raise ValueError("checksum: " + output)
+    status, output = machine.execute(f"{reader} {path}/image.tar | k3s ctr images import -")
+    if status:
+        raise ValueError("import: " + output)
     digest = read(path + "/digest")
     ref = read(path + "/ref")
     tag = "localhost/proof:" + read(path + "/version")
     source = "proof-" + digest[7:27]
     machine.succeed(
-        f"k3s ctr images import {path}/image.tar",
         f"test \"$(k3s ctr images ls | awk '$1 == \"{tag}\" {{print $3}}')\" = {ref.split('@')[1]}",
         f"k3s ctr images tag --force {tag} {ref}",
         f"k3s crictl inspecti {ref} >/dev/null",
@@ -57,13 +63,12 @@ spec:
   ref:
     digest: {digest}
 YAML""")
-    if offline:
-        machine.wait_until_succeeds(
-            flux + f"get ocirepository/{source} -o json | jq -e '"
-            'any(.status.conditions[]; .type == "Ready" and .status == "False")' + "'",
-            timeout=timedelta(seconds=60),
-        )
-        return digest, ref
+    return digest, ref, stamp
+
+
+def select(staged: tuple[str, str, str]) -> tuple[str, str]:
+    digest, ref, stamp = staged
+    source = "proof-" + digest[7:27]
     machine.wait_until_succeeds(
         flux + f"get ocirepository/{source} -o json | jq -e '"
         f'.status.lastHandledReconcileAt == "{stamp}" and '
@@ -78,7 +83,7 @@ kind: Kustomization
 metadata:
   name: root
 spec:
-  interval: 1m
+  interval: 10s
   prune: true
   wait: true
   sourceRef:
@@ -137,13 +142,20 @@ def restart() -> None:
         timeout=limit,
     )
     machine.wait_until_succeeds(k + "exec deploy/proof -- cat /version", timeout=limit)
+    wait_for_request(request_reconcile())
+
+
+def request_reconcile() -> str:
     stamp = str(time.time_ns())
     machine.succeed(flux + f"annotate --overwrite {root} reconcile.fluxcd.io/requestedAt={stamp}")
+    return stamp
+
+
+def wait_for_request(stamp: str) -> None:
     machine.wait_until_succeeds(
         flux + f"get {root} -o json | jq -e '.status.lastHandledReconcileAt == \"{stamp}\"'",
         timeout=limit,
     )
-
 
 
 machine.start()
@@ -168,7 +180,7 @@ spec:
   resources: {requests: {storage: 1Mi}}
 YAML""")
     with subtest("A from a fresh bootstrap"):
-        a = activate()
+        a = select(stage())
         assert check(a) == ["a"]
         machine.fail(
             "curl -fsS -X PUT http://127.0.0.1:5000/v2/proof/manifests/main",
@@ -183,9 +195,15 @@ YAML""")
             patch + """'{"spec":{"suspend":true}}'""",
             k + "scale deploy/proof --replicas=0",
             k + "wait --for=delete pods -l app=proof --timeout=30s",
+        )
+        request_reconcile()
+        # Allow a requested reconciliation and a full 10s interval plus jitter.
+        time.sleep(15)
+        machine.succeed(
             k + "get deployment/proof -o json | jq -e '.spec.replicas == 0'",
             patch + """'{"spec":{"suspend":false}}'""",
         )
+        wait_for_request(request_reconcile())
         assert check(a)[-1] == "a"
     with subtest("Switch the system profile without promoting an incomplete selection"):
         machine.succeed(
@@ -194,30 +212,43 @@ YAML""")
             "test $(cat /etc/proof/version) = b",
         )
         ready()
-        # Use the trusted closure's checksums even for a damaged staging copy.
-        verify = "cd /tmp/candidate && sha256sum -c /etc/proof/checksums"
+        def reject(reason: str, reader: str = "cat") -> None:
+            try:
+                stage("/tmp/candidate", reader)
+            except ValueError as error:
+                assert str(error).startswith(reason + ":"), error
+                print("Rejected", error)
+            else:
+                raise AssertionError(f"Expected {reason} failure")
+            machine.fail("k3s crictl inspecti $(cat /etc/proof/ref)")
+            assert set(check(a)) == {"a"}
+
         machine.succeed("cp -rL /etc/proof /tmp/candidate", "rm /tmp/candidate/ref")
-        machine.fail(verify)
+        reject("checksum")
         machine.succeed(f"cp {first}/etc/proof/ref /tmp/candidate/ref")
-        machine.fail(verify)
-        machine.fail("head -c 4096 /etc/proof/image.tar | k3s ctr images import -")
-        machine.fail("k3s crictl inspecti $(cat /etc/proof/ref)")
-        assert set(check(a)) == {"a"}
+        reject("checksum")
+        machine.succeed("cp -f /etc/proof/ref /tmp/candidate/ref")
+        reject("import", "head -c 4096")
     with subtest("Stage B with an unavailable source, leave A in place"):
         machine.succeed("systemctl stop proof-registry")
-        candidate = activate(offline=True)
-        assert all(x != y for x, y in zip(a, candidate))
+        candidate = stage()
+        assert a[0] != candidate[0] and a[1] != candidate[1]
+        machine.wait_until_succeeds(
+            flux + f"get ocirepository/proof-{candidate[0][7:27]} -o json | jq -e '"
+            'any(.status.conditions[]; .type == "Ready" and .status == "False")' + "'",
+            timeout=timedelta(seconds=60),
+        )
         assert set(check(a)) == {"a"}
         machine.succeed("systemctl start proof-registry")
     with subtest("Retry B and boot it from disk"):
-        b = activate()
-        assert b == candidate
+        b = select(stage())
+        assert b == candidate[:2]
         assert check(b)[-1] == "b"
         restart()
         assert read("/etc/proof/version") == "b"
         assert check(b)[-1] == "b"
         assert uid() == claim
-    with subtest("Discard A's cached image and stage the rollback for boot"):
+    with subtest("Remove A's image references and stage the rollback for boot"):
         machine.succeed(
             f"k3s ctr images rm localhost/proof:a {a[1]}",
             f"nix-env -p {profile} --rollback",
@@ -228,7 +259,7 @@ YAML""")
         assert read("/etc/proof/version") == "b"
         restart()
         machine.succeed(f"test /run/current-system -ef {first}")
-        assert activate() == a
+        assert select(stage()) == a
         history = check(a)
         assert history[0] == history[-1] == "a" and "b" in history
         assert uid() == claim

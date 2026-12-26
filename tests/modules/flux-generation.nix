@@ -27,7 +27,7 @@ in
         disable = ["traefik" "servicelb" "metrics-server" "local-storage"];
         images = [pkgs.mmell.k3s.airgap-images] ++ fixtures;
       };
-      environment.systemPackages = [pkgs.jq pkgs.python3];
+      environment.systemPackages = [pkgs.jq];
       environment.etc."proof".source = lib.mkDefault (selection "a");
       systemd.services.proof-registry = {
         wantedBy = ["multi-user.target"];

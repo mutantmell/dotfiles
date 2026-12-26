@@ -85,10 +85,11 @@ continue before that activation.
 The two uncompressed test image archives each take 40,601,600 bytes with the
 current inputs. The compressed workload layers are under 1 KiB each. Budget
 for the full retained image history and containerd storage independently. The
-driver exercises a cached workload during registry failure and cold reimport
-of a removed workload image. Its static hostPath PVC checks data continuity
-on one disk only. It does not qualify CSI, off-host recovery or cluster-state
-rollback.
+driver keeps A running during a registry outage, then later removes A's image
+references, verifies that CRI cannot resolve A and reimports it on rollback.
+Image layers and snapshots may still be cached. The static hostPath PVC checks
+data continuity on one disk only. It does not qualify CSI, off-host recovery
+or cluster-state rollback.
 
 ## Activation and recovery contract
 
