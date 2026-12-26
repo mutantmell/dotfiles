@@ -4,7 +4,7 @@ Erebonia runs Flux Operator. [Live acceptance and historical tests](https://forg
 
 For single-host Kubernetes clusters, the operator selects the platform and workload inputs together by activating a NixOS generation. Nix owns dependency selection, pinning, rendering and validation. Flux will reconcile the resources assigned to it. Keep each cluster independent.
 
-`hosts/erebonia/k3s/flux.nix` imports the shared bootstrap. NixOS supplies the pinned Operator HelmChart and FluxInstance. The Operator reconciles the four selected controllers and Flux CRDs. The separate [Git root](../../modules/flux-git/default.nix) remains disabled on Erebonia until a workload path, isolated namespace and anonymous HTTPS access are qualified. Several platform add-ons are still NixOS-managed. Installing controllers does not mean GitOps delivery is operational.
+`hosts/erebonia/k3s/flux.nix` imports the shared bootstrap. NixOS supplies the pinned Operator HelmChart and FluxInstance. The Operator reconciles the four selected controllers and Flux CRDs. The Erebonia configuration enables a [Git root](../../modules/flux-git/default.nix) for a single pilot Deployment. NixOS owns its namespace, network policy, scoped permissions, trust, source and root. Follow the [pre-activation checks](fleet-delivery.md#erebonia-pilot) before deploying it. Several platform add-ons are still NixOS-managed. Installing controllers does not mean GitOps delivery is operational.
 
 Migrate add-ons one at a time, with exactly one reconciler owning each resource. Transfer ownership without deleting persistent data. Define CRD ordering, dependency/health checks, Helm remediation, suspension, and pruning policy before migration.
 

@@ -15,6 +15,8 @@ in
     name = "flux-bootstrap";
     nodes.machine = {config, ...}: {
       imports = [../lib/test-minimal-base.nix (import ../../hosts/erebonia/k3s/flux.nix {inherit pkgs;})];
+      # Exercise the bootstrap alone, without a Git source or selected revision.
+      services.flux-git.enable = false;
       virtualisation = {
         memorySize = 4096;
         cores = 2;

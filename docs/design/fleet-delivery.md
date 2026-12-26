@@ -1,8 +1,8 @@
 # Deployment from a NixOS generation
 
 Erebonia runs the [NixOS-managed Flux Operator bootstrap](cluster-ownership.md).
-The [Git root](../../modules/flux-git/default.nix) is opt-in. Only the
-disposable VM enables it. [Erebonia integration](https://forgejo.internal/mutantmell-net/dotfiles/issues/366),
+Erebonia enables the [Git root](../../modules/flux-git/default.nix) for one
+stateless pilot. [Erebonia integration](https://forgejo.internal/mutantmell-net/dotfiles/issues/366),
 [Calvard bootstrap](https://forgejo.internal/mutantmell-net/dotfiles/issues/256)
 and individual [workload transfers](https://forgejo.internal/mutantmell-net/dotfiles/issues/207)
 still need separate qualification. Existing host owners stay in place.
@@ -24,8 +24,8 @@ shared module can still affect an enrolled guest at its next poll.
 ## Selecting a commit
 
 The [Erebonia configuration](../../hosts/erebonia/k3s/flux.nix) takes the
-full dotfiles `self.rev` from the flake that builds the system. Once enabled,
-NixOS supplies a k3s manifest with a GitRepository and Kustomization, both
+full dotfiles `self.rev` from the flake that builds the system. NixOS
+supplies a k3s manifest with a GitRepository and Kustomization, both
 named `nixos` in `flux-system`. The source selects only `spec.ref.commit`.
 The root points to `./kubernetes/clusters/erebonia` at that commit. Use a
 distinct path on Calvard. Leave FluxInstance sync unset.
@@ -48,6 +48,11 @@ git fetch https://forgejo.internal/mutantmell-net/dotfiles.git refs/heads/main
 git merge-base --is-ancestor "$rev" FETCH_HEAD
 git cat-file -e "$rev:kubernetes/clusters/erebonia"
 ```
+
+For development, run the quick checks from a working tree. Commit changes
+on the topic branch before running full preflight. The Erebonia system
+and `host-eval-erebonia` require a clean Git checkout with a revision.
+A local commit suffices for evaluation. Publish it before deployment.
 
 Keep the commit reachable for every supported rollback generation, even
 after a history rewrite or repository restore. A Nix GC root retains the
@@ -79,17 +84,18 @@ Unrelated dotfiles changes can advance the selected SHA on the next host rebuild
 
 ## Erebonia pilot
 
-**Preparation generation.** The [published directory](../../kubernetes/clusters/erebonia)
-contains one stateless Deployment. NixOS prepares the `flux-pilot` namespace
-with restricted Pod Security admission and a default deny policy for ingress
-and egress. This generation leaves Git disabled. Before the first switch,
-verify the namespace name is unused. After the switch check the namespace
-label, policy and empty inventory. Stop on unexpected grants or contents.
+**Before the first activation**, review the [pilot directory](../../kubernetes/clusters/erebonia)
+at the published SHA. The same generation creates the restricted
+`flux-pilot` namespace, ingress and egress default-deny policy, scoped
+permissions and Git root. Reconciliation can start as soon as the
+dependencies are ready. Check for collisions on Erebonia before switching.
+Both commands must succeed and print nothing. Investigate any existing
+objects before proceeding.
 
 ```sh
-k3s kubectl get namespace flux-pilot --show-labels
-k3s kubectl -n flux-pilot get networkpolicy/default-deny -o yaml
-k3s kubectl -n flux-pilot get all,secret,serviceaccount,rolebinding,pvc
+k3s kubectl get namespace flux-pilot --ignore-not-found -o name
+k3s kubectl -n flux-system get serviceaccount/nixos secret/nixos-git-ca \
+  gitrepository/nixos kustomization/nixos --ignore-not-found -o name
 ```
 
 With operator approval, run this temporary probe from the reviewed clean
@@ -151,22 +157,26 @@ image=$(awk '$1 == "image:" {print $2}' kubernetes/clusters/erebonia/pilot.yaml)
 k3s crictl pull "$image"
 ```
 
-**Enabled generation.** After these checks and operator approval, set
-`services.flux-git.enable = true;` in a separate reviewed change to
-`hosts/erebonia/k3s/default.nix`. Publish it and repeat the release checks
-against its new SHA before activation. The expected root inventory contains
-only `flux-pilot_git-pilot_apps_Deployment`. Verify the source and root as
-below, then compare the running image ID with the reviewed digest.
+**Activate only after operator approval and successful checks.** Switch
+to the exact reviewed generation. Verify the source and root as described
+below. Check the restricted namespace label, network policy, grants and
+workload after reconciliation. The root inventory should contain only
+`flux-pilot_git-pilot_apps_Deployment`. Compare the running image ID with
+the reviewed digest. Investigate unexpected resources or grants before
+continuing.
 
 ```sh
+k3s kubectl get namespace flux-pilot --show-labels
+k3s kubectl -n flux-pilot get networkpolicy/default-deny -o yaml
+k3s kubectl -n flux-pilot get all,secret,serviceaccount,rolebinding,pvc
 k3s kubectl -n flux-pilot rollout status deployment/git-pilot --timeout=3m
 k3s kubectl -n flux-pilot get pods -l app=git-pilot \
   -o 'custom-columns=NAME:.metadata.name,IMAGE:.status.containerStatuses[0].imageID'
 ```
 
 Keep the first enabled generation for a rollback rehearsal from another
-enabled generation. Returning to the preparation generation requires the
-root retirement procedure below. Existing add-ons retain their owners.
+enabled generation. Returning to a generation that predates Git
+requires the root retirement procedure below. Existing add-ons retain their owners.
 
 ## Reconciliation and recovery
 

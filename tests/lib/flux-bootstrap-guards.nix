@@ -31,7 +31,6 @@
             enable = true;
             package = pkgs.mmell.k3s;
           };
-          services.flux-git.enable = true;
         };
       }).config;
   in {

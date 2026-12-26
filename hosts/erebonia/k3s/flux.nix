@@ -14,8 +14,7 @@ in {
 
   services.k3s.images = archives;
 
-  # Prepare an empty target before enabling Git. Keep isolation outside
-  # the inventory that the scoped reconciler can prune.
+  # Keep isolation outside the inventory that the scoped reconciler can prune.
   services.k3s.manifests.flux-pilot.content = [
     {
       apiVersion = "v1";
@@ -39,15 +38,16 @@ in {
     }
   ];
 
-  # Enable in a subsequent published generation after access checks.
-  services.flux-git = lib.mapAttrs (_: lib.mkOptionDefault) {
-    inherit targetNamespace;
-    revision =
+  services.flux-git = {
+    enable = lib.mkDefault true;
+    targetNamespace = lib.mkDefault targetNamespace;
+    revision = lib.mkOptionDefault (
       if self ? dirtyRev
       then null
-      else self.rev or null;
-    url = "https://forgejo.internal/mutantmell-net/dotfiles.git";
-    path = "./kubernetes/clusters/erebonia";
-    caFile = pkgs.mmell.lib.data.pki.root;
+      else self.rev or null
+    );
+    url = lib.mkDefault "https://forgejo.internal/mutantmell-net/dotfiles.git";
+    path = lib.mkDefault "./kubernetes/clusters/erebonia";
+    caFile = lib.mkDefault pkgs.mmell.lib.data.pki.root;
   };
 }
