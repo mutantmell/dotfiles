@@ -49,12 +49,11 @@ git merge-base --is-ancestor "$rev" FETCH_HEAD
 git cat-file -e "$rev:kubernetes/clusters/erebonia"
 ```
 
-The path check applies once a workload directory exists. Keep the commit
-reachable for every supported rollback generation, even after a history
-rewrite or repository restore. A Nix GC root retains the SHA and bootstrap
-artifacts. Forgejo must retain Git history. A missing commit must leave the source
-degraded. Never substitute a branch tip. Unrelated dotfiles changes can
-advance the selected SHA on the next host rebuild.
+Keep the commit reachable for every supported rollback generation, even
+after a history rewrite or repository restore. A Nix GC root retains the
+SHA and bootstrap artifacts. Forgejo must retain Git history. A missing
+commit must leave the source degraded. Never substitute a branch tip.
+Unrelated dotfiles changes can advance the selected SHA on the next host rebuild.
 
 ## Prerequisites for enabling a root
 
@@ -77,6 +76,97 @@ advance the selected SHA on the next host rebuild.
   are qualified. Pin charts and any future child sources independently.
   Reject unresolved substitutions. A Git pin alone cannot constrain mutable
   dependencies or guarantee image availability.
+
+## Erebonia pilot
+
+**Preparation generation.** The [published directory](../../kubernetes/clusters/erebonia)
+contains one stateless Deployment. NixOS prepares the `flux-pilot` namespace
+with restricted Pod Security admission and a default deny policy for ingress
+and egress. This generation leaves Git disabled. Before the first switch,
+verify the namespace name is unused. After the switch check the namespace
+label, policy and empty inventory. Stop on unexpected grants or contents.
+
+```sh
+k3s kubectl get namespace flux-pilot --show-labels
+k3s kubectl -n flux-pilot get networkpolicy/default-deny -o yaml
+k3s kubectl -n flux-pilot get all,secret,serviceaccount,rolebinding,pvc
+```
+
+With operator approval, run this temporary probe from the reviewed clean
+checkout on Erebonia after the publication checks above. It asks the actual
+source controller to fetch the selected commit. No Kustomization consumes
+the probe. Use a fresh name and clean up only objects created by this run.
+
+```sh
+(
+  set -eu
+  probe="git-probe-$$"
+  pilot_kubectl() { k3s kubectl -n flux-system "$@"; }
+  pilot_kubectl create secret generic "$probe" --from-file=ca.crt=lib/common/data/pki/root_ca.crt
+  trap 'pilot_kubectl delete secret "$probe"' EXIT
+  pilot_kubectl create -f - <<EOF
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: $probe
+spec:
+  interval: 1m
+  url: https://forgejo.internal/mutantmell-net/dotfiles.git
+  ref:
+    commit: ${rev:?run the publication checks first}
+  secretRef:
+    name: $probe
+EOF
+  trap 'pilot_kubectl delete gitrepository "$probe" && pilot_kubectl delete secret "$probe"' EXIT
+  pilot_kubectl wait --for=condition=Ready "gitrepository/$probe" --timeout=3m
+  pilot_kubectl get "gitrepository/$probe" -o json | jq -e --arg rev "$rev" \
+    '.status.artifact.revision | endswith($rev)'
+)
+```
+
+Verify the runtime image from the same checkout. The pilot uses the
+Linux amd64 manifest of `registry.k8s.io/pause` 3.10.1. This is a public
+registry dependency. Confirm the operator accepts its provenance and
+availability for each retained generation. A digest alone checks identity.
+Use HTTPS to check fresh bytes independently of the runtime cache.
+Check the node runtime and approved image policy separately. A successful
+CRI pull may reuse cached bytes. Never evict shared sandbox images on a
+live node.
+
+```sh
+image=$(awk '$1 == "image:" {print $2}' kubernetes/clusters/erebonia/pilot.yaml)
+(
+  set -eu
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  cd "$tmp"
+  fetch_pilot_object() {
+    curl -qfsSL --proto '=https' "https://registry.k8s.io/v2/pause/$1/$2" -o "$1"
+    echo "${2#sha256:}  $1" | sha256sum -c -
+  }
+  fetch_pilot_object manifests "${image##*@}"
+  jq -er '.config.digest, .layers[].digest' manifests >digests
+  while read -r digest; do fetch_pilot_object blobs "$digest"; done <digests
+)
+k3s crictl pull "$image"
+```
+
+**Enabled generation.** After these checks and operator approval, set
+`services.flux-git.enable = true;` in a separate reviewed change to
+`hosts/erebonia/k3s/default.nix`. Publish it and repeat the release checks
+against its new SHA before activation. The expected root inventory contains
+only `flux-pilot_git-pilot_apps_Deployment`. Verify the source and root as
+below, then compare the running image ID with the reviewed digest.
+
+```sh
+k3s kubectl -n flux-pilot rollout status deployment/git-pilot --timeout=3m
+k3s kubectl -n flux-pilot get pods -l app=git-pilot \
+  -o 'custom-columns=NAME:.metadata.name,IMAGE:.status.containerStatuses[0].imageID'
+```
+
+Keep the first enabled generation for a rollback rehearsal from another
+enabled generation. Returning to the preparation generation requires the
+root retirement procedure below. Existing add-ons retain their owners.
 
 ## Reconciliation and recovery
 
