@@ -73,8 +73,8 @@ verify API, node, core pods, networking and KubeVirt health.
 
 ## When to reconsider shared delivery
 
-Erebonia and Calvard are independent single-host clusters. Before adding a second
-node to **one cluster**, [revisit Git and CI promotion](https://forgejo.internal/mutantmell-net/dotfiles/issues/368).
+Erebonia runs a single-host cluster. Calvard’s planned cluster will be
+independent. Before adding a second node to **one cluster**, [revisit Git and CI promotion](https://forgejo.internal/mutantmell-net/dotfiles/issues/368).
 A single node's store and containerd cache cannot establish artifact availability
 on every eligible node. Review distribution, scheduling, version skew, offline
 rejoin, rollout order and recovery. Centralized fleet publication would also

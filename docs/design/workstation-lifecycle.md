@@ -28,6 +28,15 @@ Offline seeding does not make the storage or virtualization administrator unable
 
 After explicit enrollment, pin Comin and configure the exact read-only remote, `main` and guest hostname. Disable testing branches and persist updater state under impermanence. Merging can trigger activation before CI completes. Permit trusted substitutes and local compilation. Test cold starts, source and cache outages, build failures, pause and resume, interrupted activation and service or boot recovery. Protect known-good generations from garbage collection and verify manual rollback. Keep reboots under operator control.
 
+Serialize automatic and manual activations. Bound retries and surface repeated
+failures to the operator. Before rollback, pause Comin and confirm that any
+in-flight activation has stopped. Keep the pause in persistent state that the
+recovery generation also honors. In a disposable guest, leave the faulty commit
+at the tip of `main`, roll back and reboot. Verify that the known-good generation
+stays active across polling intervals and that no automatic retry runs. After
+the operator verifies a safe revision on `main` and explicitly resumes updates,
+confirm the selected revision and guest health.
+
 Prove that a running guest can update with the cluster API unavailable. Recovering a stopped VM may require platform repair. Rolling back [Calvard’s generation](fleet-delivery.md) must preserve Edith’s disk and independent guest history.
 
 Use the pinned updater's `machineId` safeguard and explicit pause/fencing controls during migration. A cloned disk must not cause the old Incus instance and new KubeVirt guest to converge as the same host unintentionally. Validate overlap in isolation; only one instance may use the production hostname/address/identity at a time. Keep the stopped Incus disk and operator deployment/recovery route until acceptance. The one-shot provisioner does not become another steady-state updater.
