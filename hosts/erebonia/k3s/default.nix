@@ -100,6 +100,7 @@ in {
     enable = true;
     role = "server";
     package = pkgs.mmell.k3s;
+    images = [config.services.k3s.package.airgap-images];
     extraFlags = [
       # No --data-dir: k3s uses the default /var/lib/rancher/k3s, which tmpfiles
       # symlinks onto the persistent subvolume (see the dataDir comment above).

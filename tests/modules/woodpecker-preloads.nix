@@ -39,7 +39,7 @@
 in
   pkgs.testers.runNixOSTest {
     name = "woodpecker-preloads";
-    nodes.machine = {
+    nodes.machine = {config, ...}: {
       imports = [../lib/test-minimal-base.nix ../../hosts/erebonia/k3s/runtimes.nix];
       systemd.tmpfiles.rules = ["L+ /var/lib/rancher/k3s - - - - /persist/k3s"];
       assertions = [
@@ -57,7 +57,7 @@ in
       services.k3s = {
         enable = true;
         package = pkgs.mmell.k3s;
-        images = [pkgs.mmell.k3s.airgap-images];
+        images = [config.services.k3s.package.airgap-images];
         # Exercise the actual namespace, limits and RBAC without starting an agent.
         manifests.woodpecker-ci.content = builtins.filter (item: item.kind != "Deployment") manifests;
         disable = ["traefik" "servicelb" "coredns" "metrics-server" "local-storage"];

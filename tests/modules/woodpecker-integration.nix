@@ -58,7 +58,7 @@
 in
   pkgs.testers.runNixOSTest {
     name = "woodpecker-integration";
-    nodes.machine = {
+    nodes.machine = {config, ...}: {
       imports = [../lib/test-minimal-base.nix ../../hosts/erebonia/k3s/runtimes.nix];
       systemd.tmpfiles.rules = ["L+ /var/lib/rancher/k3s - - - - /persist/k3s"];
       virtualisation = {
@@ -73,7 +73,7 @@ in
         package = pkgs.mmell.k3s;
         disable = ["traefik" "servicelb" "metrics-server"];
         images = [
-          pkgs.mmell.k3s.airgap-images
+          config.services.k3s.package.airgap-images
           (kyvernoImage "kyverno" "sha256:dcd8cf6de2158cd8334fc728f9c4eb521e2c006320a59d69a9b91af87ac8f41c" "sha256-YPo68cHZna4LLP2m9n2OzxlBHXhBZ/nK4xQcjCRUU1o=")
           (kyvernoImage "kyvernopre" "sha256:e72b2309cde1d77de494c17e519dfe1dff9c1ee4d64327e80298a018bb612628" "sha256-ML8q1jDmZG+FwZZ36ZMCh+fI0mkfInQMMklKT+keTWQ=")
         ];

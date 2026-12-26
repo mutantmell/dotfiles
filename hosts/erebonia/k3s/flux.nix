@@ -11,8 +11,7 @@ in {
     ../../../modules/flux-git
   ];
 
-  # Keep core recovery independent of Git and the image registry.
-  services.k3s.images = [pkgs.mmell.k3s.airgap-images] ++ archives;
+  services.k3s.images = archives;
 
   # Leave the root disabled until #366 qualifies anonymous access,
   # a workload namespace and a published cluster directory under #207.

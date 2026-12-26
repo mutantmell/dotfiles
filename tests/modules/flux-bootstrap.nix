@@ -4,27 +4,29 @@
 }: let
   refs = pkgs.lib.mapAttrs (_: pkgs.mmell.lib.oci.imageRef) images;
   # Derive the expected Helm job image ID from the pinned k3s release bundle.
-  helmImage = pkgs.runCommand "helm-image" {nativeBuildInputs = [pkgs.zstd pkgs.jq];} ''
-    tar --zstd -xOf ${pkgs.mmell.k3s.airgap-images} index.json |
-      jq -er '.manifests[] | select(.annotations["io.containerd.image.name"] |
-        startswith("docker.io/rancher/klipper-helm:")) | "docker.io/rancher/klipper-helm@" + .digest' > "$out"
-  '';
+  helmImage = bundle:
+    pkgs.runCommand "helm-image" {nativeBuildInputs = [pkgs.zstd pkgs.jq];} ''
+      tar --zstd -xOf ${bundle} index.json |
+        jq -er '.manifests[] | select(.annotations["io.containerd.image.name"] |
+          startswith("docker.io/rancher/klipper-helm:")) | "docker.io/rancher/klipper-helm@" + .digest' > "$out"
+    '';
 in
   pkgs.testers.runNixOSTest {
     name = "flux-bootstrap";
-    nodes.machine = {
+    nodes.machine = {config, ...}: {
       imports = [../lib/test-minimal-base.nix (import ../../hosts/erebonia/k3s/flux.nix {inherit pkgs;})];
       virtualisation = {
         memorySize = 4096;
         cores = 2;
         diskSize = 8192;
       };
-      environment.etc."helm-image".source = helmImage;
+      environment.etc."helm-image".source = helmImage config.services.k3s.package.airgap-images;
       networking.firewall.trustedInterfaces = ["cni0" "flannel.1"];
       networking.dhcpcd.denyInterfaces = ["cni0" "flannel.*" "veth*"];
       services.k3s = {
         enable = true;
         package = pkgs.mmell.k3s;
+        images = [config.services.k3s.package.airgap-images];
         disable = ["traefik" "servicelb" "metrics-server" "local-storage"];
       };
     };

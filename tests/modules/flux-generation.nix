@@ -60,6 +60,7 @@ in
       services.k3s = {
         enable = true;
         package = pkgs.mmell.k3s;
+        images = [config.services.k3s.package.airgap-images];
         disable = ["traefik" "servicelb" "metrics-server" "local-storage"];
         manifests.flux-root.source = lib.mkForce roots;
       };
