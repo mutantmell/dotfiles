@@ -1,0 +1,61 @@
+{
+  system,
+  pkgs,
+  lib,
+  nixosConfigurations,
+  homeConfigurations,
+  formatting,
+}: let
+  isX86_64Linux = system == "x86_64-linux";
+  # Force evaluation without making CI build the system or user environment.
+  evalCheck = name: drv:
+    builtins.seq drv.drvPath (pkgs.writeText name "ok\n");
+in {
+  # Keep opt-in VM tests out of the parallel check runner.
+  packages = lib.optionalAttrs isX86_64Linux (import ./tests/optional.nix {
+    inherit pkgs nixosConfigurations;
+  });
+
+  checks =
+    (import ./tests {inherit pkgs lib nixosConfigurations;})
+    // {
+      inherit formatting;
+    }
+    // (lib.optionalAttrs isX86_64Linux {
+      flux-bootstrap-guards = import ./tests/lib/flux-bootstrap-guards.nix {inherit pkgs;};
+      flux-bootstrap = (import ./tests/lib/cluster-dependencies.nix {inherit pkgs;}).bootstrapTest;
+      woodpecker-admission = import ./tests/lib/woodpecker-admission.nix {
+        inherit pkgs;
+        policies = nixosConfigurations.erebonia.config.services.k3s.manifests.kyverno-builds-policies.source;
+      };
+    })
+    // (lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+      woodpecker-preloads = import ./tests/modules/woodpecker-preloads.nix {
+        inherit pkgs;
+        manifests = nixosConfigurations.erebonia.config.services.k3s.manifests.woodpecker-ci.content;
+      };
+      cluster-dependencies = (import ./tests/lib/cluster-dependencies.nix {inherit pkgs;}).check;
+      # The host evaluation excludes Angbar's standalone user profile.
+      home-eval-angbar = evalCheck "home-eval-angbar" homeConfigurations."mutantmell@angbar".activationPackage;
+
+      perses-dashboards =
+        pkgs.runCommand "perses-dashboards-lint" {
+          nativeBuildInputs = [pkgs.perses pkgs.gnutar pkgs.gzip];
+        } ''
+          plugins=$(mktemp -d)
+          for t in ${pkgs.perses.pluginsArchive}/*.tar.gz; do
+            name=$(basename "$t" .tar.gz)
+            mkdir -p "$plugins/$name"
+            tar -xzf "$t" -C "$plugins/$name"
+          done
+          percli lint -d ${./hosts/calvard/microvm/guests/tharbad/modules/dashboards} \
+            --plugin.path "$plugins"
+          touch $out
+        '';
+    })
+    // (lib.mapAttrs' (name: host: let
+        check = "host-eval-${name}";
+      in
+        lib.nameValuePair check (evalCheck check host.config.system.build.toplevel))
+      nixosConfigurations);
+}

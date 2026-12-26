@@ -98,6 +98,16 @@
           pkgs = pkgsFor nixpkgs system;
         });
     treefmtEval = forAllSystems (sys: treefmt-nix.lib.evalModule sys.pkgs ./treefmt.nix);
+    tests = forAllSystems ({
+      system,
+      pkgs,
+    }:
+      import ./tests.nix {
+        inherit system pkgs;
+        inherit (nixpkgs) lib;
+        inherit (self) nixosConfigurations homeConfigurations;
+        formatting = treefmtEval.${system}.config.build.check self;
+      });
   in {
     devShells = forAllSystems ({
       system,
@@ -121,79 +131,72 @@
       system,
       pkgs,
       ...
-    }: {
-      cluster-manifests = (import ./kubernetes {inherit pkgs;}).manifests;
-      # Keep this larger integration VM outside the parallel CI suite.
-      ${
-        if system == "x86_64-linux"
-        then "woodpecker-integration"
-        else null
-      } = import ./tests/modules/woodpecker-integration.nix {
-        inherit pkgs;
-        inherit (self.nixosConfigurations.erebonia.config.services) k3s;
-      };
-      jenv = import packages/jenv.nix {
-        inherit (pkgs) lib stdenv fetchFromGitHub installShellFiles;
-      };
-      # Phase 1.3 — thin base VM image (KubeVirt containerDisk) for the
-      # locked-down LLM dev machines. ai-dev-machine-kubevirt-plan.md. Output is
-      # a streamLayeredImage script; `skopeo copy` it to creil to publish.
-      dev-machine-image = import packages/dev-machine-image {
-        inherit nixpkgs system;
-        inherit (llm-agents.packages.${system}) claude-code codex opencode;
-        # The guest must trust creil's step-ca to clone the workspace over HTTPS
-        # and to docker-pull the dev image from forgejo.internal.
-        caCerts = with pkgs.mmell.lib.data.pki; [root intermediate];
-      };
-      # KubeVirt containerDisk for the trusted Woodpecker CI worker VM. Reuses
-      # the dev-machine image substrate with role = "ci-worker".
-      ci-worker-image = import packages/ci-worker-image {
-        inherit nixpkgs system;
-        caCerts = with pkgs.mmell.lib.data.pki; [root intermediate];
-      };
-      # Phase 2.2 — custom dev image (devcontainer.json pins it). Nix-built OCI
-      # image carrying the dev tooling; devpod runs it as a runc container inside
-      # the VM. Output is a streamLayeredImage script; `skopeo copy` it to creil.
-      dev-machine-dev-image = import packages/dev-machine-dev-image {
-        inherit pkgs;
-        # claude-code from numtide (fresh + cached) instead of laggy nixpkgs;
-        # scoped to this image only, not a global overlay override.
-        inherit (llm-agents.packages.${system}) claude-code codex opencode;
-        # The agent container itself must trust creil for Forgejo API calls made
-        # by tea. The base VM trust store is not enough because the devcontainer
-        # has its own /etc/ssl bundle.
-        caCerts = with pkgs.mmell.lib.data.pki; [root intermediate];
-      };
-      dev-machine = import packages/dev-machine {
-        inherit pkgs;
-      };
-      mk-volume = import packages/mk-volume.nix {
-        inherit (pkgs) writeShellScriptBin;
-      };
-      # v0.8.4's retrom-service package kept the old pnpm-deps hash. Keep the
-      # latest release source/module, but override only the fixed-output hash.
-      retrom-service = retrom.packages.${system}.retrom-service.overrideAttrs (finalAttrs: previousAttrs: {
-        pnpmDeps = previousAttrs.pnpmDeps.overrideAttrs (_: {
-          outputHash = "sha256-b4OG+4i+ssaaJFj0SWyzI+dHWLk5XQCiq1TVMhIo/10=";
-        });
-      });
-      openwrt-deployer = import ./packages/openwrt-deployer {
-        inherit (pkgs) lib stdenv makeWrapper openssh coreutils jq;
-      };
-      installer-iso = let
-        keys = builtins.fromJSON (builtins.readFile ./lib/common/data/keys.json);
-        installer = nixpkgs.lib.nixosSystem {
-          inherit system;
-          modules = [
-            "${nixpkgs}/nixos/modules/installer/cd-dvd/installation-cd-minimal.nix"
-            {
-              users.users.root.openssh.authorizedKeys.keys = [keys.ssh.deploy];
-            }
-          ];
+    }:
+      tests.${system}.packages
+      // {
+        cluster-manifests = (import ./kubernetes {inherit pkgs;}).manifests;
+        jenv = import packages/jenv.nix {
+          inherit (pkgs) lib stdenv fetchFromGitHub installShellFiles;
         };
-      in
-        installer.config.system.build.isoImage;
-    });
+        # Phase 1.3 — thin base VM image (KubeVirt containerDisk) for the
+        # locked-down LLM dev machines. ai-dev-machine-kubevirt-plan.md. Output is
+        # a streamLayeredImage script; `skopeo copy` it to creil to publish.
+        dev-machine-image = import packages/dev-machine-image {
+          inherit nixpkgs system;
+          inherit (llm-agents.packages.${system}) claude-code codex opencode;
+          # The guest must trust creil's step-ca to clone the workspace over HTTPS
+          # and to docker-pull the dev image from forgejo.internal.
+          caCerts = with pkgs.mmell.lib.data.pki; [root intermediate];
+        };
+        # KubeVirt containerDisk for the trusted Woodpecker CI worker VM. Reuses
+        # the dev-machine image substrate with role = "ci-worker".
+        ci-worker-image = import packages/ci-worker-image {
+          inherit nixpkgs system;
+          caCerts = with pkgs.mmell.lib.data.pki; [root intermediate];
+        };
+        # Phase 2.2 — custom dev image (devcontainer.json pins it). Nix-built OCI
+        # image carrying the dev tooling; devpod runs it as a runc container inside
+        # the VM. Output is a streamLayeredImage script; `skopeo copy` it to creil.
+        dev-machine-dev-image = import packages/dev-machine-dev-image {
+          inherit pkgs;
+          # claude-code from numtide (fresh + cached) instead of laggy nixpkgs;
+          # scoped to this image only, not a global overlay override.
+          inherit (llm-agents.packages.${system}) claude-code codex opencode;
+          # The agent container itself must trust creil for Forgejo API calls made
+          # by tea. The base VM trust store is not enough because the devcontainer
+          # has its own /etc/ssl bundle.
+          caCerts = with pkgs.mmell.lib.data.pki; [root intermediate];
+        };
+        dev-machine = import packages/dev-machine {
+          inherit pkgs;
+        };
+        mk-volume = import packages/mk-volume.nix {
+          inherit (pkgs) writeShellScriptBin;
+        };
+        # v0.8.4's retrom-service package kept the old pnpm-deps hash. Keep the
+        # latest release source/module, but override only the fixed-output hash.
+        retrom-service = retrom.packages.${system}.retrom-service.overrideAttrs (finalAttrs: previousAttrs: {
+          pnpmDeps = previousAttrs.pnpmDeps.overrideAttrs (_: {
+            outputHash = "sha256-b4OG+4i+ssaaJFj0SWyzI+dHWLk5XQCiq1TVMhIo/10=";
+          });
+        });
+        openwrt-deployer = import ./packages/openwrt-deployer {
+          inherit (pkgs) lib stdenv makeWrapper openssh coreutils jq;
+        };
+        installer-iso = let
+          keys = builtins.fromJSON (builtins.readFile ./lib/common/data/keys.json);
+          installer = nixpkgs.lib.nixosSystem {
+            inherit system;
+            modules = [
+              "${nixpkgs}/nixos/modules/installer/cd-dvd/installation-cd-minimal.nix"
+              {
+                users.users.root.openssh.authorizedKeys.keys = [keys.ssh.deploy];
+              }
+            ];
+          };
+        in
+          installer.config.system.build.isoImage;
+      });
 
     nixosModules = let
       importModule = dir: value:
@@ -473,58 +476,6 @@
       };
     };
 
-    checks = forAllSystems ({
-      system,
-      pkgs,
-    }: let
-      # Force evaluation without making CI build the system or user environment.
-      evalCheck = name: drv:
-        builtins.seq drv.drvPath (pkgs.writeText name "ok\n");
-    in
-      (import ./tests {
-        inherit pkgs;
-        inherit (self) nixosConfigurations;
-        inherit (pkgs) lib;
-      })
-      // {
-        formatting = treefmtEval.${system}.config.build.check self;
-      }
-      // (nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
-        flux-bootstrap-guards = import ./tests/lib/flux-bootstrap-guards.nix {inherit pkgs;};
-        flux-bootstrap = (import ./tests/lib/cluster-dependencies.nix {inherit pkgs;}).bootstrapTest;
-        woodpecker-admission = import ./tests/lib/woodpecker-admission.nix {
-          inherit pkgs;
-          policies = self.nixosConfigurations.erebonia.config.services.k3s.manifests.kyverno-builds-policies.source;
-        };
-      })
-      // (nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-        woodpecker-preloads = import ./tests/modules/woodpecker-preloads.nix {
-          inherit pkgs;
-          manifests = self.nixosConfigurations.erebonia.config.services.k3s.manifests.woodpecker-ci.content;
-        };
-        cluster-dependencies = (import ./tests/lib/cluster-dependencies.nix {inherit pkgs;}).check;
-        # The host evaluation excludes Angbar's standalone user profile.
-        home-eval-angbar = evalCheck "home-eval-angbar" self.homeConfigurations."mutantmell@angbar".activationPackage;
-
-        perses-dashboards =
-          pkgs.runCommand "perses-dashboards-lint" {
-            nativeBuildInputs = [pkgs.perses pkgs.gnutar pkgs.gzip];
-          } ''
-            plugins=$(mktemp -d)
-            for t in ${pkgs.perses.pluginsArchive}/*.tar.gz; do
-              name=$(basename "$t" .tar.gz)
-              mkdir -p "$plugins/$name"
-              tar -xzf "$t" -C "$plugins/$name"
-            done
-            percli lint -d ${./hosts/calvard/microvm/guests/tharbad/modules/dashboards} \
-              --plugin.path "$plugins"
-            touch $out
-          '';
-      })
-      // (nixpkgs.lib.mapAttrs' (name: host: let
-          check = "host-eval-${name}";
-        in
-          nixpkgs.lib.nameValuePair check (evalCheck check host.config.system.build.toplevel))
-        self.nixosConfigurations));
+    checks = nixpkgs.lib.mapAttrs (_: suite: suite.checks) tests;
   };
 }
