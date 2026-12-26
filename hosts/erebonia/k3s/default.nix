@@ -8,6 +8,7 @@
     inherit lib;
     inherit (pkgs.mmell.lib.data.cluster) charts;
     packages = config.services.k3s.autoDeployCharts;
+    inherit (config.erebonia) certManagerOwner;
   };
   net = pkgs.mmell.lib.data.network;
   inherit (net.forHost "erebonia") host;

@@ -19,12 +19,17 @@
   };
   # Production uses the flake revision. Exercise that binding independently
   # of the disposable Git remote's build-time commit substitution.
-  git = self: let
+  git = withOwner "k3s";
+  withOwner = owner: self: let
     cfg =
       (import (pkgs.path + "/nixos") {
         system = "x86_64-linux";
         configuration = {
-          imports = [(import ../../hosts/erebonia/k3s/flux.nix {inherit pkgs self;})];
+          imports = [
+            (import ../../hosts/erebonia/k3s/flux.nix {inherit pkgs self;})
+            ../../hosts/erebonia/k3s/cert-manager.nix
+          ];
+          erebonia.certManagerOwner = owner;
           system.stateVersion = "26.05";
           boot.isContainer = true;
           services.k3s = {
@@ -35,11 +40,16 @@
       }).config;
   in {
     valid = lib.all (a: a.assertion) cfg.assertions;
+    inherit (cfg.services.k3s) manifests autoDeployCharts;
     pilot = cfg.services.k3s.manifests.flux-pilot.content;
     resource = kind: lib.findSingle (item: item.kind == kind) null null cfg.services.k3s.manifests.flux-root.content;
   };
   rev = builtins.hashString "sha1" "git-test";
   clean = git {inherit rev;};
+  held = withOwner "held" {inherit rev;};
+  adopted = withOwner "flux" {inherit rev;};
+  delivery = adopted.manifests.cert-manager-delivery.content;
+  releaseRoot = (lib.findSingle (obj: obj.kind == "Kustomization") null null delivery).spec;
   source = (clean.resource "GitRepository").spec;
   root = (clean.resource "Kustomization").spec;
   trust = clean.resource "Secret";
@@ -61,6 +71,12 @@ in
   assert !(trust ? data);
   assert source.url == "https://forgejo.internal/mutantmell-net/dotfiles.git";
   assert root.path == "./kubernetes/clusters/erebonia" && root.serviceAccountName == "nixos" && root.targetNamespace == "flux-pilot";
+  assert clean.autoDeployCharts ? cert-manager && !(clean.manifests ? cert-manager-delivery);
+  assert held.valid && held.manifests ? cert-manager-hold && !(held.manifests ? cert-manager-delivery);
+  assert adopted.valid && adopted.manifests ? cert-manager-hold;
+  assert lib.all (stage: stage.manifests ? stepca-clusterissuer && !(stage.autoDeployCharts ? cert-manager)) [held adopted];
+  assert releaseRoot.sourceRef == root.sourceRef && releaseRoot.path == "${root.path}/cert-manager";
+  assert releaseRoot.serviceAccountName != root.serviceAccountName && releaseRoot.targetNamespace == "flux-cert-manager" && !releaseRoot.prune;
   assert namespace.kind == "Namespace" && namespace.metadata.name == root.targetNamespace;
   assert namespace.metadata.labels."pod-security.kubernetes.io/enforce" == "restricted";
   assert policy.kind == "NetworkPolicy" && policy.metadata.namespace == root.targetNamespace;
@@ -117,6 +133,25 @@ in
       assert not pod.get("initContainers") and not pod.get("volumes")
       container, = pod["containers"]
       assert re.fullmatch(r"registry[.]k8s[.]io/pause@sha256:[0-9a-f]{64}", container["image"])
+
+      # This path is deliberately absent from the pilot inventory.
+      child = path / "cert-manager"
+      def load(name):
+          return yaml.safe_load((child / name).read_text())
+      assert load("kustomization.yaml")["resources"] == ["chart.yaml", "release.yaml"]
+      chart = load("chart.yaml")
+      assert chart["spec"]["url"] == "oci://quay.io/jetstack/charts/cert-manager"
+      assert chart["spec"]["layerSelector"] == {"operation": "copy", "mediaType": "application/vnd.cncf.helm.chart.content.v1.tar+gzip"}
+      assert set(chart["spec"]["ref"]) == {"digest"}
+      hr = load("release.yaml")["spec"]
+      assert hr["chartRef"] == {"kind": "OCIRepository", "name": chart["metadata"]["name"]}
+      assert hr["releaseName"] == hr["targetNamespace"] == hr["storageNamespace"] == "cert-manager"
+      assert hr["serviceAccountName"] == "installer" and hr["values"]["crds"]["enabled"]
+      assert hr["upgrade"]["remediation"] == {"retries": 0, "remediateLastFailure": False}
+      values = hr["values"]
+      images = [values] + [values[key] for key in ("webhook", "cainjector", "acmesolver", "startupapicheck")]
+      for pin in [chart["spec"]["ref"]] + [item["image"] for item in images]:
+          assert re.fullmatch(r"sha256:[0-9a-f]{64}", pin["digest"])
       PY
 
       export XDG_CONFIG_HOME=$PWD

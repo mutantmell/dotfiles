@@ -83,7 +83,7 @@ Sample both lanes while busy. Short steps may finish between metrics scrapes. Co
 
 In the [proposed game service](https://forgejo.internal/mutantmell-net/dotfiles/issues/273), host infrastructure supplies storage and networking. Flux would declare the server workload, resource limits, Service, NetworkPolicy and persistent volume claim. [Friend access](deferred-decisions.md) also requires independent firewall rules on the NixOS subnet router. A standard Kubernetes workload controller can replace a failed server pod without a dedicated game coordinator. The world stays on durable storage. Quiesce writes before a CSI snapshot, resume play and verify the world by restoring into an isolated instance. Define snapshot retention separately from backups.
 
-For workload TLS, NixOS runs step-ca on Basel. After adoption, Flux could declare [cert-manager and the issuer](../../hosts/erebonia/k3s/cert-manager.nix) along with a workload’s `Certificate`. cert-manager tracks renewal and writes the resulting TLS Secret. Leave that Secret under its control.
+For workload TLS, NixOS runs step-ca on Basel. The [one-way handoff](../cert-manager-handoff.md) transfers only the existing cert-manager Helm release. NixOS keeps the step-ca ClusterIssuer. cert-manager tracks renewal and writes the resulting TLS Secret. Leave that Secret under its control.
 
 ### Bootstrap and recovery
 

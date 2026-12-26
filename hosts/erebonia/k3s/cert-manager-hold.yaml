@@ -1,0 +1,83 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: hold-cert-manager
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["helm.cattle.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["helmcharts"]
+        resourceNames: ["cert-manager"]
+      - apiGroups: ["batch"]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["jobs"]
+        resourceNames: ["helm-install-cert-manager", "helm-delete-cert-manager"]
+  matchConditions:
+    - name: in-kube-system
+      expression: "request.namespace == 'kube-system'"
+  validations:
+    - expression: "request.resource.group == 'helm.cattle.io' && request.operation == 'UPDATE' && 'helmcharts.helm.cattle.io/unmanaged' in object.metadata.annotations && object.metadata.annotations['helmcharts.helm.cattle.io/unmanaged'] == 'true' && object.spec == oldObject.spec"
+      message: "cert-manager held by Flux"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: hold-cert-manager
+spec:
+  policyName: hold-cert-manager
+  validationActions: [Deny]
+---
+# Fail closed if the retained chart is missing or no longer inert. Restrict
+# which identity the publisher may ask helm-controller to impersonate.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: adopt-cert-manager
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: helm.cattle.io/v1
+    kind: HelmChart
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["helm.toolkit.fluxcd.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["helmreleases"]
+  matchConditions:
+    - name: delivery
+      expression: "request.namespace == 'flux-cert-manager'"
+  validations:
+    - expression: >-
+        request.operation != 'DELETE' &&
+        object.metadata.name == 'cert-manager' &&
+        object.spec.serviceAccountName == 'installer' &&
+        object.spec.releaseName == 'cert-manager' &&
+        object.spec.storageNamespace == 'cert-manager' &&
+        object.spec.targetNamespace == 'cert-manager' &&
+        object.spec.chartRef.kind == 'OCIRepository' &&
+        object.spec.chartRef.name == 'cert-manager-v1-20-2' &&
+        !has(object.spec.chartRef.namespace) &&
+        !has(object.spec.kubeConfig)
+      message: "Use the dedicated cert-manager release, chart and installer"
+    - expression: >-
+        !has(params.metadata.deletionTimestamp) &&
+        params.metadata.annotations['helmcharts.helm.cattle.io/unmanaged'] == 'true' &&
+        params.spec.failurePolicy == 'abort'
+      message: "The old k3s chart must be held before adoption"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: adopt-cert-manager
+spec:
+  policyName: adopt-cert-manager
+  paramRef:
+    namespace: kube-system
+    name: cert-manager
+    parameterNotFoundAction: Deny
+  validationActions: [Deny]
