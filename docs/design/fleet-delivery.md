@@ -36,12 +36,59 @@ that have completed a [single-owner handoff](cluster-ownership.md#three-tiers-of
 Keep host deployment and repair usable when Flux or k3s is unavailable.
 
 The [source trial](https://forgejo.internal/mutantmell-net/dotfiles/issues/365)
-will compare an exact Git commit with locally delivered immutable manifests.
+compares an exact Git commit with locally delivered immutable manifests.
 A Git source needs a reachable revision matching the actual build inputs,
 a cluster-specific path and read-only access. Reject an ambiguous or dirty
 selection. Never silently substitute the tip of a branch. A local bundle needs
 a verified digest, retention and a recovery path for its serving mechanism.
 Document which inputs still require network access on a cold start.
+
+## Disposable single-host source trial
+
+Run `nix build -L --no-link .#flux-generation` on x86_64 Linux with KVM.
+The [VM](../../tests/modules/flux-generation.nix) uses the pinned Erebonia bootstrap,
+the k3s airgap archive and the [controller fixtures](../../tests/lib/flux-images.nix).
+This is an opt-in experiment with a real GRUB disk. The
+[test driver](../../tests/modules/flux-generation.py) plays the host operator
+during activation. Production hosts do not run this code.
+
+| Candidate                                     | Integrity and checkout behavior                                                                                                                                                                 | Outages, retention and repair                                                                                                                                                                   |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Per-cluster GitRepository                     | Require a clean, reachable commit matching the build and a cluster path. Grant read access only. Rendering local image digests requires an additional binding to that commit.                   | Small host footprint. Preserve old commits and read credentials. A cold controller needs the Git server, DNS and trust chain or a mirror.                                                       |
+| Locally served OCIRepository (exercised here) | Hash the rendered manifest containing the runtime image digest. A dirty build produces its own bytes and cannot silently select a branch tip. A digest identifies bytes, not who reviewed them. | Keep both archives in the closure and expose the manifest blobs read-only. Rebuild the serving directory from retained store paths after loss. A fresh source fetch requires the local service. |
+| Local GitRepository                           | A read-only local Git server can expose a synthetic commit over a supported Git transport. Retain the generated tree and commit identity, independent of the checkout's branch.                 | Also needs a serving process, repository initialization and retention. It buys little here over serving immutable blobs directly.                                                               |
+
+The OCI experiment uses a [minimal HTTP responder](../../tests/modules/flux-registry.py)
+inside the disposable network. It accepts only reads by digest. Do not deploy
+this server or generalize its cleartext transport and fixed CNI address to hosts.
+There is no Git branch, CI publisher, registry push permission or mutable image
+substitution in this path. The source choice for live use still needs operator
+review. None of these options removes the need to verify and retain image bytes.
+
+A and B are NixOS toplevels sharing the bootstrap. B is built as a specialisation
+and installed as a separate system profile generation. Each
+[selection](../../tests/modules/flux-selection.nix) supplies its own image archive,
+reference, manifest and OCI digest. The pod checks an image-specific marker
+against a literal in the corresponding manifest before writing to a test PVC.
+The host verifies the import, stages a digest-specific source and waits for a
+fresh reconciliation before repointing the root Kustomization. Only the
+Deployment belongs to its inventory. This single-object change does not make
+multi-object rollouts transactional.
+
+The driver stops QEMU after syncing the disk, then boots through GRUB.
+An API server can report persisted Ready conditions before kubelet reconnects.
+Require the current node boot ID, successful pod execution and an acknowledged
+fresh Flux reconciliation before accepting a restart. The driver manually
+activates the generation after a rollback boot. The previous workload can
+continue before that activation.
+
+The two uncompressed test image archives each take 40,601,600 bytes with the
+current inputs. The compressed workload layers are under 1 KiB each. Budget
+for the full retained image history and containerd storage independently. The
+driver exercises a cached workload during registry failure and cold reimport
+of a removed workload image. Its static hostPath PVC checks data continuity
+on one disk only. It does not qualify CSI, off-host recovery or cluster-state
+rollback.
 
 ## Activation and recovery contract
 
