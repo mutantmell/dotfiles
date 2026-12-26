@@ -12,7 +12,7 @@
     builtins.seq drv.drvPath (pkgs.writeText name "ok\n");
 in {
   # Keep opt-in VM tests out of the parallel check runner.
-  packages = lib.optionalAttrs isX86_64Linux (import ./tests/optional.nix {
+  packages = lib.optionalAttrs isX86_64Linux (import ./tests/x86_64.nix {
     inherit pkgs nixosConfigurations;
   });
 
