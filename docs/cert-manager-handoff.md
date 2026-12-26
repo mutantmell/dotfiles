@@ -134,7 +134,22 @@ reviewed pins. Repeat the consumer test, issuance and renewal. Verify
 the hold, no competing jobs, identities, Git recovery and Helm history
 again after reboot. Admission can temporarily reject HelmRelease writes
 while the API server discovers the HelmChart CRD. Wait for fresh successful
-reconciliation. Never bypass a denial. Record operator acceptance before resuming writes.
+reconciliation. Never bypass a denial. Confirm a server dry-run suspend succeeds while
+changing the chart reference or installer fails specifically with the
+`adopt-cert-manager` policy. Require both access checks to report `no`.
+
+```sh
+k3s kubectl -n flux-cert-manager patch helmrelease cert-manager --dry-run=server \
+  --type merge -p '{"spec":{"suspend":true}}'
+k3s kubectl -n flux-cert-manager patch helmrelease cert-manager --dry-run=server \
+  --type merge -p '{"spec":{"serviceAccountName":"default"}}'
+k3s kubectl -n flux-cert-manager auth can-i create helmreleases.helm.toolkit.fluxcd.io \
+  --as=system:serviceaccount:flux-system:nixos
+k3s kubectl -n cert-manager auth can-i get secrets \
+  --as=system:serviceaccount:flux-system:publish-cert-manager
+```
+
+Record operator acceptance before resuming writes.
 
 ## Recovery
 
@@ -144,9 +159,15 @@ from automatic rollback, boot selections and normal operations. Keep
 pre-handoff inputs offline for coordinated disaster recovery only.
 Rollback to a compatible Flux-owned selection retains the hold. Select
 only compatible schemas and persistent data. Budget ten Helm history
-entries including failed attempts. For a chart update use a new versioned
-OCIRepository name, review pins, admission and grants together, and retain
-old bytes for rollback. Audit old sources separately because pruning is off.
+entries including failed attempts. Before changing chart versions, prepare an
+intermediate generation with both reviewed names allowed by the
+`adopt-cert-manager` policy and all required scoped grants. Keep the old
+release selected until you verify admission. Retain that compatible
+generation as the rollback target. In the next generation select the new
+versioned OCIRepository name and its image pins. Rehearse the reverse
+selection while both names remain allowed. Preserve old bytes and both
+names throughout the rollback window. Audit old sources separately
+because pruning is off.
 
 Stop on overlap, failed history, unexpected UID/key drift or failed probes.
 Keep the old chart held. Freeze writes. Suspend publishing first, then

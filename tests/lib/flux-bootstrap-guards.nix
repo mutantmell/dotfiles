@@ -118,7 +118,7 @@ in
       nativeBuildInputs = [(pkgs.python3.withPackages (p: [p.pyyaml]))];
     } ''
       # The pilot has no remote bases, substitutions or child sources.
-      python - "${../.. + "/${root.path}"}" <<'PY'
+      python - "${../.. + "/${root.path}"}" "${adopted.manifests.cert-manager-hold.source}" <<'PY'
       import pathlib, re, sys, yaml
       path = pathlib.Path(sys.argv[1])
       assert yaml.safe_load((path / "kustomization.yaml").read_text()) == {
@@ -145,6 +145,11 @@ in
       assert set(chart["spec"]["ref"]) == {"digest"}
       hr = load("release.yaml")["spec"]
       assert hr["chartRef"] == {"kind": "OCIRepository", "name": chart["metadata"]["name"]}
+      policies = yaml.safe_load_all(pathlib.Path(sys.argv[2]).read_text())
+      guard = next(o["spec"] for o in policies
+                   if o["kind"] == "ValidatingAdmissionPolicy" and o["metadata"]["name"] == "adopt-cert-manager")
+      assert any("object.spec.chartRef.name" in rule["expression"] and
+                 repr(hr["chartRef"]["name"]) in rule["expression"] for rule in guard["validations"])
       assert hr["releaseName"] == hr["targetNamespace"] == hr["storageNamespace"] == "cert-manager"
       assert hr["serviceAccountName"] == "installer" and hr["values"]["crds"]["enabled"]
       assert hr["upgrade"]["remediation"] == {"retries": 0, "remediateLastFailure": False}
