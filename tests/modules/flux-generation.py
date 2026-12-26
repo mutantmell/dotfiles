@@ -6,7 +6,7 @@ from datetime import timedelta
 
 k = "k3s kubectl "
 flux = k + "-n flux-system "
-root = "kustomization.kustomize.toolkit.fluxcd.io/root"
+root = "kustomization.kustomize.toolkit.fluxcd.io/nixos"
 profile = "/nix/var/nix/profiles/system"
 limit = timedelta(minutes=6)
 
@@ -27,74 +27,42 @@ def read(path: str) -> str:
     return machine.succeed("cat " + path).strip()
 
 
-def stage(path: str = "/etc/proof", reader: str = "cat") -> tuple[str, str, str]:
-    # Anchor verification to the selected generation even for a damaged copy.
-    trusted = machine.succeed("readlink -f /etc/proof").strip()
-    if path == "/etc/proof":
-        path = trusted
-    status, output = machine.execute(f"cd {path} && sha256sum -c {trusted}/checksums")
-    if status:
-        raise ValueError("checksum: " + output)
-    status, output = machine.execute(f"{reader} {path}/image.tar | k3s ctr images import -")
-    if status:
-        raise ValueError("import: " + output)
-    digest = read(path + "/digest")
+source = "gitrepository/nixos"
+
+
+def publish(version: str) -> None:
+    machine.succeed(f"ln -sfn /etc/remotes/{version} /run/published", "systemctl start nginx")
+    url = "https://10.42.0.1/proof.git/info/refs?service=git-"
+    curl = "curl -fsS --cacert /run/secrets/git/ca.crt "
+    machine.fail(curl + url + "upload-pack", curl + "-u reader:fixture " + url + "receive-pack")
+    machine.succeed(curl + "-u reader:fixture " + url + f"upload-pack | grep -a {read('/etc/remotes/' + version + '/revision')}")
+
+
+def import_image(path: str) -> str:
     ref = read(path + "/ref")
     tag = "localhost/proof:" + read(path + "/version")
-    source = "proof-" + digest[7:27]
     machine.succeed(
-        f"test \"$(k3s ctr images ls | awk '$1 == \"{tag}\" {{print $3}}')\" = {ref.split('@')[1]}",
+        f"cd {path} && sha256sum -c checksums && k3s ctr images import image.tar",
+        f"""test "$(k3s ctr images ls | awk '$1 == "{tag}" {{print $3}}')" = "{ref.split('@')[1]}" """,
         f"k3s ctr images tag --force {tag} {ref}",
         f"k3s crictl inspecti {ref} >/dev/null",
-        f"cp -r {path}/{{blobs,manifests}} /var/lib/registry/",
     )
-    stamp = str(time.time_ns())
-    machine.succeed(flux + f"""apply --server-side --field-manager=nixos -f - <<'YAML'
-apiVersion: source.toolkit.fluxcd.io/v1
-kind: OCIRepository
-metadata:
-  name: {source}
-  annotations:
-    reconcile.fluxcd.io/requestedAt: "{stamp}"
-spec:
-  interval: 1m
-  url: oci://10.42.0.1:5000/proof
-  insecure: true
-  ref:
-    digest: {digest}
-YAML""")
-    return digest, ref, stamp
+    return ref
 
 
-def select(staged: tuple[str, str, str]) -> tuple[str, str]:
-    digest, ref, stamp = staged
-    source = "proof-" + digest[7:27]
+def observed(commit: str, available: bool) -> None:
+    condition = "True" if available else "False"
+    artifact = f'(.status.artifact.revision // "" | endswith("{commit}")) and ' if available else ""
     machine.wait_until_succeeds(
-        flux + f"get ocirepository/{source} -o json | jq -e '"
-        f'.status.lastHandledReconcileAt == "{stamp}" and '
-        f'(.status.artifact.revision // "" | endswith("{digest}")) and '
-        'any(.status.conditions[]; .type == "Ready" and .status == "True")\'',
-        timeout=timedelta(seconds=60),
+        flux + f"get {source} -o json | jq -e '"
+        f'.metadata.generation as $gen | .spec.ref.commit == "{commit}" and ' + artifact +
+        f'any(.status.conditions[]; .type == "Ready" and .status == "{condition}" and .observedGeneration == $gen)' + "'",
+        timeout=limit,
     )
-    # Single write to change the selection. No mutable image map.
-    machine.succeed(flux + f"""apply --server-side --field-manager=nixos -f - <<'YAML'
-apiVersion: kustomize.toolkit.fluxcd.io/v1
-kind: Kustomization
-metadata:
-  name: root
-spec:
-  interval: 10s
-  prune: true
-  wait: true
-  sourceRef:
-    kind: OCIRepository
-    name: {source}
-YAML""")
-    return digest, ref
 
 
-def check(pair: tuple[str, str]) -> list[str]:
-    digest, ref = pair
+def check(digest: str, ref: str) -> list[str]:
+    observed(digest, True)
     machine.wait_until_succeeds(
         flux + f"get {root} -o json | jq -e '"
         f'(.status.lastAppliedRevision // "" | endswith("{digest}")) and '
@@ -102,7 +70,7 @@ def check(pair: tuple[str, str]) -> list[str]:
         timeout=limit,
     )
     state = json.loads(machine.succeed(flux + f"get {root} -o json"))
-    assert state["spec"]["sourceRef"]["name"] == "proof-" + digest[7:27], state
+    assert state["spec"]["sourceRef"]["name"] == "nixos", state
     assert [item["id"] for item in state["status"]["inventory"]["entries"]] == [
         "default_proof_apps_Deployment"
     ], state
@@ -141,21 +109,6 @@ def restart() -> None:
         k + f"get node machine -o json | jq -e '.status.nodeInfo.bootID == \"{boot}\"'",
         timeout=limit,
     )
-    machine.wait_until_succeeds(k + "exec deploy/proof -- cat /version", timeout=limit)
-    wait_for_request(request_reconcile())
-
-
-def request_reconcile() -> str:
-    stamp = str(time.time_ns())
-    machine.succeed(flux + f"annotate --overwrite {root} reconcile.fluxcd.io/requestedAt={stamp}")
-    return stamp
-
-
-def wait_for_request(stamp: str) -> None:
-    machine.wait_until_succeeds(
-        flux + f"get {root} -o json | jq -e '.status.lastHandledReconcileAt == \"{stamp}\"'",
-        timeout=limit,
-    )
 
 
 machine.start()
@@ -179,89 +132,80 @@ spec:
   accessModes: [ReadWriteOnce]
   resources: {requests: {storage: 1Mi}}
 YAML""")
-    with subtest("A from a fresh bootstrap"):
-        a = select(stage())
-        assert check(a) == ["a"]
-        machine.fail(
-            "curl -fsS -X PUT http://127.0.0.1:5000/v2/proof/manifests/main",
-            "curl -fsS http://127.0.0.1:5000/v2/proof/manifests/main",
-        )
+    a = read("/etc/remotes/a/revision")
+    b = read("/etc/remotes/b/revision")
+    first = machine.succeed("readlink -f /run/current-system").strip()
+    second = first + "/specialisation/b"
+    with subtest("Cold bootstrap without Git and automatic recovery"):
+        machine.wait_for_unit("multi-user.target")
+        machine.fail("systemctl is-active nginx")
+        observed(a, False)
+        machine.fail(k + "get deploy/proof")
+        image_a = import_image("/etc/proof")
+        publish("a")
+        assert check(a, image_a) == ["a"]
         claim = uid()
-        first = machine.succeed("readlink -f /run/current-system").strip()
-        machine.succeed(f"test {first} -ef {profile}")
-    with subtest("Suspend, inject drift and resume"):
+    with subtest("Advancing main cannot promote B. Suspension preserves drift"):
+        publish("b")
         patch = flux + f"patch {root} --type=merge -p "
         machine.succeed(
             patch + """'{"spec":{"suspend":true}}'""",
             k + "scale deploy/proof --replicas=0",
             k + "wait --for=delete pods -l app=proof --timeout=30s",
         )
-        request_reconcile()
-        # Allow a requested reconciliation and a full 10s interval plus jitter.
-        time.sleep(15)
+        time.sleep(75)
+        observed(a, True)
         machine.succeed(
             k + "get deployment/proof -o json | jq -e '.spec.replicas == 0'",
             patch + """'{"spec":{"suspend":false}}'""",
         )
-        wait_for_request(request_reconcile())
-        assert check(a)[-1] == "a"
-    with subtest("Switch the system profile without promoting an incomplete selection"):
+        assert set(check(a, image_a)) == {"a"}
+    with subtest("An incomplete local import does not qualify B"):
+        candidate = second + "/etc/proof"
+        machine.fail(f"head -c 4096 {candidate}/image.tar | k3s ctr images import -")
+        machine.fail("k3s crictl inspecti " + read(candidate + "/ref"))
+        image_b = import_image(candidate)
+        assert image_b != image_a
+        assert set(check(a, image_a)) == {"a"}
+    with subtest("Switch during outage, then restore a Git remote missing the selected commit"):
         machine.succeed(
-            f"nix-env -p {profile} --set $(readlink -f {first}/specialisation/b)",
+            "systemctl stop nginx",
+            f"nix-env -p {profile} --set $(readlink -f {second})",
             f"{profile}/bin/switch-to-configuration switch",
-            "test $(cat /etc/proof/version) = b",
         )
-        ready()
-        def reject(reason: str, reader: str = "cat") -> None:
-            try:
-                stage("/tmp/candidate", reader)
-            except ValueError as error:
-                assert str(error).startswith(reason + ":"), error
-                print("Rejected", error)
-            else:
-                raise AssertionError(f"Expected {reason} failure")
-            machine.fail("k3s crictl inspecti $(cat /etc/proof/ref)")
-            assert set(check(a)) == {"a"}
-
-        machine.succeed("cp -rL /etc/proof /tmp/candidate", "rm /tmp/candidate/ref")
-        reject("checksum")
-        machine.succeed(f"cp {first}/etc/proof/ref /tmp/candidate/ref")
-        reject("checksum")
-        machine.succeed("cp -f /etc/proof/ref /tmp/candidate/ref")
-        reject("import", "head -c 4096")
-    with subtest("Stage B with an unavailable source, leave A in place"):
-        machine.succeed("systemctl stop proof-registry")
-        candidate = stage()
-        assert a[0] != candidate[0] and a[1] != candidate[1]
+        observed(b, False)
+        publish("a")
+        # Require a fresh failed fetch against the online A-only server.
+        machine.succeed(flux + f"annotate --overwrite {source} reconcile.fluxcd.io/requestedAt=missing-b")
         machine.wait_until_succeeds(
-            flux + f"get ocirepository/proof-{candidate[0][7:27]} -o json | jq -e '"
-            'any(.status.conditions[]; .type == "Ready" and .status == "False")' + "'",
-            timeout=timedelta(seconds=60),
+            flux + f"get {source} -o json | jq -e '.status.lastHandledReconcileAt == \"missing-b\"'",
+            timeout=limit,
         )
-        assert set(check(a)) == {"a"}
-        machine.succeed("systemctl start proof-registry")
-    with subtest("Retry B and boot it from disk"):
-        b = select(stage())
-        assert b == candidate[:2]
-        assert check(b)[-1] == "b"
+        observed(b, False)
+        machine.succeed(k + "exec deploy/proof -- cat /version | grep -Fx a")
+        publish("b")
+        assert check(b, image_b)[-1] == "b"
+    with subtest("Boot B, recover from delayed Git startup"):
         restart()
-        assert read("/etc/proof/version") == "b"
-        assert check(b)[-1] == "b"
+        observed(b, False)
+        publish("b")
+        assert check(b, image_b)[-1] == "b"
         assert uid() == claim
-    with subtest("Remove A's image references and stage the rollback for boot"):
+    with subtest("Boot retained A with main still at B, restore A image and Git"):
         machine.succeed(
-            f"k3s ctr images rm localhost/proof:a {a[1]}",
+            f"k3s ctr images rm localhost/proof:a {image_a}",
             f"nix-env -p {profile} --rollback",
             f"test {profile} -ef {first}",
             f"{profile}/bin/switch-to-configuration boot",
         )
-        machine.fail(f"k3s crictl inspecti {a[1]}")
-        assert read("/etc/proof/version") == "b"
+        machine.fail(f"k3s crictl inspecti {image_a}")
         restart()
         machine.succeed(f"test /run/current-system -ef {first}")
-        assert select(stage()) == a
-        history = check(a)
+        observed(a, False)
+        assert import_image("/etc/proof") == image_a
+        publish("b")
+        history = check(a, image_a)
         assert history[0] == history[-1] == "a" and "b" in history
         assert uid() == claim
 finally:
-    print(machine.execute(k + "get pods -A; " + flux + "get ocirepositories,kustomizations; journalctl -u proof-registry | tail -20; " + k + "get events -A | tail -20"))
+    print(machine.execute(k + "get pods -A; " + flux + "get gitrepositories,kustomizations -o yaml; journalctl -u nginx -u fcgiwrap-git -u k3s | tail -40"))

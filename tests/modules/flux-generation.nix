@@ -1,10 +1,41 @@
 {pkgs}: let
-  inherit (import ../lib/flux-images.nix {inherit pkgs;}) fixtures;
-  selection = version: import ./flux-selection.nix {inherit pkgs version;};
+  inherit (pkgs) lib;
+  image = version: import ./flux-selection.nix {inherit pkgs version;};
+  # Expose main at two points in its history using immutable snapshots.
+  remote = pkgs.runCommand "flux-proof-git" {nativeBuildInputs = [pkgs.gitMinimal];} ''
+    export HOME=$TMPDIR GIT_AUTHOR_DATE='2001-01-01T00:00:00Z'
+    export GIT_COMMITTER_DATE=$GIT_AUTHOR_DATE
+    git init -b main
+    git config http.receivepack false
+    git config user.name Test
+    git config user.email test@example.org
+    mkdir -p clusters/test
+    ${lib.concatMapStrings (v: ''
+      cp -f ${image v}/deployment.yaml clusters/test/
+      git add clusters
+      git commit -m ${v}
+      mkdir -p "$out/${v}"
+      git rev-parse HEAD >"$out/${v}/revision"
+      cp -r .git "$out/${v}/proof.git"
+    '') ["a" "b"]}
+  '';
+  revision = v: builtins.hashString "sha1" v;
 in
   pkgs.testers.runNixOSTest {
     name = "flux-generation";
-    nodes.machine = {lib, ...}: {
+    nodes.machine = {
+      config,
+      lib,
+      ...
+    }: let
+      version =
+        if config.services.flux-git.revision == revision "a"
+        then "a"
+        else "b";
+      # Commits contain build-derived digests. Substitute the test SHA at
+      # build time to avoid import-from-derivation during evaluation.
+      template = pkgs.writeText "roots.yaml" (lib.concatMapStringsSep "\n---\n" builtins.toJSON config.services.k3s.manifests.flux-root.content);
+    in {
       imports = [
         ../lib/test-minimal-base.nix
         (import ../../hosts/erebonia/k3s/flux.nix {inherit pkgs;})
@@ -25,20 +56,66 @@ in
         enable = true;
         package = pkgs.mmell.k3s;
         disable = ["traefik" "servicelb" "metrics-server" "local-storage"];
-        images = [pkgs.mmell.k3s.airgap-images] ++ fixtures;
+        manifests.flux-root.source = lib.mkForce (pkgs.runCommand "roots.yaml" {} ''
+          substitute ${template} "$out" --replace-fail ${revision version} "$(cat ${remote}/${version}/revision)"
+        '');
       };
+      services.flux-git = {
+        enable = true;
+        revision = lib.mkDefault (revision "a");
+        url = "https://10.42.0.1/proof.git";
+        path = "./clusters/test";
+        credentialsFile = "/run/secrets/git";
+        caFile = "/run/secrets/git/ca.crt";
+        targetNamespace = "default";
+      };
+      specialisation.b.configuration.services.flux-git.revision = revision "b";
       environment.systemPackages = [pkgs.jq];
-      environment.etc."proof".source = lib.mkDefault (selection "a");
-      systemd.services.proof-registry = {
-        wantedBy = ["multi-user.target"];
-        serviceConfig = {
-          StateDirectory = "registry";
-          WorkingDirectory = "/var/lib/registry";
-          DynamicUser = true;
-          ExecStart = "${pkgs.python3}/bin/python ${./flux-registry.py}";
+      environment.etc."proof".source = image version;
+      environment.etc."remotes".source = remote;
+      system.activationScripts.gitFixture.deps = ["users"];
+      system.activationScripts.gitFixture.text = ''
+        if [ ! -e /run/secrets/git/ca.crt ]; then
+          mkdir -p /run/secrets/git
+          (
+            cd /run/secrets/git
+            printf reader >username
+            printf fixture >password
+            ${pkgs.openssl}/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
+              -keyout server.key -out ca.crt -subj /CN=proof -addext subjectAltName=IP:10.42.0.1
+            chown nginx:nginx server.key
+          )
+        fi
+      '';
+      # The driver controls Git availability independently of system startup.
+      services.fcgiwrap.instances.git.socket = {
+        user = "nginx";
+        group = "nginx";
+      };
+      systemd.services.nginx.wantedBy = lib.mkForce [];
+      services.nginx = {
+        enable = true;
+        virtualHosts.proof = {
+          onlySSL = true;
+          sslCertificate = "/run/secrets/git/ca.crt";
+          sslCertificateKey = "/run/secrets/git/server.key";
+          basicAuth.reader = "fixture";
+          locations."/".extraConfig = ''
+            include ${pkgs.nginx}/conf/fastcgi_params;
+            fastcgi_param SCRIPT_FILENAME ${pkgs.gitMinimal}/libexec/git-core/git-http-backend;
+            fastcgi_param GIT_PROJECT_ROOT /run/published;
+            fastcgi_param GIT_HTTP_EXPORT_ALL 1;
+            # fcgiwrap reads these two root-owned, immutable Git directories.
+            fastcgi_param GIT_CONFIG_COUNT 2;
+            fastcgi_param GIT_CONFIG_KEY_0 safe.directory;
+            fastcgi_param GIT_CONFIG_VALUE_0 ${remote}/a/proof.git;
+            fastcgi_param GIT_CONFIG_KEY_1 safe.directory;
+            fastcgi_param GIT_CONFIG_VALUE_1 ${remote}/b/proof.git;
+            fastcgi_param PATH_INFO $uri;
+            fastcgi_pass unix:/run/fcgiwrap-git.sock;
+          '';
         };
       };
-      specialisation.b.configuration.environment.etc."proof".source = selection "b";
     };
     testScript = builtins.readFile ./flux-generation.py;
   }

@@ -17,6 +17,35 @@
     charts = builtins.attrNames system.config.services.k3s.autoDeployCharts;
     failures = map (a: a.message) (lib.filter (a: !a.assertion) system.config.assertions);
   };
+  # Production uses the flake revision. Exercise that binding independently
+  # of the disposable Git remote's build-time commit substitution.
+  git = self: let
+    cfg =
+      (import (pkgs.path + "/nixos") {
+        system = "x86_64-linux";
+        configuration = {
+          imports = [(import ../../hosts/erebonia/k3s/flux.nix {inherit pkgs self;})];
+          system.stateVersion = "26.05";
+          boot.isContainer = true;
+          services.k3s = {
+            enable = true;
+            package = pkgs.mmell.k3s;
+          };
+          services.flux-git = {
+            enable = true;
+            targetNamespace = "apps";
+          };
+        };
+      }).config;
+  in {
+    valid = lib.all (a: a.assertion) cfg.assertions;
+    resource = kind: lib.findSingle (item: item.kind == kind) null null cfg.services.k3s.manifests.flux-root.content;
+  };
+  rev = builtins.hashString "sha1" "git-test";
+  clean = git {inherit rev;};
+  source = (clean.resource "GitRepository").spec;
+  root = (clean.resource "Kustomization").spec;
+  role = clean.resource "Role";
   bare = evaluate ../../modules/flux-bootstrap {};
   enabled = evaluate bootstrapModule;
   server = enabled {enable = true;};
@@ -26,6 +55,19 @@
     systemPolicy = "system-policy.json";
   };
 in
+  assert clean.valid && source.ref == {commit = rev;};
+  assert source.url == "https://forgejo.internal/mutantmell-net/dotfiles.git";
+  assert root.path == "./kubernetes/clusters/erebonia" && root.serviceAccountName == "nixos" && root.targetNamespace == "apps";
+  assert role.metadata.namespace == root.targetNamespace;
+  assert map (rule: rule.resources) role.rules == [["deployments"] ["replicasets"] ["pods"]];
+  assert lib.all (rule: rule.verbs == ["get" "list" "watch"]) (builtins.tail role.rules);
+  assert !(git {}).valid
+  && !(git {rev = "main";}).valid
+  && !(git {rev = "0000000000000000000000000000000000000000";}).valid
+  && !(git {
+    inherit rev;
+    dirtyRev = "${rev}-dirty";
+  }).valid;
   assert bare.failures == [] && bare.charts == [];
   assert server.failures == [] && server.charts == ["flux-operator"];
   assert (enabled {}).failures == serverRequired;

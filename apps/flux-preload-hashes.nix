@@ -3,7 +3,7 @@
   pkgs,
   systemPolicy ? "/etc/containers/policy.json",
 }: let
-  inherit (import ../tests/lib/flux-images.nix {inherit pkgs;}) images fetchPreload defaultPolicy;
+  inherit (import ../kubernetes/flux-images.nix {inherit pkgs;}) images fetchPreload defaultPolicy;
   refresh = name: image: ''
     out="$tmp/${name}"
     ${fetchPreload image}

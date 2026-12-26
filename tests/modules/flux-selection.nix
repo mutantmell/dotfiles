@@ -1,4 +1,4 @@
-# A small, closed set of registry responses for the disposable node.
+# Produce an image and matching manifest for one disposable Git commit.
 {
   pkgs,
   version,
@@ -10,8 +10,8 @@
     contents = [pkgs.busybox (pkgs.writeTextDir "version" version)];
   };
 in
-  pkgs.runCommand "selection-${version}" {
-    nativeBuildInputs = [pkgs.python3 pkgs.jq];
+  pkgs.runCommand "flux-fixture-${version}" {
+    nativeBuildInputs = [pkgs.python3];
   } ''
     set -euo pipefail
     mkdir "$out"
@@ -57,20 +57,5 @@ in
                 claimName: proof
     YAML
     if grep -F '$'{ deployment.yaml; then exit 1; fi
-    tar --mtime=@1 --owner=0 --group=0 -czf layer deployment.yaml
-    printf '{}' >config
-    digest() { echo "sha256:$(sha256sum "$1" | cut -d' ' -f1)"; }
-    descriptor() {
-      jq -cn --arg t "$2" --arg d "$(digest "$1")" --argjson s "$(stat -c %s "$1")" \
-        '{mediaType:$t, digest:$d, size:$s}'
-    }
-    jq -cn --argjson c "$(descriptor config application/vnd.cncf.flux.config.v1+json)" \
-      --argjson l "$(descriptor layer application/vnd.cncf.flux.content.v1.tar+gzip)" \
-      '{schemaVersion:2,mediaType:"application/vnd.oci.image.manifest.v1+json",config:$c,layers:[$l]}' >manifest
-    digest manifest >digest
-    mkdir blobs manifests
-    cp manifest "manifests/$(cat digest)"
-    for f in config layer; do cp "$f" "blobs/$(digest "$f")"; done
-    rm -r meta manifest config layer deployment.yaml
-    sha256sum blobs/* manifests/* image.tar ref digest version >checksums
+    sha256sum image.tar ref >checksums
   ''

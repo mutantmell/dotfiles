@@ -1,10 +1,11 @@
 # Deployment from a NixOS generation
 
-The operator selected this model for single-host Kubernetes clusters on 2026-12-26.
 Erebonia runs the [NixOS-managed Flux Operator bootstrap](cluster-ownership.md).
-Generation-based workload delivery and the independent Calvard cluster still
-require implementation and live acceptance. Existing deployment and recovery
-procedures remain in effect.
+The [Git root](../../modules/flux-git/default.nix) is opt-in. Only the
+disposable VM enables it. [Erebonia integration](https://forgejo.internal/mutantmell-net/dotfiles/issues/366),
+[Calvard bootstrap](https://forgejo.internal/mutantmell-net/dotfiles/issues/256)
+and individual [workload transfers](https://forgejo.internal/mutantmell-net/dotfiles/issues/207)
+still need separate qualification. Existing host owners stay in place.
 
 ## Deployment authority
 
@@ -20,94 +21,123 @@ PRs and keep publication, signing and promotion credentials out of PR execution.
 A merge alone must leave the active cluster selection unchanged. A change to a
 shared module can still affect an enrolled guest at its next poll.
 
-## What a generation must select
+## Selecting a commit
 
-For each cluster, retain a coherent set of inputs reachable from the NixOS
-system closure. Include the k3s runtime, bootstrap chart and Flux distribution,
-the precise workload source identity, verified chart and image references and
-the local artifacts needed to repeat activation. Keep recovery generations
-rooted and size retention for their image archives. Build-time references alone
-do not guarantee retention. Keep private keys and decrypted secrets out of the
-store, workload bundles and CI.
+The [Erebonia configuration](../../hosts/erebonia/k3s/flux.nix) takes the
+full dotfiles `self.rev` from the flake that builds the system. Once enabled,
+NixOS supplies a k3s manifest with a GitRepository and Kustomization, both
+named `nixos` in `flux-system`. The source selects only `spec.ref.commit`.
+The root points to `./kubernetes/clusters/erebonia` at that commit. Use a
+distinct path and credentials on Calvard. Leave FluxInstance sync unset.
+Keep the roots, bootstrap, source credentials and authorization outside the
+pruning inventory they enable. k3s installs the manifest as Flux CRDs become
+available. Flux polls independently of host activation.
 
-NixOS owns the bootstrap, root source, root Kustomization and any host-supplied
-image map. Keep them outside the inventory they enable. Flux owns only resources
-that have completed a [single-owner handoff](cluster-ownership.md#three-tiers-of-ownership).
-Keep host deployment and repair usable when Flux or k3s is unavailable.
+Build releases from a clean published commit reachable on the internal
+Forgejo remote. The enabled configuration rejects missing, dirty and malformed
+revisions. Pure evaluation cannot establish publication or continued access.
+Check both on the release builder. For example, before building Erebonia
+from the current reviewed checkout, run these checks.
 
-The [source trial](https://forgejo.internal/mutantmell-net/dotfiles/issues/365)
-compares an exact Git commit with locally delivered immutable manifests.
-A Git source needs a reachable revision matching the actual build inputs,
-a cluster-specific path and read-only access. Reject an ambiguous or dirty
-selection. Never silently substitute the tip of a branch. A local bundle needs
-a verified digest, retention and a recovery path for its serving mechanism.
-Document which inputs still require network access on a cold start.
+```sh
+set -eu
+test -z "$(git status --porcelain)"
+rev=$(git rev-parse HEAD)
+test "$(nix flake metadata --json | jq -r .revision)" = "$rev"
+git fetch https://forgejo.internal/mutantmell-net/dotfiles.git refs/heads/main
+git merge-base --is-ancestor "$rev" FETCH_HEAD
+git cat-file -e "$rev:kubernetes/clusters/erebonia"
+```
 
-## Disposable single-host source trial
+The path check applies once a workload directory exists. Keep the commit
+reachable for every supported rollback generation, even after a history
+rewrite or repository restore. A Nix GC root retains the SHA and bootstrap
+artifacts. Forgejo must retain Git history. A missing commit must leave the source
+degraded. Never substitute a branch tip. Unrelated dotfiles changes can
+advance the selected SHA on the next host rebuild.
+
+## Prerequisites for enabling a root
+
+- Provision a repository-scoped read-only HTTPS account. On Erebonia the
+  credential service reads `username` and `password` files without trailing
+  newlines from `/run/secrets/flux-git` and supplies the internal CA. Deliver
+  these files at runtime through sops-nix. Never put plaintext credentials
+  in Git, CI, the store or generated resources. On rotation, restart
+  `flux-git-credentials.service` to update the `nixos-git` Secret.
+- Prepare an isolated workload namespace with appropriate admission and
+  runtime restrictions. Set `services.flux-git.targetNamespace` and enable
+  `services.flux-git.enable` only after reviewing its inventory. The
+  `flux-system:nixos` service account can manage Deployments and inspect
+  ReplicaSets and Pods for health in that namespace. Deployments allow
+  running code and mounting namespace resources.
+  Keep sensitive Secrets and privileged accounts out of reach. Future
+  resource types need a separate least-privilege ownership review.
+- Pin every workload image by approved digest. Verify image availability
+  before selecting a commit. Keep host-built images and their consumers
+  under the current owner until their exact runtime references and recovery
+  are qualified. Pin charts and any future child sources independently.
+  Reject unresolved substitutions. A Git pin alone cannot constrain mutable
+  dependencies or guarantee image availability.
+
+## Reconciliation and recovery
+
+NixOS must start the core without Forgejo on every cluster. Retain k3s,
+the air-gap archive, Operator chart, Operator and controller images, local
+trust and recoverable runtime credentials independently of Git. Keep Forgejo
+and its storage, DNS, identity and networking available through core host
+services independently of Flux. Keep host repair available without k3s.
+These bootstrap measures do not establish WAN independence for other add-ons.
+
+During a slow Calvard boot, allow Forgejo to start after Flux. The Git source
+can report a fetch failure while the host and controllers are healthy. Cached
+workloads can keep running. On a cold start Flux may have no artifact at all.
+When Forgejo returns, expect automatic convergence without a host switch,
+manual reconcile or service restart. Use the following commands to inspect the enabled root.
+
+```sh
+systemctl status k3s flux-git-credentials
+k3s kubectl -n flux-system get fluxinstance,gitrepository,kustomization
+k3s kubectl -n flux-system get gitrepository/nixos -o yaml
+k3s kubectl -n flux-system get kustomization/nixos -o yaml
+```
+
+Compare the selected SHA with `spec.ref.commit`, `status.artifact.revision`
+and `status.lastAppliedRevision`. Check current Ready conditions, inventory,
+rollout and Pod image IDs. If stale, inspect the k3s AddOn, namespace, CRDs,
+credential service, CA chain, read access and commit retention. Repair the
+failed dependency and observe the next retry. Keep private values out of logs.
+
+For maintenance, suspend the Kustomization before changing desired state.
+If the source must also pause, suspend it second. The host may still update
+the selected commit. Before resuming workloads, confirm the intended
+generation, source revision, image availability and prune scope. Resume the
+source first if needed and wait for its artifact to match. Select a retained
+generation to restore the old pin. Persisted workloads may run before Flux
+converges.
+
+Rolling back to a generation predating the Git root requires a separate
+handoff. Disabling a NixOS module can leave a manifest symlink or applied
+resources behind. Suspend reconciliation, inspect the live inventory and
+`/var/lib/rancher/k3s/server/manifests/flux-root.yaml` and agree on each
+workload’s owner before cleanup. Deleting a pruning Kustomization can
+delete its workloads.
+
+## Disposable Git proof
 
 Run `nix build -L --no-link .#flux-generation` on x86_64 Linux with KVM.
-The [VM](../../tests/modules/flux-generation.nix) uses the pinned Erebonia bootstrap,
-the k3s airgap archive and the [controller fixtures](../../tests/lib/flux-images.nix).
-This is an opt-in experiment with a real GRUB disk. The
-[test driver](../../tests/modules/flux-generation.py) plays the host operator
-during activation. Production hosts do not run this code.
+The [VM](../../tests/modules/flux-generation.nix) boots a GRUB disk and
+uses the [shared bootstrap archives](../../kubernetes/flux-images.nix).
+It serves two local Git commits over authenticated HTTPS. Their manifests
+contain build-derived image digests, so the VM substitutes the fixture SHAs
+at build time. The [evaluation check](../../tests/lib/flux-bootstrap-guards.nix)
+separately exercises the production `self.rev` binding.
 
-| Candidate                                     | Integrity and checkout behavior                                                                                                                                                                 | Outages, retention and repair                                                                                                                                                                   |
-| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Per-cluster GitRepository                     | Require a clean, reachable commit matching the build and a cluster path. Grant read access only. Rendering local image digests requires an additional binding to that commit.                   | Small host footprint. Preserve old commits and read credentials. A cold controller needs the Git server, DNS and trust chain or a mirror.                                                       |
-| Locally served OCIRepository (exercised here) | Hash the rendered manifest containing the runtime image digest. A dirty build produces its own bytes and cannot silently select a branch tip. A digest identifies bytes, not who reviewed them. | Keep both archives in the closure and expose the manifest blobs read-only. Rebuild the serving directory from retained store paths after loss. A fresh source fetch requires the local service. |
-| Local GitRepository                           | A read-only local Git server can expose a synthetic commit over a supported Git transport. Retain the generated tree and commit identity, independent of the checkout's branch.                 | Also needs a serving process, repository initialization and retention. It buys little here over serving immutable blobs directly.                                                               |
-
-The OCI experiment uses a [minimal HTTP responder](../../tests/modules/flux-registry.py)
-inside the disposable network. It accepts only reads by digest. Do not deploy
-this server or generalize its cleartext transport and fixed CNI address to hosts.
-There is no Git branch, CI publisher, registry push permission or mutable image
-substitution in this path. The source choice for live use still needs operator
-review. None of these options removes the need to verify and retain image bytes.
-
-A and B are NixOS toplevels sharing the bootstrap. B is built as a specialisation
-and installed as a separate system profile generation. Each
-[selection](../../tests/modules/flux-selection.nix) supplies its own image archive,
-reference, manifest and OCI digest. The pod checks an image-specific marker
-against a literal in the corresponding manifest before writing to a test PVC.
-The host verifies the import, stages a digest-specific source and waits for a
-fresh reconciliation before repointing the root Kustomization. Only the
-Deployment belongs to its inventory. This single-object change does not make
-multi-object rollouts transactional.
-
-The driver stops QEMU after syncing the disk, then boots through GRUB.
-An API server can report persisted Ready conditions before kubelet reconnects.
-Require the current node boot ID, successful pod execution and an acknowledged
-fresh Flux reconciliation before accepting a restart. The driver manually
-activates the generation after a rollback boot. The previous workload can
-continue before that activation.
-
-The two uncompressed test image archives each take 40,601,600 bytes with the
-current inputs. The compressed workload layers are under 1 KiB each. Budget
-for the full retained image history and containerd storage independently. The
-driver keeps A running during a registry outage, then later removes A's image
-references, verifies that CRI cannot resolve A and reimports it on rollback.
-Image layers and snapshots may still be cached. The static hostPath PVC checks
-data continuity on one disk only. It does not qualify CSI, off-host recovery
-or cluster-state rollback.
-
-## Activation and recovery contract
-
-1. Build the selected manifests and derive local image digests from the bytes
-   to be imported. Pin upstream artifacts explicitly. Verify the artifacts
-   available to the runtime before exposing new references.
-2. Coordinate the source and image references as one selection. Independent
-   updates to a source and a mutable ConfigMap can race. Reject missing values
-   and prevent mixed revisions from reaching workloads. Retain the last usable
-   selection if staging fails.
-3. Observe the actual source revision, applied resources, running digests and
-   workload health. Host activation can finish while Flux is still reconciling.
-   Record failures and support suspension, safe retries and independent repair.
-4. Prove switch, staged boot, restart and rollback across two distinct
-   generations in a disposable VM. Exercise interrupted imports, unavailable
-   sources, cache loss and persistent volume survival. Verify reimport from
-   retained inputs and document any manual recovery before
-   [live adoption](https://forgejo.internal/mutantmell-net/dotfiles/issues/366).
+The [driver](../../tests/modules/flux-generation.py) stages local proof
+images and controls Git availability. It checks startup without Git,
+advancing main, suspension and drift, an unavailable commit, generation
+switch, delayed Git after reboot, rollback with main still advanced,
+running image identities and PVC continuity. The fixture does not qualify
+live Forgejo permissions, complete layer eviction, CSI or off-host recovery.
 
 **Rolling back a generation restores the selected desired state only.**
 The persisted k3s database, CRD storage versions, application data, VM disks and

@@ -1,7 +1,6 @@
 {
   pkgs,
   images,
-  fixtures,
 }: let
   refs = pkgs.lib.mapAttrs (_: pkgs.mmell.lib.oci.imageRef) images;
   # Derive the expected Helm job image ID from the pinned k3s release bundle.
@@ -27,7 +26,6 @@ in
         enable = true;
         package = pkgs.mmell.k3s;
         disable = ["traefik" "servicelb" "metrics-server" "local-storage"];
-        images = [pkgs.mmell.k3s.airgap-images] ++ fixtures;
       };
     };
     testScript = ''

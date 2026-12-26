@@ -3,12 +3,12 @@
   registry = pkgs.mmell.lib.data.cluster;
   inherit (registry) charts operator flux;
   inherit (import ../../kubernetes {inherit pkgs;}) renderOperator op manifests bootstrapPath;
-  inherit (import ./flux-images.nix {inherit pkgs;}) images preload preloads fixtures;
+  inherit (import ../../kubernetes/flux-images.nix {inherit pkgs;}) images preload preloads;
   previous = renderOperator (charts.flux-operator // flux.comparisonChart);
   operatorBlob = digest:
     assert builtins.match "sha256:[0-9a-f]{64}" digest != null; "${preloads.flux-operator}/blobs/sha256/${lib.removePrefix "sha256:" digest}";
 in {
-  bootstrapTest = import ../modules/flux-bootstrap.nix {inherit pkgs images fixtures;};
+  bootstrapTest = import ../modules/flux-bootstrap.nix {inherit pkgs images;};
   check = assert import ./test-pins.nix {inherit pkgs registry preload images;};
     pkgs.runCommand "cluster-dependencies" {
       nativeBuildInputs = [pkgs.kubernetes-helm (pkgs.python3.withPackages (p: [p.pyyaml p.jsonschema]))];

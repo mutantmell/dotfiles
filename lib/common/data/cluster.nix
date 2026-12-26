@@ -85,7 +85,7 @@ in {
       version = "0.64.0";
       hash = "sha256-x0mb72xe/Ouq7u8T3j0jympbTNfIp/RKgg7hboBOKUQ=";
     };
-    # Skopeo OCI layouts for the offline VM only.
+    # Skopeo OCI layouts for the offline bootstrap.
     preloadHashes = {
       flux-operator = "sha256-9nahXJwJaUA6UHja2ec1iG78GIAiVJlTlmmXdbsjO+U=";
       helm-controller = "sha256-MQaTuAXG/BpqmCQz/ZfLrvuxzOdnj7H8f67WlNXXgX4=";
