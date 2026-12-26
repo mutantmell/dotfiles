@@ -28,8 +28,8 @@ full dotfiles `self.rev` from the flake that builds the system. Once enabled,
 NixOS supplies a k3s manifest with a GitRepository and Kustomization, both
 named `nixos` in `flux-system`. The source selects only `spec.ref.commit`.
 The root points to `./kubernetes/clusters/erebonia` at that commit. Use a
-distinct path and credentials on Calvard. Leave FluxInstance sync unset.
-Keep the roots, bootstrap, source credentials and authorization outside the
+distinct path on Calvard. Leave FluxInstance sync unset.
+Keep the roots, bootstrap, CA certificate and authorization outside the
 pruning inventory they enable. k3s installs the manifest as Flux CRDs become
 available. Flux polls independently of host activation.
 
@@ -58,12 +58,11 @@ advance the selected SHA on the next host rebuild.
 
 ## Prerequisites for enabling a root
 
-- Provision a repository-scoped read-only HTTPS account. On Erebonia the
-  credential service reads `username` and `password` files without trailing
-  newlines from `/run/secrets/flux-git` and supplies the internal CA. Deliver
-  these files at runtime through sops-nix. Never put plaintext credentials
-  in Git, CI, the store or generated resources. On rotation, restart
-  `flux-git-credentials.service` to update the `nixos-git` Secret.
+- Confirm anonymous HTTPS reads of the public dotfiles repository from
+  the cluster network. NixOS supplies only the public internal CA certificate
+  in the `nixos-git-ca` Secret referenced by the GitRepository. Flux receives
+  no Forgejo account or token. Keep certificate verification enabled. If
+  access fails, check repository visibility, DNS and CA trust before rollout.
 - Prepare an isolated workload namespace with appropriate admission and
   runtime restrictions. Set `services.flux-git.targetNamespace` and enable
   `services.flux-git.enable` only after reviewing its inventory. The
@@ -83,7 +82,7 @@ advance the selected SHA on the next host rebuild.
 
 NixOS must start the core without Forgejo on every cluster. Retain k3s,
 the air-gap archive, Operator chart, Operator and controller images, local
-trust and recoverable runtime credentials independently of Git. Keep Forgejo
+CA trust independently of Git. Keep Forgejo
 and its storage, DNS, identity and networking available through core host
 services independently of Flux. Keep host repair available without k3s.
 These bootstrap measures do not establish WAN independence for other add-ons.
@@ -95,7 +94,7 @@ When Forgejo returns, expect automatic convergence without a host switch,
 manual reconcile or service restart. Use the following commands to inspect the enabled root.
 
 ```sh
-systemctl status k3s flux-git-credentials
+systemctl status k3s
 k3s kubectl -n flux-system get fluxinstance,gitrepository,kustomization
 k3s kubectl -n flux-system get gitrepository/nixos -o yaml
 k3s kubectl -n flux-system get kustomization/nixos -o yaml
@@ -104,7 +103,7 @@ k3s kubectl -n flux-system get kustomization/nixos -o yaml
 Compare the selected SHA with `spec.ref.commit`, `status.artifact.revision`
 and `status.lastAppliedRevision`. Check current Ready conditions, inventory,
 rollout and Pod image IDs. If stale, inspect the k3s AddOn, namespace, CRDs,
-credential service, CA chain, read access and commit retention. Repair the
+CA chain, anonymous read access and commit retention. Repair the
 failed dependency and observe the next retry. Keep private values out of logs.
 
 For maintenance, suspend the Kustomization before changing desired state.
@@ -115,26 +114,40 @@ source first if needed and wait for its artifact to match. Select a retained
 generation to restore the old pin. Persisted workloads may run before Flux
 converges.
 
-Rolling back to a generation predating the Git root requires a separate
-handoff. Disabling a NixOS module can leave a manifest symlink or applied
-resources behind. Suspend reconciliation, inspect the live inventory and
-`/var/lib/rancher/k3s/server/manifests/flux-root.yaml` and agree on each
-workload’s owner before cleanup. Deleting a pruning Kustomization can
-delete its workloads.
+## Retiring a root
+
+Treat disabling Git delivery or returning to a generation that predates it
+as an ownership handoff. Removing the manifest does not remove the live
+resources. Deleting a pruning Kustomization can delete its workloads.
+
+1. While still on the enabled generation, suspend the Kustomization and
+   then the source. Record the inventory, running image IDs and resource
+   UIDs. Agree on the next owner of each workload and preserve its data.
+2. Switch to the generation without the root. Check for a stale
+   `/var/lib/rancher/k3s/server/manifests/flux-root.yaml` link and remove it
+   only after confirming that NixOS no longer supplies it. Verify that
+   the live root remains suspended and k3s no longer reapplies it.
+3. To retain workloads, explicitly set `spec.deletionPolicy: Orphan` on
+   the live Kustomization and verify the setting before removing the root.
+   Confirm workload UIDs and health before handing over reconciliation.
+   Remove the unused GitRepository, CA Secret and scoped RBAC after
+   checking for remaining consumers. Recheck ownership after reboot.
 
 ## Disposable Git proof
 
 Run `nix build -L --no-link .#flux-generation` on x86_64 Linux with KVM.
 The [VM](../../tests/modules/flux-generation.nix) boots a GRUB disk and
 uses the [shared bootstrap archives](../../kubernetes/flux-images.nix).
-It serves two local Git commits over authenticated HTTPS. Their manifests
+It serves two local Git commits over anonymous HTTPS. Their manifests
 contain build-derived image digests, so the VM substitutes the fixture SHAs
-at build time. The [evaluation check](../../tests/lib/flux-bootstrap-guards.nix)
+and a disposable public certificate at activation. The TLS private key
+stays in the VM. The [evaluation check](../../tests/lib/flux-bootstrap-guards.nix)
 separately exercises the production `self.rev` binding.
 
 The [driver](../../tests/modules/flux-generation.py) stages local proof
 images and controls Git availability. It checks startup without Git,
-advancing main, suspension and drift, an unavailable commit, generation
+rejection of an untrusted server, advancing main while reconciliation is
+active, suspension and drift, an unavailable commit, generation
 switch, delayed Git after reboot, rollback with main still advanced,
 running image identities and PVC continuity. The fixture does not qualify
 live Forgejo permissions, complete layer eviction, CSI or off-host recovery.

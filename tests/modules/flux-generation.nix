@@ -32,9 +32,14 @@ in
         if config.services.flux-git.revision == revision "a"
         then "a"
         else "b";
-      # Commits contain build-derived digests. Substitute the test SHA at
-      # build time to avoid import-from-derivation during evaluation.
-      template = pkgs.writeText "roots.yaml" (lib.concatMapStringsSep "\n---\n" builtins.toJSON config.services.k3s.manifests.flux-root.content);
+      # Bind the generated Git commit and the VM's ephemeral TLS certificate
+      # without importing build outputs or embedding a server key in the store.
+      template = pkgs.writeText "roots.json" (builtins.toJSON {
+        apiVersion = "v1";
+        kind = "List";
+        items = config.services.k3s.manifests.flux-root.content;
+      });
+      roots = "/run/proof-git/root-${version}.json";
     in {
       imports = [
         ../lib/test-minimal-base.nix
@@ -56,17 +61,13 @@ in
         enable = true;
         package = pkgs.mmell.k3s;
         disable = ["traefik" "servicelb" "metrics-server" "local-storage"];
-        manifests.flux-root.source = lib.mkForce (pkgs.runCommand "roots.yaml" {} ''
-          substitute ${template} "$out" --replace-fail ${revision version} "$(cat ${remote}/${version}/revision)"
-        '');
+        manifests.flux-root.source = lib.mkForce roots;
       };
       services.flux-git = {
         enable = true;
         revision = lib.mkDefault (revision "a");
         url = "https://10.42.0.1/proof.git";
         path = "./clusters/test";
-        credentialsFile = "/run/secrets/git";
-        caFile = "/run/secrets/git/ca.crt";
         targetNamespace = "default";
       };
       specialisation.b.configuration.services.flux-git.revision = revision "b";
@@ -75,17 +76,23 @@ in
       environment.etc."remotes".source = remote;
       system.activationScripts.gitFixture.deps = ["users"];
       system.activationScripts.gitFixture.text = ''
-        if [ ! -e /run/secrets/git/ca.crt ]; then
-          mkdir -p /run/secrets/git
+        if [ ! -e /run/proof-git/ca.crt ]; then
+          mkdir -p /run/proof-git
           (
-            cd /run/secrets/git
-            printf reader >username
-            printf fixture >password
+            cd /run/proof-git
             ${pkgs.openssl}/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
               -keyout server.key -out ca.crt -subj /CN=proof -addext subjectAltName=IP:10.42.0.1
             chown nginx:nginx server.key
+            ${pkgs.openssl}/bin/openssl req -x509 -key server.key -days 2 \
+              -out untrusted.crt -subj /CN=other -addext subjectAltName=IP:10.42.0.1
+            cp ca.crt server.crt
           )
         fi
+        ${pkgs.jq}/bin/jq --rawfile ca /run/proof-git/ca.crt --arg rev "$(cat ${remote}/${version}/revision)" '
+          (.items[] | select(.kind == "Secret").stringData."ca.crt") = $ca |
+          (.items[] | select(.kind == "GitRepository").spec.ref.commit) = $rev
+        ' ${template} >${roots}.tmp
+        mv ${roots}.tmp ${roots}
       '';
       # The driver controls Git availability independently of system startup.
       services.fcgiwrap.instances.git.socket = {
@@ -97,9 +104,8 @@ in
         enable = true;
         virtualHosts.proof = {
           onlySSL = true;
-          sslCertificate = "/run/secrets/git/ca.crt";
-          sslCertificateKey = "/run/secrets/git/server.key";
-          basicAuth.reader = "fixture";
+          sslCertificate = "/run/proof-git/server.crt";
+          sslCertificateKey = "/run/proof-git/server.key";
           locations."/".extraConfig = ''
             include ${pkgs.nginx}/conf/fastcgi_params;
             fastcgi_param SCRIPT_FILENAME ${pkgs.gitMinimal}/libexec/git-core/git-http-backend;

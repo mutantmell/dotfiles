@@ -33,10 +33,6 @@ in {
       type = types.nonEmptyStr;
       description = "Existing namespace in which the root can manage Deployments.";
     };
-    credentialsFile = mkOption {
-      type = types.strMatching "/run/.+";
-      description = "Runtime directory with username and password files for a read-only Git account.";
-    };
     caFile = mkOption {
       type = types.path;
       description = "Public CA certificate for the Git server.";
@@ -107,6 +103,16 @@ in {
           name = "flux-nixos";
         };
       }
+      # Flux reads HTTPS trust from a Secret even for anonymous clones.
+      {
+        apiVersion = "v1";
+        kind = "Secret";
+        metadata = {
+          inherit namespace;
+          name = "nixos-git-ca";
+        };
+        stringData."ca.crt" = builtins.readFile cfg.caFile;
+      }
       {
         apiVersion = "source.toolkit.fluxcd.io/v1";
         kind = "GitRepository";
@@ -115,7 +121,7 @@ in {
           interval = "1m";
           inherit (cfg) url;
           ref.commit = cfg.revision;
-          secretRef.name = "nixos-git";
+          secretRef.name = "nixos-git-ca";
         };
       }
       {
@@ -135,31 +141,5 @@ in {
         };
       }
     ];
-
-    # Provision credentials without putting secret data in a store manifest.
-    # Start asynchronously and retry locally if flux-system does not exist yet.
-    systemd.services.flux-git-credentials = {
-      description = "Install read-only Git credentials for Flux";
-      wantedBy = ["multi-user.target"];
-      after = ["k3s.service"];
-      path = [config.services.k3s.package];
-      serviceConfig = {
-        Type = "simple";
-        RemainAfterExit = true;
-        Restart = "on-failure";
-        RestartSec = "10s";
-      };
-      script = ''
-        set -euo pipefail
-        k() { k3s kubectl -n flux-system "$@"; }
-        k wait --for=create namespace/flux-system --timeout=2m
-        k create secret generic nixos-git \
-          --from-file=username=${lib.escapeShellArg "${cfg.credentialsFile}/username"} \
-          --from-file=password=${lib.escapeShellArg "${cfg.credentialsFile}/password"} \
-          --from-file=ca.crt=${lib.escapeShellArg "${cfg.caFile}"} \
-          --dry-run=client -o json |
-          k apply --server-side --field-manager=nixos -f -
-      '';
-    };
   };
 }

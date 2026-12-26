@@ -33,9 +33,21 @@ source = "gitrepository/nixos"
 def publish(version: str) -> None:
     machine.succeed(f"ln -sfn /etc/remotes/{version} /run/published", "systemctl start nginx")
     url = "https://10.42.0.1/proof.git/info/refs?service=git-"
-    curl = "curl -fsS --cacert /run/secrets/git/ca.crt "
-    machine.fail(curl + url + "upload-pack", curl + "-u reader:fixture " + url + "receive-pack")
-    machine.succeed(curl + "-u reader:fixture " + url + f"upload-pack | grep -a {read('/etc/remotes/' + version + '/revision')}")
+    curl = "curl -fsS --cacert /run/proof-git/ca.crt "
+    revision = read(f"/etc/remotes/{version}/revision")
+    machine.wait_until_succeeds(curl + url + f"upload-pack | grep -a {revision}", timeout=30)
+    status = machine.succeed(
+        "curl -sS --cacert /run/proof-git/ca.crt -o /dev/null -w '%{http_code}' " + url + "receive-pack"
+    )
+    assert status.strip() == "403", status
+
+
+def reconcile(resource: str, stamp: str) -> None:
+    machine.succeed(flux + f"annotate --overwrite {resource} reconcile.fluxcd.io/requestedAt={stamp}")
+    machine.wait_until_succeeds(
+        flux + f"get {resource} -o json | jq -e '.status.lastHandledReconcileAt == \"{stamp}\"'",
+        timeout=limit,
+    )
 
 
 def import_image(path: str) -> str:
@@ -145,20 +157,43 @@ YAML""")
         publish("a")
         assert check(a, image_a) == ["a"]
         claim = uid()
-    with subtest("Advancing main cannot promote B. Suspension preserves drift"):
+    with subtest("An untrusted server cannot supply the next revision"):
+        machine.succeed(
+            "systemctl stop nginx",
+            "cp /run/proof-git/untrusted.crt /run/proof-git/server.crt",
+            "systemctl start nginx",
+        )
+        machine.wait_for_open_port(443)
+        reconcile(source, "bad-ca")
+        observed(a, False)
+        machine.succeed(
+            flux + f"get {source} -o json | jq -r '.status.conditions[].message' | grep -i x509",
+            k + "exec deploy/proof -- cat /version | grep -Fx a",
+            "systemctl stop nginx",
+            "cp /run/proof-git/ca.crt /run/proof-git/server.crt",
+        )
+        publish("a")
+        observed(a, True)
+    with subtest("Advancing main cannot promote B while reconciliation is active"):
         publish("b")
+        reconcile(source, "advanced-main")
+        reconcile(root, "active-root")
+        assert set(check(a, image_a)) == {"a"}
+    with subtest("Suspension preserves drift until resume"):
         patch = flux + f"patch {root} --type=merge -p "
         machine.succeed(
             patch + """'{"spec":{"suspend":true}}'""",
             k + "scale deploy/proof --replicas=0",
             k + "wait --for=delete pods -l app=proof --timeout=30s",
         )
+        machine.succeed(flux + f"annotate --overwrite {root} reconcile.fluxcd.io/requestedAt=paused")
         time.sleep(75)
         observed(a, True)
         machine.succeed(
             k + "get deployment/proof -o json | jq -e '.spec.replicas == 0'",
             patch + """'{"spec":{"suspend":false}}'""",
         )
+        reconcile(root, "resumed")
         assert set(check(a, image_a)) == {"a"}
     with subtest("An incomplete local import does not qualify B"):
         candidate = second + "/etc/proof"
@@ -176,11 +211,7 @@ YAML""")
         observed(b, False)
         publish("a")
         # Require a fresh failed fetch against the online A-only server.
-        machine.succeed(flux + f"annotate --overwrite {source} reconcile.fluxcd.io/requestedAt=missing-b")
-        machine.wait_until_succeeds(
-            flux + f"get {source} -o json | jq -e '.status.lastHandledReconcileAt == \"missing-b\"'",
-            timeout=limit,
-        )
+        reconcile(source, "missing-b")
         observed(b, False)
         machine.succeed(k + "exec deploy/proof -- cat /version | grep -Fx a")
         publish("b")

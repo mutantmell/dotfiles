@@ -45,6 +45,7 @@
   clean = git {inherit rev;};
   source = (clean.resource "GitRepository").spec;
   root = (clean.resource "Kustomization").spec;
+  trust = clean.resource "Secret";
   role = clean.resource "Role";
   bare = evaluate ../../modules/flux-bootstrap {};
   enabled = evaluate bootstrapModule;
@@ -56,6 +57,9 @@
   };
 in
   assert clean.valid && source.ref == {commit = rev;};
+  assert source.secretRef.name == trust.metadata.name;
+  assert trust.stringData == {"ca.crt" = builtins.readFile pkgs.mmell.lib.data.pki.root;};
+  assert !(trust ? data);
   assert source.url == "https://forgejo.internal/mutantmell-net/dotfiles.git";
   assert root.path == "./kubernetes/clusters/erebonia" && root.serviceAccountName == "nixos" && root.targetNamespace == "apps";
   assert role.metadata.namespace == root.targetNamespace;
