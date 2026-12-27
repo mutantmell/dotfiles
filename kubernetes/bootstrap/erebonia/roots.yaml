@@ -1,13 +1,13 @@
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: platform
+  name: cert-manager
   namespace: flux-system
 spec:
   sourceRef:
     kind: GitRepository
     name: nixos
-  path: ./kubernetes/clusters/erebonia/platform
+  path: ./kubernetes/clusters/erebonia/cert-manager
   serviceAccountName: publish-platform
   targetNamespace: flux-platform
   interval: 5m
@@ -31,7 +31,7 @@ spec:
   wait: true
   prune: false
   dependsOn:
-    - name: platform
+    - name: cert-manager
   healthCheckExprs:
     - apiVersion: cert-manager.io/v1
       kind: ClusterIssuer

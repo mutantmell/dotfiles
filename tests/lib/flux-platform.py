@@ -73,16 +73,16 @@ def render(name):
     # The inventory below is rendered with plain Kustomize. Reject Flux-only
     # transforms and keep emergency suspension under operator control.
     common = {"sourceRef", "path", "serviceAccountName", "interval", "timeout", "wait", "prune"}
-    extra = {"targetNamespace"} if name == "platform" else {"dependsOn", "healthCheckExprs"}
+    extra = {"targetNamespace"} if name == "cert-manager" else {"dependsOn", "healthCheckExprs"}
     assert set(spec) == common | extra, (name, set(spec) ^ (common | extra))
     assert spec["sourceRef"] == {"kind": "GitRepository", "name": "nixos"}
     assert spec["path"] == f"./kubernetes/clusters/erebonia/{name}"
-    assert spec["serviceAccountName"] == f"publish-{name}"
+    assert spec["serviceAccountName"] == ("publish-platform" if name == "cert-manager" else "publish-issuers")
     assert spec["wait"] is True and spec["prune"] is False
-    if name == "platform":
+    if name == "cert-manager":
         assert spec["targetNamespace"] == "flux-platform"
     else:
-        assert spec["dependsOn"] == [{"name": "platform"}]
+        assert spec["dependsOn"] == [{"name": "cert-manager"}]
         health, = spec["healthCheckExprs"]
         assert health["kind"] == "ClusterIssuer"
         assert "has(status.conditions)" in health["current"]
@@ -161,7 +161,7 @@ assert base64.b64decode(acme["caBundle"], validate=True) == (
 assert acme["solvers"] == [{"http01": {"ingress": {"ingressClassName": "traefik"}}}]
 
 # This path is deliberately absent from the pilot inventory.
-objects = render("platform")
+objects = render("cert-manager")
 chart, = [obj for obj in objects if obj["kind"] == "OCIRepository"]
 release, = [obj for obj in objects if obj["kind"] == "HelmRelease"]
 assert len(objects) == 2 and release["metadata"]["name"] == "cert-manager"

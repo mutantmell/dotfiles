@@ -1,12 +1,54 @@
 # One-way cert-manager adoption on Erebonia
 
 **Default owner is k3s.** Git's pilot Kustomization lists only the pilot and
-cannot apply anything from [the platform directory](../kubernetes/clusters/erebonia/platform).
+cannot apply anything from [the cert-manager directory](../kubernetes/clusters/erebonia/cert-manager).
 After the [ownership transfer](design/cluster-ownership.md#ownership-rule),
 Flux owns the Helm release and the step-ca ClusterIssuer. Basel keeps
 step-ca and its signing keys. The Git issuer contains public CA certificates.
 cert-manager owns registration, renewal and the generated account and TLS
 Secrets. Keep keys and backup contents out of Git, logs and the Nix store.
+
+## Disposable rehearsal
+
+On an x86_64 Linux KVM machine, run these [VM tests](../tests/modules/cert-manager-adoption)
+one at a time. They run separately from the parallel flake checks. Allow
+4.5 GiB of guest RAM and room for boot images and a second virtual disk.
+
+```sh
+./scripts/agent-preflight.sh flux-bootstrap-guards cluster-dependencies
+nix build --no-link -L .#cert-manager-fresh
+nix build --no-link -L .#cert-manager-adoption
+```
+
+The fresh VM starts with admission staged and no previous release. The
+adoption VM starts with the legacy HelmChart and issuer. It uses the
+[temporary guard](operations/retire-cert-manager.yaml) and
+[disposable retirement checks](../tests/modules/cert-manager-adoption/retire.sh).
+Both use the staged native roots and the same pinned chart and images.
+The driver never talks to Erebonia. Do not run the test scripts on a host.
+
+The VMs use GRUB specialisations, a local HTTPS Git server, the bundled
+k3s pause image for the pilot, and a read-only HTTP mirror of the pinned
+OCI manifest and original layers on an isolated network. A disposable
+step-ca instance replaces Basel. The driver verifies ACME registration,
+HTTP-01 through Traefik, issuance, client trust and forced renewal. It
+compares the original account and serving keys inside the guest. The test
+Certificate explicitly retains its key to make this comparison possible.
+
+The adoption test interrupts the first OCI fetch, exercises Git loss,
+checks an independent failing release and a failing cert-manager upgrade,
+then recovers using Flux. A second failure exercises offline restore.
+With k3s masked, the VM copies the full k3s directory, token, kubeconfig,
+machine identity and test volume to a separate unmounted disk before
+handoff. It later fences the failed state and verifies the original inputs
+and identity before rebooting. A post-backup ConfigMap and volume write
+are intentionally lost. This is a single-node SQLite rehearsal. The test
+CA, original machine identity and Nix closures remain available.
+
+Production still requires independent media, verified off-host backups,
+boot menu checks, registry and signing trust, actual consumer tests and
+operator approval. Record results per release. Rehearse again after any
+change to the transfer procedure or inputs.
 
 ## Install on an empty cluster
 
@@ -19,7 +61,7 @@ to Basel. Verify admission in the staging generation before enabling the roots,
 as described under [Gate the first Flux boot](#gate-the-first-flux-boot).
 
 Flux creates the target namespace and installs revision 1, including CRDs.
-Require the Helm startup API check to pass and the platform root to become
+Require the Helm startup API check to pass and the cert-manager root to become
 Ready before the issuer reconciles. Verify both roots at the selected SHA,
 the expected image IDs, issuer registration, account Secret, issuance,
 renewal and client trust as below. Skip legacy retirement and baseline
@@ -78,7 +120,7 @@ platform and issuer pair lives in [flux-platform.py](../tests/lib/flux-platform.
 Update it with any intentional inventory change.
 
 ```sh
-kustomize build kubernetes/clusters/erebonia/platform
+kustomize build kubernetes/clusters/erebonia/cert-manager
 kustomize build kubernetes/clusters/erebonia/issuers
 ```
 
@@ -100,7 +142,7 @@ Review chart values, hooks and pins in Git and verify provenance separately.
 Run `./scripts/agent-preflight.sh flux-bootstrap-guards`.
 
 Neither publisher may create subordinate reconciliations or change roots.
-The issuer root depends on `platform` at the shared revision. The publisher waits for Helm health,
+The issuer root depends on `cert-manager` at the shared revision. The publisher waits for Helm health,
 including the webhook. The separate issuer publisher can apply only
 `ClusterIssuer/step-ca`. Check that CRDs are established, the webhook
 serves requests and the issuer is Ready before releasing consumers.
@@ -341,7 +383,7 @@ and profile checks above. Reboot only after all checks pass.
 ## Adopt and verify
 
 Confirm the expected running closure, current Ready conditions, selected
-SHA for both roots, two platform entries, one issuer entry and an upgrade in the **existing** Helm history.
+SHA for both roots, two cert-manager entries, one issuer entry and an upgrade in the **existing** Helm history.
 Check the OCI artifact digest against the chart layer above. Compare
 identities and runtime digests, run the consumer and renewal tests, then
 force fresh reconciliation and repeat. Check admission status and verify
@@ -351,7 +393,7 @@ is still denied by `isolate-platform`. A suspend dry
 run should succeed.
 
 ```sh
-k3s kubectl -n flux-system get gitrepository/nixos kustomization/platform kustomization/issuers -o yaml
+k3s kubectl -n flux-system get gitrepository/nixos kustomization/cert-manager kustomization/issuers -o yaml
 k3s kubectl -n flux-platform get ocirepository,helmrelease -o yaml
 k3s kubectl get validatingadmissionpolicy publish-platform isolate-platform -o yaml
 helm history cert-manager -n cert-manager
@@ -380,13 +422,13 @@ Budget ten history entries including failed attempts. Pruning is disabled.
 Audit obsolete sources separately.
 
 Stop on overlap, failed history, unexpected identity drift or failed
-probes. Freeze writes. Suspend the issuer root and then platform publishing.
+probes. Freeze writes. Suspend the issuer root and then cert-manager publishing.
 If a root is missing or ownership is uncertain, stop and use the independent
 restore procedure below.
 
 ```sh
 k3s kubectl -n flux-system patch kustomization issuers --type=merge -p '{"spec":{"suspend":true}}'
-k3s kubectl -n flux-system patch kustomization platform --type=merge -p '{"spec":{"suspend":true}}'
+k3s kubectl -n flux-system patch kustomization cert-manager --type=merge -p '{"spec":{"suspend":true}}'
 k3s kubectl -n flux-platform get helmrelease/cert-manager
 ```
 
@@ -415,7 +457,7 @@ change. Verify the running closure and set `RECOVERY_REV` to the full SHA
 of that reviewed generation. Compare live admission policies, named issuer
 permissions and issuer health settings with that generation. Keep the Git
 source active. Require these common checks to print `true` and exit zero.
-Stop on any unreviewed change to the shared platform inventory.
+Stop on any unreviewed change to the cert-manager inventory.
 
 ```bash
 (
@@ -428,7 +470,7 @@ Stop on any unreviewed change to the shared platform inventory.
       (.metadata.generation as $g | any(.status.conditions[];
         .type == "Ready" and .status == "True" and .observedGeneration == $g))'
   k3s kubectl -n flux-system get kustomization/issuers -o json | jq -e '.spec.suspend == true'
-  k3s kubectl -n flux-system get kustomization/platform -o json | jq -e '.spec.suspend == true'
+  k3s kubectl -n flux-system get kustomization/cert-manager -o json | jq -e '.spec.suspend == true'
 )
 ```
 
@@ -443,14 +485,14 @@ both roots remain suspended and the HelmRelease is still absent. If any
 evidence is missing, stop for independent restore.
 
 Resuming publication can start installation or upgrade immediately. With
-operator approval, resume only the platform root using the command below.
-Verify the platform root is Ready at the recovery SHA, the chart digest
+operator approval, resume only the cert-manager root using the command below.
+Verify the cert-manager root is Ready at the recovery SHA, the chart digest
 and image IDs match, and Helm history shows the expected install or upgrade.
 If any check fails, freeze again and reassess the now-existing release.
 On success proceed directly to [issuer recovery](#resume-the-issuer).
 
 ```sh
-k3s kubectl -n flux-system patch kustomization platform --type=merge -p '{"spec":{"suspend":false}}'
+k3s kubectl -n flux-system patch kustomization cert-manager --type=merge -p '{"spec":{"suspend":false}}'
 ```
 
 ### Existing HelmRelease
@@ -469,8 +511,8 @@ at the reviewed digest. Stop on any mismatch. The publisher waits for
 release health, so it may remain unready until Helm resumes.
 
 ```sh
-k3s kubectl -n flux-system patch kustomization platform --type=merge -p '{"spec":{"suspend":false}}'
-k3s kubectl -n flux-system get kustomization/platform -o yaml
+k3s kubectl -n flux-system patch kustomization cert-manager --type=merge -p '{"spec":{"suspend":false}}'
+k3s kubectl -n flux-system get kustomization/cert-manager -o yaml
 k3s kubectl -n flux-platform get helmrelease,ocirepository -o yaml
 ```
 
@@ -504,7 +546,7 @@ identities and image IDs.
 
 ### Resume the issuer
 
-After the platform root is healthy at the recovery SHA, verify the
+After the cert-manager root is healthy at the recovery SHA, verify the
 issuer declaration before resuming the dependent root. For adoption, also
 check that the original account key and issuer identity are intact.
 

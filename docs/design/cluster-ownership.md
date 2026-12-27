@@ -99,6 +99,37 @@ In the [proposed game service](https://forgejo.internal/mutantmell-net/dotfiles/
 
 For workload TLS, Basel retains step-ca and its private signing keys under NixOS. k3s keeps its independent control-plane CA. Today Erebonia supplies both cert-manager and its step-ca ClusterIssuer through k3s. The [one-way handoff](../cert-manager-handoff.md) transfers both to Flux. The platform HelmRelease installs the CRDs and waits for the webhook and startup API check. A dependent Kustomization applies the issuer with public CA trust. cert-manager registers the account, issues and renews certificates and maintains account and serving Secrets. Back up that runtime state privately.
 
+Give each independently recoverable component its own native Kustomization
+and path under the pinned GitRepository. Keep an OCI source and its release
+together. Use `dependsOn` only where actual readiness constrains the next
+component. For example, [the issuer](../../kubernetes/bootstrap/erebonia/roots.yaml)
+waits on cert-manager. An unrelated chart failure must leave the issuer
+free to reconcile the selected commit. These boundaries isolate health and
+recovery operations. They do not isolate components from a malicious shared
+installer, a failed Git source or an unavailable cluster.
+
+Before adding a path on any cluster, including a new installation:
+
+1. Record the four ownership decisions in the workload review and identify any independent
+   recovery requirement. Keep host prerequisites and backups accessible
+   without Git, CI or cluster storage. Use a distinct cluster path and
+   review the target cluster's grants and pins.
+2. Render the new and previous inventories. Check immutable source and image
+   identities, release history, CRD ordering, webhook availability, bounded
+   remediation, and exact privileged targets. Review all removals. Never
+   include generated Secrets, runtime guests, or persistent data in a
+   disposable pruning inventory.
+3. Deliver roots and baseline permissions outside their own inventories.
+   Check authorizations and admission before publication, including denials
+   for unauthorized publishers, token requests and impersonation. Review
+   delegation separately. Verify both an unavailable dependency and an
+   unrelated failure.
+4. For adoption, prove that old writers stay retired through reboot and
+   compatible rollback. Test recovery and a real consumer. With pruning
+   disabled, record every surviving object and retire it explicitly under
+   separate approval. HelmRelease deletion can uninstall a release. Verify
+   the approved disposition before removing the remaining grants.
+
 Treat the entire platform publisher as cluster administration. It can select arbitrary charts for a shared privileged installer. Admission constrains release shape and prevents retargeting and deletion. New names and initial targets are reviewed in Git. No per-release enrollment happens on the host. The dedicated issuer publisher retains its named grant. Neither publisher gets direct write access to Flux roots or RBAC. A malicious chart can still take over the cluster. Restrict writers, credentials and artifact access accordingly. Keep ordinary workloads, their publishers and the pilot outside that boundary.
 
 ### Bootstrap and recovery

@@ -245,7 +245,7 @@ YAML""")
             for action in (
                 "patch gitrepositories.source.toolkit.fluxcd.io/nixos -n flux-system",
                 "create kustomizations.kustomize.toolkit.fluxcd.io -n flux-system",
-                "patch kustomizations.kustomize.toolkit.fluxcd.io/platform -n flux-system",
+                "patch kustomizations.kustomize.toolkit.fluxcd.io/cert-manager -n flux-system",
                 "patch validatingadmissionpolicies/publish-platform",
                 "create pods -n flux-platform",
                 "create serviceaccounts/install-platform --subresource=token -n flux-platform",
