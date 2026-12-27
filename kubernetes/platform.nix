@@ -1,13 +1,11 @@
-# One publisher per trust boundary. Only reviewed host code supplies installers
-# and their grants. The Git tree supplies sources, releases and values.
+# Nix enrolls release identities. Only the selected Git tree supplies artifacts.
 {
   lib,
   path,
-  name,
-  installers,
+  targets,
+  issuerNames ? [],
 }: let
-  namespace = "flux-${name}";
-  publisher = "publish-${name}";
+  namespace = "flux-platform";
   rbac = "rbac.authorization.k8s.io";
   account = namespace: name: {
     apiVersion = "v1";
@@ -15,37 +13,88 @@
     metadata = {inherit namespace name;};
     automountServiceAccountToken = false;
   };
-  grant = subject: scope: rules: let
-    role =
+  installer = account namespace "install-platform";
+  publisher = account "flux-system" "publish-platform";
+  issuers = account "flux-system" "publish-issuers";
+  binding = sa: scope: role: let
+    kind =
       if scope == null
       then "ClusterRole"
       else "Role";
-    metadata = {inherit (subject) name;} // lib.optionalAttrs (scope != null) {namespace = scope;};
+  in {
     apiVersion = "${rbac}/v1";
-  in [
-    {
-      inherit apiVersion metadata rules;
-      kind = role;
-    }
-    {
-      inherit apiVersion metadata;
-      kind = "${role}Binding";
-      roleRef = {
-        apiGroup = rbac;
-        inherit (subject) name;
-        kind = role;
-      };
-      subjects = [(subject // {kind = "ServiceAccount";})];
-    }
-  ];
+    kind = "${kind}Binding";
+    metadata = {inherit (sa.metadata) name;} // lib.optionalAttrs (scope != null) {namespace = scope;};
+    subjects = [(sa.metadata // {kind = "ServiceAccount";})];
+    roleRef = {
+      apiGroup = rbac;
+      inherit kind;
+      name = role;
+    };
+  };
   publish = group: resource: {
     apiGroups = [group];
     resources = [resource];
     verbs = ["get" "list" "watch" "create" "patch"];
   };
-  admission = {
-    apiVersion = "admissionregistration.k8s.io/v1";
-    metadata.name = publisher;
+  policy = name: group: resources: expression: message: let
+    base = {
+      apiVersion = "admissionregistration.k8s.io/v1";
+      metadata = {inherit name;};
+    };
+  in [
+    (base
+      // {
+        kind = "ValidatingAdmissionPolicy";
+        spec = {
+          failurePolicy = "Fail";
+          matchConstraints.resourceRules = [
+            {
+              apiGroups = [group];
+              apiVersions = ["*"];
+              operations = ["CREATE" "UPDATE" "DELETE"];
+              inherit resources;
+            }
+          ];
+          matchConditions = [
+            {
+              name = "delivery";
+              expression = "request.namespace == '${namespace}'";
+            }
+          ];
+          validations = [{inherit expression message;}];
+        };
+      })
+    (base
+      // {
+        kind = "ValidatingAdmissionPolicyBinding";
+        spec = {
+          policyName = name;
+          validationActions = ["Deny"];
+        };
+      })
+  ];
+  root = name: sa: extra: {
+    apiVersion = "kustomize.toolkit.fluxcd.io/v1";
+    kind = "Kustomization";
+    metadata = {
+      namespace = "flux-system";
+      inherit name;
+    };
+    spec =
+      {
+        sourceRef = {
+          kind = "GitRepository";
+          name = "nixos";
+        };
+        path = "${path}/${name}";
+        serviceAccountName = sa.metadata.name;
+        interval = "5m";
+        prune = false;
+        wait = true;
+        timeout = "10m";
+      }
+      // extra;
   };
 in
   [
@@ -57,86 +106,53 @@ in
         labels."pod-security.kubernetes.io/enforce" = "restricted";
       };
     }
-    (account "flux-system" publisher)
-    (admission
-      // {
-        kind = "ValidatingAdmissionPolicy";
-        spec = {
-          failurePolicy = "Fail";
-          matchConstraints.resourceRules = [
-            {
-              apiGroups = ["helm.toolkit.fluxcd.io"];
-              apiVersions = ["*"];
-              operations = ["CREATE" "UPDATE" "DELETE"];
-              resources = ["helmreleases"];
-            }
-          ];
-          matchConditions = [
-            {
-              name = "delivery";
-              expression = "request.namespace == '${namespace}'";
-            }
-          ];
-          validations = [
-            {
-              expression = ''
-                request.operation != 'DELETE' &&
-                object.spec.serviceAccountName == 'install-' + object.metadata.name &&
-                object.spec.releaseName == object.metadata.name &&
-                object.spec.storageNamespace == object.spec.targetNamespace &&
-                size(object.spec.targetNamespace) > 0 &&
-                (request.operation == 'CREATE' || object.spec.targetNamespace == oldObject.spec.targetNamespace) &&
-                !has(object.spec.kubeConfig) &&
-                object.spec.chartRef.kind == 'OCIRepository' &&
-                !has(object.spec.chartRef.namespace)
-              '';
-              message = "Use the local OCI source and release-specific installer. Decommission separately.";
-            }
-          ];
-        };
-      })
-    (admission
-      // {
-        kind = "ValidatingAdmissionPolicyBinding";
-        spec = {
-          policyName = publisher;
-          validationActions = ["Deny"];
-        };
-      })
   ]
-  ++ grant {
-    name = publisher;
-    namespace = "flux-system";
-  }
-  namespace [
-    (publish "helm.toolkit.fluxcd.io" "helmreleases")
-    (publish "source.toolkit.fluxcd.io" "ocirepositories")
-  ]
-  ++ lib.concatLists (lib.mapAttrsToList (release: permissions: let
-      installer = account namespace "install-${release}";
-    in
-      [installer] ++ permissions (grant installer.metadata))
-    installers)
+  ++ policy "isolate-platform" "" ["pods"] "request.operation == 'DELETE'" "No workloads in the privileged delivery namespace."
+  ++ policy publisher.metadata.name "helm.toolkit.fluxcd.io" ["helmreleases"] ''
+    request.operation != 'DELETE' &&
+    object.spec.serviceAccountName == '${installer.metadata.name}' &&
+    object.spec.releaseName == object.metadata.name &&
+    object.spec.storageNamespace == object.spec.targetNamespace &&
+    ${builtins.toJSON targets}[object.metadata.name] == object.spec.targetNamespace &&
+    (request.operation == 'CREATE' || object.spec.targetNamespace == oldObject.spec.targetNamespace) &&
+    !has(object.spec.kubeConfig) &&
+    object.spec.chartRef.kind == 'OCIRepository' &&
+    !has(object.spec.chartRef.namespace)
+  '' "Use an enrolled local platform release and target. Decommission separately."
   ++ [
+    installer
+    (binding installer null "cluster-admin")
+    publisher
     {
-      apiVersion = "kustomize.toolkit.fluxcd.io/v1";
-      kind = "Kustomization";
+      apiVersion = "${rbac}/v1";
+      kind = "Role";
       metadata = {
-        namespace = "flux-system";
-        inherit name;
+        inherit namespace;
+        inherit (publisher.metadata) name;
       };
-      spec = {
-        sourceRef = {
-          kind = "GitRepository";
-          name = "nixos";
-        };
-        path = "${path}/${name}";
-        serviceAccountName = publisher;
-        targetNamespace = namespace;
-        interval = "5m";
-        prune = false;
-        wait = true;
-        timeout = "10m";
-      };
+      rules = [
+        (publish "helm.toolkit.fluxcd.io" "helmreleases")
+        (publish "source.toolkit.fluxcd.io" "ocirepositories")
+      ];
     }
+    (binding publisher namespace publisher.metadata.name)
+    (root "platform" publisher {targetNamespace = namespace;})
+  ]
+  ++ lib.optionals (issuerNames != []) [
+    issuers
+    {
+      apiVersion = "${rbac}/v1";
+      kind = "ClusterRole";
+      metadata.name = issuers.metadata.name;
+      rules = [
+        {
+          apiGroups = ["cert-manager.io"];
+          resources = ["clusterissuers"];
+          resourceNames = issuerNames;
+          verbs = ["get" "patch"];
+        }
+      ];
+    }
+    (binding issuers null issuers.metadata.name)
+    (root "issuers" issuers {dependsOn = [{name = "platform";}];})
   ]

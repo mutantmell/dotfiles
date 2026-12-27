@@ -6,7 +6,7 @@ spec:
   interval: 10m
   timeout: 5m
   maxHistory: 10
-  serviceAccountName: install-cert-manager
+  serviceAccountName: install-platform
   releaseName: cert-manager
   targetNamespace: cert-manager
   storageNamespace: cert-manager
@@ -14,6 +14,7 @@ spec:
     kind: OCIRepository
     name: cert-manager-v1-20-2
   install:
+    createNamespace: true
     remediation:
       retries: 0
   upgrade:

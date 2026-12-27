@@ -2,11 +2,30 @@
 
 **Default owner is k3s.** Git's pilot Kustomization lists only the pilot and
 cannot apply anything from [the platform directory](../kubernetes/clusters/erebonia/platform).
-The handoff is for an existing healthy cert-manager v1.20.2 release. It does
-not install onto an empty cluster. Keep the step-ca ClusterIssuer with k3s.
-cert-manager continues to own issuance, renewal and generated Secrets.
+After the [ownership transfer](design/cluster-ownership.md#ownership-rule),
+Flux owns the Helm release and the step-ca ClusterIssuer. Basel keeps
+step-ca and its signing keys. The Git issuer contains public CA certificates.
+cert-manager owns registration, renewal and the generated account and TLS
+Secrets. Keep keys and backup contents out of Git, logs and the Nix store.
 
-## Before touching the live chart
+## Install on an empty cluster
+
+Use the same reviewed adoption generation described below, with neither
+legacy input present. Only use this path on an intentionally empty cluster.
+Stop on evidence of an earlier installation or a missing datastore. A new
+installation cannot recover prior credentials. Verify bootstrap recovery,
+the published revision, clean namespaces, available artifacts and access
+to Basel. Require the same authorization and trust review as adoption.
+
+Flux creates the target namespace and installs revision 1, including CRDs.
+Require the Helm startup API check to pass and the platform root to become
+Ready before the issuer reconciles. Verify both roots at the selected SHA,
+the expected image IDs, issuer registration, account Secret, issuance,
+renewal and client trust as below. Skip legacy retirement and baseline
+identity comparisons. On failure use the suspension procedure and investigate
+history before retrying. Never remove the release to force adoption.
+
+## Before touching the live chart and issuer
 
 Obtain operator approval, complete [the Git recovery gate](https://forgejo.internal/mutantmell-net/dotfiles/issues/366)
 and arrange a maintenance window with independent console access. Follow
@@ -53,30 +72,43 @@ release. Use distinct release names across boundaries. The release and
 HelmRelease names must match. Set both target and storage to the same
 explicit namespace and keep it unchanged across upgrades.
 
-Review [installer grants](../hosts/erebonia/k3s/cert-manager-flux.nix)
-separately. Helm impersonates `install-cert-manager`. It can read and
-modify credentials in cert-manager, bind and escalate named roles and
-change named webhooks and CRDs. These rights can confer cluster control.
-Treat every publisher, installer and Git input in the boundary as privileged.
-Admission enforces local OCI references, installer naming, release identity
-and a deletion block. It does not attest artifacts, constrain values or
-prevent misuse of these rights. Review digest and image changes in Git,
-run `./scripts/agent-preflight.sh flux-bootstrap-guards` and verify the
-rendered chart and supply chain independently. A digest alone cannot
-authenticate a publisher. Keep credentials out of this namespace and Git.
+The host enrolls the release name and target pair. Helm impersonates
+`flux-platform:install-platform`, a shared **cluster-admin** account for
+trusted platform software. This supports both initial install and ongoing
+upgrades including RBAC, CRDs and hooks. Admission blocks Pods in this
+namespace and limits HelmReleases to enrolled identities, local OCI
+references, the shared installer and fixed targets. It blocks deletion.
+Plan decommission separately. The policy cannot contain a malicious chart
+or attest its contents. Treat the publisher, selected Git inputs, artifacts
+and anyone able to change them as cluster administrators.
+
+Audit effective permissions before activation. Keep ordinary users and
+workloads from creating workloads, minting tokens, impersonating accounts
+or writing objects in `flux-platform`, `flux-system` and trusted targets.
+Restrict cluster-wide Flux object creation and controller impersonation.
+Review chart values, hooks and pins in Git and verify provenance separately.
+Run `./scripts/agent-preflight.sh flux-bootstrap-guards`.
+
+The [issuer root](../kubernetes/clusters/erebonia/issuers) depends on
+`platform` at the shared revision. The publisher waits for Helm health,
+including the webhook. The separate issuer publisher can apply only
+`ClusterIssuer/step-ca`. Check that CRDs are established, the webhook
+serves requests and the issuer is Ready before releasing consumers.
+Review public bundle rotations against Basel and update the Git issuer
+in the same commit as the public PKI inputs.
 
 ## Prepare two reviewed commits
 
-1. In a staging commit, remove only the cert-manager inputs from
-   [active charts](../hosts/erebonia/k3s/active-charts.nix) and the
-   [chart declaration](../hosts/erebonia/k3s/cert-manager.nix). Keep the
-   issuer, Git base, cluster path and historical pin in the registry.
+1. In a staging commit, remove the cert-manager entry from
+   [active charts](../hosts/erebonia/k3s/active-charts.nix) and remove the
+   [chart and issuer module](../hosts/erebonia/k3s/cert-manager.nix)
+   from the host imports. Keep the Git base, cluster paths and historical pin.
    The [pin check](../tests/lib/test-pins.nix) exercises only active
    charts. Run the `cluster-dependencies` check at both revisions. Leave platform delivery disabled.
 2. In the adoption commit import `./platform.nix` from
    [Erebonia k3s](../hosts/erebonia/k3s/default.nix). Change no Git
    delivery inputs. Evaluate both systems, inspect chart sets, generated
-   manifests and tmpfiles. Neither may recreate the old YAML or archive.
+   manifests and tmpfiles. Neither may recreate either old manifest or the archive.
 
 Set `boot.loader.systemd-boot.configurationLimit = 1;` and disable boot
 counting in both commits. Before retirement stage only the first commit
@@ -94,7 +126,38 @@ of old closures. Verify the menu before each reboot.
   check again. The limit applies per profile and leaves old profile
   links intact. Restrict manual switches and rollback access too.
 
-## Retire the k3s writer once
+## Retire the issuer manifest once
+
+During the freeze, after verifying backups and the staged boot menu,
+record the issuer and AddOn UIDs, compare the live ACME specification
+with the Git declaration, and verify the account Secret name and UID.
+Use a private in-place comparison to confirm the same key bytes throughout.
+Stop on pending deletion, foreign ownership, unexpected finalizers or
+additional resources in the AddOn. Confirm the link points into the
+original closure and the AddOn source matches that path.
+
+```sh
+issuer=/var/lib/rancher/k3s/server/manifests/stepca-clusterissuer.yaml
+readlink "$issuer"
+k3s kubectl -n kube-system get addon/stepca-clusterissuer -o yaml
+k3s kubectl get clusterissuer/step-ca -o yaml
+k3s kubectl -n cert-manager get secret/step-ca-acme-account-key -o jsonpath='{.metadata.uid}'
+```
+
+Unlink only the verified manifest. Retire the matching AddOn with orphan
+propagation. Never use k3s `--disable` or delete the issuer or Secret.
+Do not reactivate the old generation or run its tmpfiles during the gap.
+
+```sh
+unlink "$issuer"
+k3s kubectl -n kube-system delete addon/stepca-clusterissuer --cascade=orphan
+```
+
+Require absence of both old inputs and unchanged issuer UID, spec, Ready
+condition and account identity now, after each boot and after Flux applies.
+Stop if either input returns or if ownership is uncertain.
+
+## Retire the k3s chart writer once
 
 This procedure deliberately bypasses the k3s uninstall finalizer. It is
 version-specific and differs from the retained-chart rehearsal in
@@ -236,7 +299,7 @@ and profile checks above. Reboot only after all checks pass.
 ## Adopt and verify
 
 Confirm the expected running closure, current Ready conditions, selected
-SHA, two inventory entries and an upgrade in the **existing** Helm history.
+SHA for both roots, two platform entries, one issuer entry and an upgrade in the **existing** Helm history.
 Check the OCI artifact digest against the chart layer above. Compare
 identities and runtime digests, run the consumer and renewal tests, then
 force fresh reconciliation and repeat. Check admission status and verify
@@ -244,9 +307,9 @@ server dry runs of changing installer, release identity, target or storage
 fail specifically under `publish-platform`. A suspend dry run should succeed.
 
 ```sh
-k3s kubectl -n flux-system get gitrepository/nixos kustomization/platform -o yaml
+k3s kubectl -n flux-system get gitrepository/nixos kustomization/platform kustomization/issuers -o yaml
 k3s kubectl -n flux-platform get ocirepository,helmrelease -o yaml
-k3s kubectl get validatingadmissionpolicy publish-platform -o yaml
+k3s kubectl get validatingadmissionpolicy publish-platform isolate-platform -o yaml
 helm history cert-manager -n cert-manager
 k3s kubectl -n cert-manager get deployment,pods
 k3s kubectl get clusterissuer/step-ca
@@ -271,9 +334,9 @@ Budget ten history entries including failed attempts. Pruning is disabled.
 Audit obsolete sources separately.
 
 Stop on overlap, failed history, unexpected identity drift or failed
-probes. Freeze writes. Suspend publishing first, then the HelmRelease
+probes. Freeze writes. Suspend the issuer root, then platform publishing and the HelmRelease
 if present. Suspension does not cancel work in progress. Wait for active
-operations to finish and verify both suspension flags after every AddOn
+operations to finish and verify all suspension flags after every AddOn
 or host change.
 
 Use [Flux's field manager](https://fluxcd.io/flux/components/kustomize/kustomizations/)
@@ -282,13 +345,14 @@ In rehearsal, reapplying Git removed the default kubectl patch and
 started an upgrade before the operator could verify the release.
 
 ```sh
+k3s kubectl -n flux-system patch kustomization issuers --type=merge -p '{"spec":{"suspend":true}}'
 k3s kubectl -n flux-system patch kustomization platform --type=merge -p '{"spec":{"suspend":true}}'
 k3s kubectl -n flux-platform patch helmrelease cert-manager \
   --field-manager=flux-client-side-apply --type=merge -p '{"spec":{"suspend":true}}'
 ```
 
 Never delete the HelmRelease or re-enable the old chart as rollback.
-Select a compatible Flux-owned generation while both resources stay
+Select a compatible Flux-owned generation while all three resources stay
 suspended. Verify the running closure and set `RECOVERY_REV` to the full
 SHA of that reviewed generation. Keep the Git source active. Before
 resuming the publisher, require the following check to print `true` and
@@ -305,6 +369,7 @@ to the shared platform inventory that has not been reviewed.
       .status.artifact.revision == ("sha1:" + $rev) and
       (.metadata.generation as $g | any(.status.conditions[];
         .type == "Ready" and .status == "True" and .observedGeneration == $g))'
+  k3s kubectl -n flux-system get kustomization/issuers -o json | jq -e '.spec.suspend == true'
   k3s kubectl -n flux-system get kustomization/platform -o json | jq -e '.spec.suspend == true'
   k3s kubectl -n flux-platform get helmrelease/cert-manager -o json | jq -e '.spec.suspend == true'
 )
@@ -330,6 +395,15 @@ k3s kubectl -n flux-platform patch helmrelease cert-manager \
   --field-manager=flux-client-side-apply --type=merge -p '{"spec":{"suspend":false}}'
 ```
 
+After the platform root is healthy at the recovery SHA, verify the
+issuer declaration and account key before resuming the dependent root.
+
+```sh
+k3s kubectl -n flux-system patch kustomization issuers --type=merge -p '{"spec":{"suspend":false}}'
+```
+
+Require it to reach the recovery SHA. Repeat issuer, identity and consumer checks.
+
 If ownership is uncertain, isolate the cluster and stop both writers. Use an approved
 independent restore. A pre-transfer restore loses subsequent cluster-wide
 writes.
@@ -339,8 +413,8 @@ writes.
    datastore, complete `/persist/k3s` and independent volumes together.
 2. Check the recovery closure and verify `/var/lib/rancher/k3s` resolves
    to `/persist/k3s`. Match manifest and archive symlinks to the backup.
-   A pre-transfer restore needs the original chart without platform inputs.
-   A post-transfer restore needs the platform inputs without that chart.
+   A pre-transfer restore needs the original chart and issuer without platform inputs.
+   A post-transfer restore needs the platform inputs without either old input.
    Stop on missing or mixed inputs.
 3. With approval boot the matching generation without the mask. Verify a
    single owner, history, identity, issuance, renewal and consumers before

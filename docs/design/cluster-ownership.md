@@ -2,7 +2,15 @@
 
 Erebonia runs Flux Operator. [Live acceptance and historical tests](https://forgejo.internal/mutantmell-net/dotfiles/issues/205) cover the 2026-12-25 deployment of Operator 0.65.0 and Flux 2.8.8.
 
-For single-host Kubernetes clusters, the operator selects the platform and workload inputs together by activating a NixOS generation. Nix owns dependency selection, pinning, rendering and validation. Flux will reconcile the resources assigned to it. Keep each cluster independent.
+## Ownership rule
+
+NixOS owns the minimum bootstrap needed to recover independently. Keep k3s, host storage and networking, core PKI, Forgejo and everything required to bring it back available when Git reconciliation and CI are down. Include the Flux Operator bootstrap, its pinned local inputs, the exact `self.rev` source, and reconciliation trust boundaries in that foundation. Prove the recovery path before moving any dependency across it.
+
+Flux owns the complete declared lifecycle of everything that can safely wait for reconciliation. This includes platform software, its configuration and custom resources, workloads and their policies. Put reviewed artifact pins, Helm values, installation, upgrades, dependencies and health checks together in Git. Use the same declarations for fresh installation and adoption. Plan retirement explicitly, with safeguards for persistent resources. Keep migration procedures out of steady-state permissions and manifests.
+
+For single-host Kubernetes clusters the operator selects both sets of inputs by activating a NixOS generation. Nix validates the selected Git declarations without maintaining a second set of deployed artifact references. Keep each cluster independent.
+
+### Current deployment
 
 `hosts/erebonia/k3s/flux.nix` imports the shared bootstrap. NixOS supplies the pinned Operator HelmChart and FluxInstance. The Operator reconciles the four selected controllers and Flux CRDs. The Erebonia configuration enables a [Git root](../../modules/flux-git/default.nix) for a single pilot Deployment. NixOS owns its namespace, network policy, scoped permissions, trust, source and root. Follow the [pre-activation checks](fleet-delivery.md#erebonia-pilot) before deploying it. Several platform add-ons are still NixOS-managed. Installing controllers does not mean GitOps delivery is operational.
 
@@ -12,11 +20,11 @@ Migrate add-ons one at a time, with exactly one reconciler owning each resource.
 
 For cluster workloads, classify each resource by who maintains it. A single service can span several tiers. Git describes the rules for running a build or replacing a game server. Starting a build or replacing a crashed pod requires no Git change.
 
-| Tier                               | Lifecycle owner                                  | What changes here                                                                                                |
-| ---------------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| 1. Foundations                     | NixOS and host services                          | Hosts, persistent core services, credentials, k3s, image availability and the minimum Flux bootstrap             |
-| 2. Declared workloads and policies | Flux after adoption                              | Workload and coordinator definitions, capacity, access rules and network policies from reviewed manifests        |
-| 3. Runtime resources               | An agent, operator tool or Kubernetes controller | Job processes, build pods, VM instances and other resources created in response to demand or a declared workload |
+| Tier                               | Lifecycle owner                                  | What changes here                                                                                           |
+| ---------------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| 1. Foundations                     | NixOS and host services                          | Independent recovery, core PKI, k3s, Forgejo dependencies, Flux bootstrap, source and trust boundaries      |
+| 2. Declared platform and workloads | Flux after adoption                              | Add-ons, configuration, custom resources, workload definitions, capacity, access rules and network policies |
+| 3. Runtime resources               | An agent, operator tool or Kubernetes controller | Generated credentials, job processes, build pods, VM instances and other controller or on-demand resources  |
 
 The tiers describe responsibility. Review trust boundaries and deployment order separately. A controller can create durable resources, and an always-running service can replace its pods frequently. Keep controller-generated children and one-off operator requests, including recovery jobs, out of the Flux inventory.
 
@@ -83,7 +91,9 @@ Sample both lanes while busy. Short steps may finish between metrics scrapes. Co
 
 In the [proposed game service](https://forgejo.internal/mutantmell-net/dotfiles/issues/273), host infrastructure supplies storage and networking. Flux would declare the server workload, resource limits, Service, NetworkPolicy and persistent volume claim. [Friend access](deferred-decisions.md) also requires independent firewall rules on the NixOS subnet router. A standard Kubernetes workload controller can replace a failed server pod without a dedicated game coordinator. The world stays on durable storage. Quiesce writes before a CSI snapshot, resume play and verify the world by restoring into an isolated instance. Define snapshot retention separately from backups.
 
-For workload TLS, NixOS runs step-ca on Basel. The [one-way handoff](../cert-manager-handoff.md) transfers only the existing cert-manager Helm release. NixOS keeps the step-ca ClusterIssuer. cert-manager tracks renewal and writes the resulting TLS Secret. Leave that Secret under its control.
+For workload TLS, Basel retains step-ca and its private signing keys under NixOS. k3s keeps its independent control-plane CA. Today Erebonia supplies both cert-manager and its step-ca ClusterIssuer through k3s. The [one-way handoff](../cert-manager-handoff.md) transfers both to Flux. The platform HelmRelease installs the CRDs and waits for the webhook and startup API check. A dependent Kustomization applies the issuer with public CA trust. cert-manager registers the account, issues and renews certificates and maintains account and serving Secrets. Back up that runtime state privately.
+
+Treat reviewed platform releases as cluster administration. NixOS enrolls allowed release names and targets and provides a shared privileged installer in an isolated namespace. Restrict publishing to the dedicated platform root. Anyone who controls its sources, chart content, values, release objects or credentials can control the cluster. Keep ordinary workloads, their publishers and the pilot outside that boundary.
 
 ### Bootstrap and recovery
 
@@ -169,7 +179,7 @@ Before switching distributions, compare each installed CRD's `status.storedVersi
 ### Current pin coverage
 
 - Erebonia and the Flux and Woodpecker VM tests share `pkgs.mmell.k3s`, currently k3s 1.36 from locked Nixpkgs.
-- Nix supplies verified archives for Flux, cert-manager, Kyverno and Multus. Erebonia selects the source, Kustomize, Helm and notification controllers from the Operator’s pinned embedded distribution. Other chart-managed images still need qualification during add-on migration.
+- Nix currently supplies verified archives for Flux, cert-manager, Kyverno and Multus. After adoption, Flux fetches cert-manager from the Git-selected OCI digest. Retire its active Nix chart selection during staging. Erebonia selects the source, Kustomize, Helm and notification controllers from the Operator’s pinned embedded distribution. Other chart-managed images still need qualification during add-on migration.
 - Nix verifies the KubeVirt operator YAML. Operator-selected images and the macvtap DaemonSet tag remain outside bootstrap validation.
 
 ### Woodpecker preloads

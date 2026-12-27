@@ -7,6 +7,13 @@ stateless pilot. [Erebonia integration](https://forgejo.internal/mutantmell-net/
 and individual [workload transfers](https://forgejo.internal/mutantmell-net/dotfiles/issues/207)
 still need separate qualification. Existing host owners stay in place.
 
+Follow the [ownership rule](cluster-ownership.md#ownership-rule) when adding a
+platform dependency. The generation selects one Git commit. Flux installs and
+upgrades adopted add-ons from pins in that commit. Keep privileged platform
+delivery separate from the pilot and review changes to both inventories
+before activating a shared source update. See the [cert-manager procedure](../cert-manager-handoff.md)
+for the first handoff, its recovery floor and artifact checks.
+
 ## Deployment authority
 
 | Change                                          | Who selects the revision              | What follows                                                           |

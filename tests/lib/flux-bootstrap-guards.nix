@@ -20,7 +20,7 @@
   # Production uses the flake revision. Exercise that binding independently
   # of the disposable Git remote's build-time commit substitution.
   git = withPlatform false {};
-  withPlatform = platform: charts: self: let
+  withPlatform = platform: k3s: self: let
     cfg =
       (import (pkgs.path + "/nixos") {
         system = "x86_64-linux";
@@ -32,11 +32,12 @@
             ++ lib.optional platform ../../hosts/erebonia/k3s/platform.nix;
           system.stateVersion = "26.05";
           boot.isContainer = true;
-          services.k3s = {
-            enable = true;
-            package = pkgs.mmell.k3s;
-            autoDeployCharts = charts;
-          };
+          services.k3s =
+            {
+              enable = true;
+              package = pkgs.mmell.k3s;
+            }
+            // k3s;
         };
       }).config;
     failures = map (a: a.message) (lib.filter (a: !a.assertion) cfg.assertions);
@@ -51,7 +52,7 @@
   clean = git {inherit rev;};
   adopted = withPlatform true {} {inherit rev;};
   competing = withPlatform true {
-    cert-manager = {
+    autoDeployCharts.cert-manager = {
       name = "cert-manager";
       repo = "https://charts.example.invalid";
       version = "1.20.2";
@@ -59,7 +60,18 @@
     };
   } {inherit rev;};
   delivery = adopted.manifests.flux-platform.content;
-  releaseRoot = (lib.findSingle (obj: obj.kind == "Kustomization") null null delivery).spec;
+  competingIssuer = withPlatform true {
+    manifests.stepca-clusterissuer.content = [];
+  } {inherit rev;};
+  find = kind: name: lib.findSingle (obj: obj.kind == kind && obj.metadata.name == name) null null delivery;
+  releaseRoot = (find "Kustomization" "platform").spec;
+  issuerRoot = (find "Kustomization" "issuers").spec;
+  withoutIssuers = import ../../kubernetes/platform.nix {
+    inherit lib;
+    path = "./kubernetes/clusters/example";
+    targets.example = "example";
+  };
+  installer = find "ClusterRoleBinding" "install-platform";
   source = (clean.resource "GitRepository").spec;
   root = (clean.resource "Kustomization").spec;
   trust = clean.resource "Secret";
@@ -82,13 +94,43 @@ in
   assert source.url == "https://forgejo.internal/mutantmell-net/dotfiles.git";
   assert root.path == "./kubernetes/clusters/erebonia" && root.serviceAccountName == "nixos" && root.targetNamespace == "flux-pilot";
   assert adopted.valid && !(clean.manifests ? flux-platform);
-  assert competing.failures == ["Platform adoption requires the pinned Flux source and retirement of the k3s cert-manager chart."];
+  assert competing.failures == ["Platform adoption requires the pinned Flux source and retirement of the k3s cert-manager chart and issuer."];
+  assert competingIssuer.failures == competing.failures;
   assert releaseRoot.sourceRef == root.sourceRef && releaseRoot.path == "${root.path}/platform";
   assert releaseRoot.serviceAccountName == "publish-platform" && releaseRoot.targetNamespace == "flux-platform" && !releaseRoot.prune;
-  assert lib.all (item:
-    (item.kind != "ClusterRole" || lib.all (r: r ? resourceNames || r.verbs == ["list" "watch"]) item.rules)
-    && (item.roleRef.name or null) != "cluster-admin")
-  delivery;
+  assert releaseRoot.wait && issuerRoot.wait && !issuerRoot.prune;
+  assert issuerRoot.dependsOn == [{name = "platform";}] && issuerRoot.sourceRef == root.sourceRef;
+  assert issuerRoot.path == "${root.path}/issuers" && issuerRoot.serviceAccountName == "publish-issuers";
+  assert !lib.any (obj: builtins.elem obj.metadata.name ["issuers" "publish-issuers"]) withoutIssuers;
+  assert (find "ClusterRole" "publish-issuers").rules
+  == [
+    {
+      apiGroups = ["cert-manager.io"];
+      resources = ["clusterissuers"];
+      resourceNames = ["step-ca"];
+      verbs = ["get" "patch"];
+    }
+  ];
+  assert installer.roleRef.name == "cluster-admin";
+  assert installer.subjects
+  == [
+    {
+      kind = "ServiceAccount";
+      namespace = "flux-platform";
+      name = "install-platform";
+    }
+  ];
+  assert (find "RoleBinding" "publish-platform").subjects
+  == [
+    {
+      kind = "ServiceAccount";
+      namespace = "flux-system";
+      name = "publish-platform";
+    }
+  ];
+  assert map (r: r.resources) (find "Role" "publish-platform").rules == [["helmreleases"] ["ocirepositories"]];
+  assert (find "ValidatingAdmissionPolicyBinding" "isolate-platform").spec.validationActions == ["Deny"];
+  assert (find "ValidatingAdmissionPolicyBinding" "publish-platform").spec.validationActions == ["Deny"];
   assert namespace.kind == "Namespace" && namespace.metadata.name == root.targetNamespace;
   assert namespace.metadata.labels."pod-security.kubernetes.io/enforce" == "restricted";
   assert policy.kind == "NetworkPolicy" && policy.metadata.namespace == root.targetNamespace;
@@ -131,8 +173,9 @@ in
     } ''
       # The pilot has no remote bases, substitutions or child sources.
       kustomize build "${../../kubernetes}/clusters/erebonia/platform" > platform.yaml
+      kustomize build "${../../kubernetes}/clusters/erebonia/issuers" > issuers.yaml
       python - "${../.. + "/${root.path}"}" <<'PY'
-      import pathlib, re, sys, yaml
+      import base64, pathlib, re, sys, yaml
       path = pathlib.Path(sys.argv[1])
       assert yaml.safe_load((path / "kustomization.yaml").read_text()) == {
           "apiVersion": "kustomize.config.k8s.io/v1beta1",
@@ -147,6 +190,16 @@ in
       container, = pod["containers"]
       assert re.fullmatch(r"registry[.]k8s[.]io/pause@sha256:[0-9a-f]{64}", container["image"])
 
+      issuer, = yaml.safe_load_all(pathlib.Path("issuers.yaml").read_text())
+      assert issuer["kind"] == "ClusterIssuer" and issuer["metadata"]["name"] == "step-ca"
+      acme = issuer["spec"]["acme"]
+      assert acme["privateKeySecretRef"] == {"name": "step-ca-acme-account-key"}
+      assert acme["server"] == "https://basel.internal.mutantmell.net/acme/acme/directory"
+      assert base64.b64decode(acme["caBundle"], validate=True) == (
+          pathlib.Path("${pkgs.mmell.lib.data.pki.root}").read_bytes()
+          + pathlib.Path("${pkgs.mmell.lib.data.pki.intermediate}").read_bytes())
+      assert acme["solvers"] == [{"http01": {"ingress": {"ingressClassName": "traefik"}}}]
+
       # This path is deliberately absent from the pilot inventory.
       objects = list(yaml.safe_load_all(pathlib.Path("platform.yaml").read_text()))
       chart, = [obj for obj in objects if obj["kind"] == "OCIRepository"]
@@ -160,7 +213,8 @@ in
       assert "suspend" not in hr
       assert hr["chartRef"] == {"kind": "OCIRepository", "name": chart["metadata"]["name"]}
       assert hr["releaseName"] == hr["targetNamespace"] == hr["storageNamespace"] == "cert-manager"
-      assert hr["serviceAccountName"] == "install-cert-manager" and hr["values"]["crds"]["enabled"]
+      assert hr["install"]["createNamespace"] and "kubeConfig" not in hr
+      assert hr["serviceAccountName"] == "install-platform" and hr["values"]["crds"]["enabled"]
       assert hr["upgrade"]["remediation"] == {"retries": 0, "remediateLastFailure": False}
       values = hr["values"]
       images = [values] + [values[key] for key in ("webhook", "cainjector", "acmesolver", "startupapicheck")]
