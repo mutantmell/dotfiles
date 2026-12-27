@@ -1,7 +1,7 @@
 # One-way cert-manager adoption on Erebonia
 
 **Default owner is k3s.** Git's pilot Kustomization lists only the pilot and
-cannot apply anything from [the child directory](../kubernetes/clusters/erebonia/cert-manager).
+cannot apply anything from [the platform directory](../kubernetes/clusters/erebonia/platform).
 The handoff is for an existing healthy cert-manager v1.20.2 release. It does
 not install onto an empty cluster. Keep the step-ca ClusterIssuer with k3s.
 cert-manager continues to own issuance, renewal and generated Secrets.
@@ -18,7 +18,7 @@ history and verified chart/image bytes available without a new CI build.
   Check `helm history cert-manager -n cert-manager`, current values, hooks,
   field managers and all six CRDs. Stop on pending or failed revisions, active
   installer jobs, controller errors, competing writers, unexpected resources
-  or consumers needed for boot or recovery. Confirm `flux-cert-manager`,
+  or consumers needed for boot or recovery. Confirm `flux-platform`,
   the new reconciliation names, RBAC and admission policy names are unused.
 - Inventory Certificates, webhooks, consumers and ACME dependencies. Exercise
   issuance and renewal through a reviewed test name and verify the serving
@@ -40,110 +40,179 @@ history and verified chart/image bytes available without a new CI build.
   lost writes. Use private backup storage. Neither a Nix generation nor Helm
   history replaces these backups.
 
-## Hold the existing writer
+## Review the permanent boundary
 
-Build a reviewed generation setting `erebonia.certManagerOwner = "held";`
-in [the Erebonia k3s configuration](../hosts/erebonia/k3s/default.nix), at the
-same level as `services.k3s`. Do not activate it yet. Prepare a separate
-reviewed `"flux"` generation for after the hold. Neither a direct switch to
-Flux nor sequential filenames in the k3s manifest directory provide ordering.
-Always complete and verify the hold first.
+[The host module](../hosts/erebonia/k3s/platform.nix) is deliberately
+absent from Erebonia's imports. When enabled, [the shared publisher](../kubernetes/platform.nix)
+reads the same generation-pinned GitRepository as the pilot, applies
+HelmRelease and OCIRepository objects in `flux-platform` and waits without
+pruning. The pilot retains its Deployment-only grant. Use one publisher per
+trust boundary. Add a [Git base](../kubernetes/bases/cert-manager) and
+reference it from the cluster's platform directory for each reviewed
+release. Use distinct release names across boundaries. The release and
+HelmRelease names must match. Set both target and storage to the same
+explicit namespace and keep it unchanged across upgrades.
 
-On the authorized host, confirm the HelmChart has the expected UID and
-finalizer, no deletion timestamp and no unfinished job. Record the AddOn and
-source path. Check the old link points to that generation's chart. Stop on any
-mismatch. Removing the input alone leaves an active writer. Deleting the
-HelmChart can uninstall the release.
+Review [installer grants](../hosts/erebonia/k3s/cert-manager-flux.nix)
+separately. Helm impersonates `install-cert-manager`. It can read and
+modify credentials in cert-manager, bind and escalate named roles and
+change named webhooks and CRDs. These rights can confer cluster control.
+Treat every publisher, installer and Git input in the boundary as privileged.
+Admission enforces local OCI references, installer naming, release identity
+and a deletion block. It does not attest artifacts, constrain values or
+prevent misuse of these rights. Review digest and image changes in Git,
+run `./scripts/agent-preflight.sh flux-bootstrap-guards` and verify the
+rendered chart and supply chain independently. A digest alone cannot
+authenticate a publisher. Keep credentials out of this namespace and Git.
+
+## Prepare two reviewed commits
+
+1. In a staging commit, remove only the cert-manager inputs from
+   [active charts](../hosts/erebonia/k3s/active-charts.nix) and the
+   [chart declaration](../hosts/erebonia/k3s/cert-manager.nix). Keep the
+   issuer, Git base, cluster path and historical pin in the registry.
+   The [pin check](../tests/lib/test-pins.nix) exercises only active
+   charts. Run the `cluster-dependencies` check at both revisions. Leave platform delivery disabled.
+2. In the adoption commit import `./platform.nix` from
+   [Erebonia k3s](../hosts/erebonia/k3s/default.nix). Change no Git
+   delivery inputs. Evaluate both systems, inspect chart sets, generated
+   manifests and tmpfiles. Neither may recreate the old YAML or archive.
+
+Set `boot.loader.systemd-boot.configurationLimit = 1;` and disable boot
+counting in both commits. Before retirement stage only the first commit
+using `nixos-rebuild boot --flake .#erebonia`. **Staging arms the next
+reboot immediately.** Keep independent rescue media and offline copies
+of old closures. Verify the menu before each reboot.
+
+- Check `systemctl list-timers --all`, `bootctl status`, `bootctl list`
+  and `grep -H '^options ' /boot/loader/entries/nixos-*.conf`. Disable
+  automatic updates and rollback. Exclude stale one-shot, fallback,
+  custom and other profile entries. Require exactly one Erebonia entry
+  selected by default with `init=` pointing at the reviewed system's
+  `/init`. Check the system profile points at that same closure.
+- Stop on any mismatch. Keep console supervision, repair the menu and
+  check again. The limit applies per profile and leaves old profile
+  links intact. Restrict manual switches and rollback access too.
+
+## Retire the k3s writer once
+
+This procedure deliberately bypasses the k3s uninstall finalizer. It is
+version-specific and differs from the retained-chart rehearsal in
+[#382](https://forgejo.internal/mutantmell-net/dotfiles/issues/382).
+Require live approval for this exact operation and rehearse on an isolated
+copy first. Do not let automated deployment run any part of it. During
+the freeze inspect the original objects and record their UIDs. Stop if
+another writer could act, either Job is active, an uninstall Job exists,
+or anything differs from the expected inventory.
 
 ```sh
-k3s kubectl -n kube-system get addon/cert-manager helmcharts.helm.cattle.io/cert-manager -o yaml
-k3s kubectl -n kube-system get jobs
-readlink /var/lib/rancher/k3s/server/manifests/cert-manager.yaml
+ks() { k3s kubectl -n kube-system "$@"; }
+hc=helmcharts.helm.cattle.io
+manifest=/var/lib/rancher/k3s/server/manifests/cert-manager.yaml
+archive=/var/lib/rancher/k3s/server/static/charts/cert-manager.tgz
+ks get addon/cert-manager "$hc/cert-manager" -o yaml
+ks get job,pod,sa,helmchartconfigs.helm.cattle.io
+k3s kubectl get clusterrolebinding helm-kube-system-cert-manager -o yaml
+readlink "$manifest"
+readlink "$archive"
 ```
 
-After the verified backup and freeze, unlink only that confirmed symlink
-and patch the retained HelmChart **before** installing the hold policy.
-The policy freezes its spec. Do not delete the AddOn, HelmChart or finalizer.
+Verify both symlinks against the active closure. Record the resolved
+manifest path as `ORIGINAL`. Verify the chart has no deletion timestamp
+and its only finalizer is `wrangler.cattle.io/on-helm-chart-remove`.
+After the backup, unlink only those verified inputs and quiesce the chart.
+Create the [temporary guard](operations/retire-cert-manager.yaml) directly,
+outside the manifest directory. Stop on any command failure.
 
 ```sh
-unlink /var/lib/rancher/k3s/server/manifests/cert-manager.yaml
-k3s kubectl -n kube-system patch helmcharts.helm.cattle.io cert-manager --type=merge \
+unlink "$manifest"
+unlink "$archive"
+ks patch "$hc" cert-manager --type=merge \
   -p '{"metadata":{"annotations":{"helmcharts.helm.cattle.io/unmanaged":"true"}},"spec":{"failurePolicy":"abort"}}'
+k3s kubectl create -f docs/operations/retire-cert-manager.yaml
+k3s kubectl get validatingadmissionpolicy hold-cert-manager -o yaml
 ```
 
-Verify the same UID, `unmanaged=true`, `failurePolicy=abort`, preserved
-`wrangler.cattle.io/on-helm-chart-remove` and no pending deletion. Stop
-on any change in release history, activity or health. Activate the held
-generation. It omits the old chart and keeps three admission policies
-and bindings in the NixOS-managed `cert-manager-hold` AddOn. Confirm
-all three policies have observed their current generation with no type warnings.
+Require observed generation and no type warnings. Verify unchanged UID,
+unmanaged annotation, abort policy and no pending deletion. If present,
+archive evidence for the completed, successful, inactive installer Job,
+then delete just that Job with foreground propagation. Require no related
+Jobs or Pods. Each server dry run below must fail specifically with
+`cert-manager migration guard`.
 
 ```sh
-k3s kubectl get validatingadmissionpolicy,validatingadmissionpolicybinding
-k3s kubectl get validatingadmissionpolicy hold-cert-manager adopt-cert-manager pin-cert-manager-chart -o yaml
-k3s kubectl -n kube-system get addon/cert-manager-hold
+ks annotate "$hc" cert-manager helmcharts.helm.cattle.io/unmanaged- --dry-run=server
+ks create job helm-install-cert-manager --image=invalid --dry-run=server
+ks create job helm-delete-cert-manager --image=invalid --dry-run=server
 ```
 
-Require each of these **server dry runs** to fail specifically with
-`cert-manager held by Flux`. A missing object or unrelated denial is not a pass.
-
-```sh
-k3s kubectl -n kube-system delete helmcharts.helm.cattle.io cert-manager --dry-run=server
-k3s kubectl -n kube-system annotate helmcharts.helm.cattle.io cert-manager \
-  helmcharts.helm.cattle.io/unmanaged- --dry-run=server
-```
-
-If a completed `helm-install-cert-manager` Job remains, verify it succeeded
-and archive the evidence before deleting just that completed Job. Check
-server dry runs of `k3s kubectl -n kube-system create job NAME --image=invalid --dry-run=server`
-for both `helm-install-cert-manager` and `helm-delete-cert-manager` yield
-the same denial. Verify neither Job returns and the old release is still
-deployed before proceeding.
-
-## Review access before boot
-
-Review the grants in [the host module](../hosts/erebonia/k3s/cert-manager-flux.nix).
-The isolated publisher applies HelmRelease and OCIRepository only in
-`flux-cert-manager`. The installer can access all Secrets in `cert-manager`
-for Helm storage, change named RBAC including bind/escalate, and change
-named CRDs and admission webhooks. Admission pins OCI name, URL, manifest
-digest and exact Helm layer selection, rejecting alternate refs, insecure
-transport and credential overrides. It does not constrain arbitrary Helm
-values or post-render patches. Treat the publisher, installer, Git inputs and
-policy changes as cluster-privileged. Keep Helm grants away from the
-pilot account. Approval includes retaining the inert
-chart and all three admission policies through upgrades and disaster recovery.
-They guard specific resources and Job names. Administrators can bypass them.
-
-## Gate the first Flux boot
-
-The child can reconcile the held Git artifact before source-controller
-fetches the new SHA. Review the three regular YAML files in **both**
-commits. Require identical trees, no remote bases, substitutions or
-symlinks, and unchanged source filters. Freeze other updates to the shared
-source. From the clean held checkout on Erebonia after activation, record
-`HELD_REV=$(git rev-parse HEAD)` and
-`HELD_SYSTEM=$(nix eval --raw .#nixosConfigurations.erebonia.config.system.build.toplevel.outPath)`.
-In the clean published first Flux checkout, run the following Bash check.
-Require exit zero and `true`. On failure stop, repair or stage another
-reviewed hold and repeat. Do not rely on checking the SHA after adoption.
+Recheck release health, history and writer inactivity. With the guard in
+place, request deletion using `ks delete "$hc" cert-manager --wait=false`.
+Require the same unmanaged object to remain terminating with only the
+expected finalizer. Stop on any Job, policy failure, unexpected change
+or disappearance. Use the UID recorded **before** quiescing as
+`CHART_UID`. Run in Bash. Never remove other finalizers, clear the
+annotation or retry a failed precondition blindly.
 
 ```bash
 (
   set -euo pipefail
-  held=${HELD_REV:?set the reviewed held commit}
-  test /run/current-system -ef "${HELD_SYSTEM:?set the reviewed held closure}"
+  patch=$(ks get "$hc" cert-manager -o json | jq -ec --arg uid "${CHART_UID:?}" '
+    select(.metadata.uid==$uid and .metadata.deletionTimestamp!=null
+      and .metadata.annotations["helmcharts.helm.cattle.io/unmanaged"]=="true"
+      and .spec.failurePolicy=="abort"
+      and .metadata.finalizers==["wrangler.cattle.io/on-helm-chart-remove"]) |
+    [{op:"test",path:"/metadata/uid",value:$uid},
+     {op:"test",path:"/metadata/resourceVersion",value:.metadata.resourceVersion},
+     {op:"test",path:"/metadata/finalizers/0",value:.metadata.finalizers[0]},
+     {op:"remove",path:"/metadata/finalizers/0"}]')
+  ks patch "$hc" cert-manager --type=json -p "$patch"
+)
+```
+
+Wait for garbage collection. Verify the chart, Jobs, `helm-cert-manager`
+account and generated configuration have gone. Require
+`ks create -f "$ORIGINAL" --dry-run=server` to fail with the guard message.
+Audit and remove the two residual objects only after comparing their UIDs
+and ownership against the original inventory. The binding must grant
+cluster-admin solely to `kube-system:helm-cert-manager` with
+`objectset.rio.cattle.io/owner-name=cert-manager`. Verify the AddOn
+points to the retired manifest and has no other dependents.
+
+```sh
+k3s kubectl delete clusterrolebinding helm-kube-system-cert-manager
+ks delete addons.k3s.cattle.io cert-manager
+helm history cert-manager -n cert-manager
+```
+
+Boot the staged generation under guard. Verify the reviewed closure,
+no cert-manager chart inputs on disk or in tmpfiles, no stale AddOn,
+binding, Jobs or chart and unchanged release history, identity and health.
+
+## Gate the first Flux boot
+
+Flux can publish from the previous Git artifact before fetching the new
+SHA. In the clean adoption checkout, compare the **entire** Kubernetes
+tree against `STAGED_REV`, the clean published staging SHA. Verify the
+running closure against its recorded `STAGED_SYSTEM`. Inspect both trees
+for only reviewed local resources, no substitutions, remote bases or
+symlinks, and unchanged source filters. Freeze the source until adoption.
+Require exit zero and `true`.
+
+```bash
+(
+  set -euo pipefail
+  staged=${STAGED_REV:?set the reviewed staged commit}
+  test /run/current-system -ef "${STAGED_SYSTEM:?set the reviewed staged closure}"
   dirty=$(git status --porcelain)
   test -z "$dirty"
-  child=kubernetes/clusters/erebonia/cert-manager
-  test "$(git rev-parse --verify "$held^{commit}")" = "$held"
-  tree=$(git rev-parse --verify "$held:$child")
+  child=kubernetes
+  test "$(git rev-parse --verify "$staged^{commit}")" = "$staged"
+  tree=$(git rev-parse --verify "$staged:$child")
   test "$tree" = "$(git rev-parse --verify "HEAD:$child")"
-  test "$(git ls-tree HEAD:"$child" | awk '{print $1,$4}')" = \
-    "$(printf '%s\n' "100644 chart.yaml" "100644 kustomization.yaml" "100644 release.yaml")"
-  git diff --exit-code "$held" HEAD -- ':(glob)**/.sourceignore' ':(glob)**/.gitattributes'
+  git diff --exit-code "$staged" HEAD -- ':(glob)**/.sourceignore' ':(glob)**/.gitattributes'
   k3s kubectl -n flux-system get gitrepository/nixos -o json |
-    jq -e --arg rev "$held" '
+    jq -e --arg rev "$staged" '
       .spec.url == "https://forgejo.internal/mutantmell-net/dotfiles.git" and
       .spec.ref == {commit: $rev} and (.spec.suspend != true) and
       .status.artifact.revision == ("sha1:" + $rev) and
@@ -152,139 +221,83 @@ reviewed hold and repeat. Do not rely on checking the SHA after adoption.
 )
 ```
 
-**Staging arms the next reboot immediately.** With the write freeze and independent
-rescue media in place, use the first Flux commit with
-`boot.loader.systemd-boot.configurationLimit = 1;` and boot counting off.
-Verify the expected owner, generation limit and boot counting values
-(`flux`, `1`, `false`). Confirm no active automatic upgrade or rollback
-service, pending EFI override or competing deployment. Preserve the
-matching old closures separately. Erebonia's weekly `nh-clean` can expire
-old generations.
-
-```sh
-nix eval --raw .#nixosConfigurations.erebonia.config.erebonia.certManagerOwner
-nix eval --json .#nixosConfigurations.erebonia.config.boot.loader.systemd-boot.configurationLimit
-nix eval --json .#nixosConfigurations.erebonia.config.boot.loader.systemd-boot.bootCounting.enable
-systemctl list-timers --all
-bootctl status
-bootctl list
-```
-
-With approval run `nixos-rebuild boot --flake .#erebonia`. Before
-rebooting, require the held system still running and the system profile
-pointing at the reviewed new closure. Check `bootctl status`, `bootctl list`
-and `grep -H '^options ' /boot/loader/entries/nixos-*.conf`. Require
-exactly one Erebonia entry with `init=` matching that new closure's
-`/init`, selected by default, no stale one-shot or fallback entry, and
-no pre-transfer generation available to boot. On mismatch keep the host
-running under console supervision, repair the staged boot menu and
-repeat all checks. The limit applies per profile and does not remove
-other profiles, custom entries or old system profile links.
-
-```sh
-test /run/current-system -ef "$HELD_SYSTEM"
-test /nix/var/nix/profiles/system -ef "$(nix eval --raw .#nixosConfigurations.erebonia.config.system.build.toplevel.outPath)"
-```
+Stage the adoption commit with the same boot command and repeat the menu
+and profile checks above. Reboot only after all checks pass.
 
 ## Adopt and verify
 
-After all gates pass, reboot into the staged Flux generation. Verify
-`/run/current-system` matches the reviewed Flux closure. The new
-Kustomization uses the same pinned source as the pilot. It publishes only
-the OCIRepository and HelmRelease, with pruning off. Wait for **current**
-Ready conditions, matching applied SHA and an upgrade in the original
-release history. Kubernetes readiness alone missed a failed revision in
-[the reversal experiment](https://forgejo.internal/mutantmell-net/dotfiles/issues/381).
+Confirm the expected running closure, current Ready conditions, selected
+SHA, two inventory entries and an upgrade in the **existing** Helm history.
+Check the OCI artifact digest against the chart layer above. Compare
+identities and runtime digests, run the consumer and renewal tests, then
+force fresh reconciliation and repeat. Check admission status and verify
+server dry runs of changing installer, release identity, target or storage
+fail specifically under `publish-platform`. A suspend dry run should succeed.
 
 ```sh
-k3s kubectl -n flux-system get gitrepository/nixos kustomization/cert-manager -o yaml
-k3s kubectl -n flux-cert-manager get ocirepository,helmrelease -o yaml
+k3s kubectl -n flux-system get gitrepository/nixos kustomization/platform -o yaml
+k3s kubectl -n flux-platform get ocirepository,helmrelease -o yaml
+k3s kubectl get validatingadmissionpolicy publish-platform -o yaml
 helm history cert-manager -n cert-manager
 k3s kubectl -n cert-manager get deployment,pods
 k3s kubectl get clusterissuer/step-ca
 ```
 
-Confirm the OCI artifact digest equals the Jetstack archive hash above.
-Helm can append the OCI manifest digest prefix to the chart version.
-Compare UIDs, CRDs, keys, hook and runtime images to the baseline and
-reviewed pins. Repeat the consumer test, issuance and renewal. Verify
-the hold, no competing jobs, identities, Git recovery and Helm history
-again after reboot. Admission can temporarily reject HelmRelease writes
-while the API server discovers the HelmChart CRD. Wait for fresh successful
-reconciliation. Never bypass a denial. Confirm a server dry-run suspend succeeds while
-changing the chart reference or installer fails specifically with the
-`adopt-cert-manager` policy. Also require the OCI URL patch to fail specifically with
-`pin-cert-manager-chart`. Require both access checks to report `no`.
-
-```sh
-k3s kubectl -n flux-cert-manager patch helmrelease cert-manager --dry-run=server \
-  --type merge -p '{"spec":{"suspend":true}}'
-k3s kubectl -n flux-cert-manager patch helmrelease cert-manager --dry-run=server \
-  --type merge -p '{"spec":{"serviceAccountName":"default"}}'
-k3s kubectl -n flux-cert-manager patch ocirepository cert-manager-v1-20-2 --dry-run=server \
-  --type merge -p '{"spec":{"url":"oci://example.invalid/other"}}'
-k3s kubectl -n flux-cert-manager auth can-i create helmreleases.helm.toolkit.fluxcd.io \
-  --as=system:serviceaccount:flux-system:nixos
-k3s kubectl -n cert-manager auth can-i get secrets \
-  --as=system:serviceaccount:flux-system:publish-cert-manager
-```
-
-Record operator acceptance before resuming writes.
+After verifying all stale boot paths and old inputs are excluded, remove
+the temporary guard with `k3s kubectl delete -f docs/operations/retire-cert-manager.yaml`.
+Reboot into the same chart-free generation. Repeat the absence checks,
+Git recovery, reconciliation and identity tests. Require operator acceptance
+before lifting the freeze. No policy now prevents an administrator from
+reintroducing the old writer.
 
 ## Recovery
 
-Preserve the first accepted Flux-owned generation as the oldest routine
-rollback target. Exclude all prior generations including 96 and the hold
-from automatic rollback, boot selections and normal operations. Never use
-blind `--rollback`. Raise the boot limit only as compatible generations
-accumulate. Check every staged menu before reboot, including after profile
-cleanup. Never restore an unlimited menu while old profiles remain. Keep
-pre-handoff inputs offline for coordinated disaster recovery only.
-Rollback to a compatible Flux-owned selection retains the hold. Select
-only compatible schemas and persistent data. Budget ten Helm history
-entries including failed attempts. Before changing chart versions, prepare an
-intermediate generation with both reviewed names allowed by
-`adopt-cert-manager`, both complete name/URL/digest/layer tuples allowed
-by `pin-cert-manager-chart` (OR the two tuples, never mix fields), and
-all required scoped grants. Keep the old
-release selected until you verify admission. Retain that compatible
-generation as the rollback target. In the next generation select the new
-versioned OCIRepository name and its image pins. Rehearse the reverse
-selection while both names remain allowed. Preserve old bytes and both
-names throughout the rollback window. Audit old sources separately
-because pruning is off.
+Treat the first accepted Flux generation as the oldest routine rollback
+target. Keep generation 96, staging and all older inputs offline for
+disaster recovery only. Never use blind `--rollback`. Raise the boot limit
+only as compatible generations accumulate. Check every staged menu, even
+after profile cleanup. Retain old OCI names and chart and image bytes.
+Review grants, CRD compatibility and data before every update and rollback.
+Budget ten history entries including failed attempts. Pruning is disabled.
+Audit obsolete sources separately.
 
-Stop on overlap, failed history, unexpected UID/key drift or failed probes.
-Keep the old chart held. Freeze writes. Suspend publishing first, then
-suspend the HelmRelease if present and verify both conditions before repair.
+Stop on overlap, failed history, unexpected identity drift or failed
+probes. Freeze writes. Suspend publishing first, then the HelmRelease
+if present. Verify suspension after every AddOn or host change.
 
 ```sh
-k3s kubectl -n flux-system patch kustomization cert-manager --type=merge -p '{"spec":{"suspend":true}}'
-k3s kubectl -n flux-cert-manager patch helmrelease cert-manager --type=merge -p '{"spec":{"suspend":true}}'
+k3s kubectl -n flux-system patch kustomization platform --type=merge -p '{"spec":{"suspend":true}}'
+k3s kubectl -n flux-platform patch helmrelease cert-manager --type=merge -p '{"spec":{"suspend":true}}'
 ```
 
-Recheck suspension after any NixOS or AddOn change. If the hold is damaged,
-admission may deny suspension. Isolate the cluster and stop controllers
-before restoring anything. Never clear the annotation, strip the finalizer
-or delete the HelmRelease to undo the handoff. Recover a compatible release
-by reviewing the selected commit and restoring reconciliation under Flux.
-If necessary, stop both writers and use the approved independent restore
-procedure. A pre-transfer restore discards subsequent cluster-wide writes.
+Never delete the HelmRelease or re-enable the old chart as rollback.
+For a compatible Flux recovery, select the reviewed generation, keeping
+the release suspended. Resume publishing first. Verify the Git artifact
+and the Kustomization's attempted SHA, then inspect the applied HelmRelease
+spec and OCI digest while the release is still suspended. The root waits
+on release health, so check its successful SHA after explicitly resuming
+the HelmRelease. Recheck current Ready conditions, history and identity.
 
-1. Isolate the host. Boot matching recovery media or the backed-up
-   generation with `systemd.mask=k3s.service` on the kernel command line.
-   Check `systemctl status k3s` and confirm it is masked and stopped.
-   Restore the matching host identity, server token, datastore, **whole**
-   `/persist/k3s` tree and independent volumes at one recovery point.
-   The initrd root reset leaves this data directory intact.
-2. Before starting k3s, verify `/run/current-system` against the recorded
-   recovery closure and `readlink -f /var/lib/rancher/k3s` against
-   `/persist/k3s`. Compare `server/manifests`, symlink targets and
-   `server/static/charts` there against the backed-up generation.
-   A pre-transfer restore must have the old chart and **no** delivery or
-   hold manifests. A Flux-owned restore must have matching protections,
-   retained inactive chart in the database and delivery inputs, and no
-   k3s cert-manager install manifest. Stop on missing or mixed inputs.
-3. Only after approval boot the matching generation without the temporary
-   mask. Confirm a single writer, history, identity, issuance, renewal and
-   consumers before reopening access.
+```sh
+k3s kubectl -n flux-system patch kustomization platform --type=merge -p '{"spec":{"suspend":false}}'
+k3s kubectl -n flux-system get gitrepository/nixos kustomization/platform -o yaml
+k3s kubectl -n flux-platform get helmrelease,ocirepository -o yaml
+# Only after confirming the selection and desired state
+k3s kubectl -n flux-platform patch helmrelease cert-manager --type=merge -p '{"spec":{"suspend":false}}'
+```
+
+If ownership is uncertain, isolate the cluster and stop both writers. Use an approved
+independent restore. A pre-transfer restore loses subsequent cluster-wide
+writes.
+
+1. Boot matching offline media with `systemd.mask=k3s.service` and verify
+   k3s is masked and stopped. Restore the host identity, server token,
+   datastore, complete `/persist/k3s` and independent volumes together.
+2. Check the recovery closure and verify `/var/lib/rancher/k3s` resolves
+   to `/persist/k3s`. Match manifest and archive symlinks to the backup.
+   A pre-transfer restore needs the original chart without platform inputs.
+   A post-transfer restore needs the platform inputs without that chart.
+   Stop on missing or mixed inputs.
+3. With approval boot the matching generation without the mask. Verify a
+   single owner, history, identity, issuance, renewal and consumers before
+   reopening access.

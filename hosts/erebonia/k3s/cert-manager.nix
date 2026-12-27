@@ -29,23 +29,19 @@
       | ${pkgs.coreutils}/bin/base64 -w0 > $out
   '');
 in {
-  imports = [./cert-manager-flux.nix];
-
   # cert-manager Helm chart, pinned. autoDeployCharts fetches the chart tgz at
   # build time (FOD, hash-pinned) and hands it to k3s' helm-controller as a
   # HelmChart CR — no in-cluster network fetch, no imperative `helm install`.
-  services.k3s.autoDeployCharts = lib.mkIf (config.erebonia.certManagerOwner == "k3s") {
-    cert-manager = {
-      targetNamespace = "cert-manager";
-      createNamespace = true;
-      values = {
-        # Let the chart manage the CRDs (the ClusterIssuer below needs them).
-        crds.enabled = true;
-        # Single-node homelab: one replica of each component is plenty.
-        replicaCount = 1;
-        webhook.replicaCount = 1;
-        cainjector.replicaCount = 1;
-      };
+  services.k3s.autoDeployCharts.cert-manager = {
+    targetNamespace = "cert-manager";
+    createNamespace = true;
+    values = {
+      # Let the chart manage the CRDs (the ClusterIssuer below needs them).
+      crds.enabled = true;
+      # Single-node homelab: one replica of each component is plenty.
+      replicaCount = 1;
+      webhook.replicaCount = 1;
+      cainjector.replicaCount = 1;
     };
   };
 
