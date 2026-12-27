@@ -148,8 +148,9 @@ in
         {
           apiGroups = ["cert-manager.io"];
           resources = ["clusterissuers"];
+          # Server-side apply authorizes create at the named PATCH URL on first install.
           resourceNames = issuerNames;
-          verbs = ["get" "patch"];
+          verbs = ["get" "create" "patch"];
         }
       ];
     }

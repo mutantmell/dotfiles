@@ -108,7 +108,7 @@ in
       apiGroups = ["cert-manager.io"];
       resources = ["clusterissuers"];
       resourceNames = ["step-ca"];
-      verbs = ["get" "patch"];
+      verbs = ["get" "create" "patch"];
     }
   ];
   assert installer.roleRef.name == "cluster-admin";
