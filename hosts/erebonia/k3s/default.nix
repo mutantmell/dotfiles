@@ -62,7 +62,6 @@ in {
     # Flake-owned control-plane CAs (adopted from erebonia's initialized cluster;
     # seeded into server/tls if absent so a rebuild reproduces the same trust).
     ./ca-adoption.nix
-    ./flux-handoff.nix
     ./kyverno.nix
     ./flux.nix
     ./woodpecker-ci.nix
@@ -95,9 +94,8 @@ in {
   # clusterInit (that flips to embedded etcd / HA — deferred, see the plan's
   # "Deferred — multi-node & HA").
   services.k3s = {
-    # First activation requires the reviewed staging generation and admission checks.
+    # Deliver native platform permissions outside the Flux inventories.
     manifests.flux-platform.source = ../../../kubernetes/bootstrap/erebonia/platform.yaml;
-    manifests.flux-platform-roots.source = ../../../kubernetes/bootstrap/erebonia/roots.yaml;
     inherit (activeCharts) autoDeployCharts charts;
     enable = true;
     role = "server";

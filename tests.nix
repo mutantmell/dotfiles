@@ -22,7 +22,10 @@ in {
       inherit formatting;
     }
     // (lib.optionalAttrs isX86_64Linux {
-      flux-bootstrap-guards = import ./tests/lib/flux-bootstrap-guards.nix {inherit pkgs;};
+      flux-bootstrap-guards = import ./tests/lib/flux-bootstrap-guards.nix {
+        inherit pkgs;
+        erebonia = nixosConfigurations.erebonia.config.services.k3s;
+      };
       flux-bootstrap = (import ./tests/lib/cluster-dependencies.nix {inherit pkgs;}).bootstrapTest;
       woodpecker-admission = import ./tests/lib/woodpecker-admission.nix {
         inherit pkgs;

@@ -1,4 +1,7 @@
-{pkgs}: let
+{
+  pkgs,
+  erebonia,
+}: let
   inherit (pkgs) lib;
   inherit (import ../../lib/common/cluster/flux-bootstrap.nix {inherit pkgs;}) bootstrapModule;
 
@@ -50,18 +53,6 @@
     flux-platform-roots.source = bootstrap + "/roots.yaml";
   };
   adopted = withK3s {manifests = adoption;} {inherit rev;};
-  competing = withK3s {
-    manifests = adoption;
-    autoDeployCharts.cert-manager = {
-      name = "cert-manager";
-      repo = "https://charts.example.invalid";
-      version = "1.20.2";
-      hash = lib.fakeHash;
-    };
-  } {inherit rev;};
-  competingIssuer = withK3s {
-    manifests = adoption // {stepca-clusterissuer.content = [];};
-  } {inherit rev;};
   missingBoundary = withK3s {
     manifests = lib.mkForce {inherit (adoption) flux-platform-roots;};
   } {inherit rev;};
@@ -78,8 +69,10 @@ in
   assert clean.manifests.flux-pilot.source == bootstrap + "/pilot.yaml";
   assert clean.manifests.flux-pilot.target == "flux-pilot.yaml";
   assert clean.manifests.flux-root.target == "flux-root.yaml";
-  assert competing.failures == ["Platform adoption requires the pinned Flux source, platform boundary and retirement of the k3s cert-manager chart and issuer."];
-  assert competingIssuer.failures == competing.failures && missingBoundary.failures == competing.failures;
+  assert missingBoundary.failures == ["Platform roots require the pinned Flux source and platform boundary."];
+  # Check the real host inventory here instead of teaching the host about individual releases.
+  assert !(erebonia.autoDeployCharts ? cert-manager);
+  assert !(erebonia.manifests ? stepca-clusterissuer);
   assert !(git {}).valid
   && !(git {rev = "main";}).valid
   && !(git {rev = "0000000000000000000000000000000000000000";}).valid
@@ -109,7 +102,6 @@ in
     pkgs.runCommand "flux-bootstrap-guards" {
       nativeBuildInputs = [pkgs.kustomize (pkgs.python3.withPackages (p: [p.pyyaml]))];
     } ''
-      bash ${./flux-handoff.sh} ${../../hosts/erebonia/k3s/flux-handoff.sh}
       python ${./flux-platform.py} ${../../kubernetes} \
         ${pkgs.mmell.lib.data.pki.root} ${pkgs.mmell.lib.data.pki.intermediate} \
         ${clean.manifests.flux-root.source} ${rev}

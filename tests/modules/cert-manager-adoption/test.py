@@ -38,18 +38,11 @@ def ready() -> None:
 
 def stage(phase: str) -> None:
     system = baseline if phase == "legacy" else baseline + "/specialisation/" + phase
-    if phase in ("stage", "adopt"):
-        run(f"ln -sfn $(readlink -f {system}) /run/flux-handoff-approved")
     run(f"""
         nix-env -p {profile} --set $(readlink -f {system})
         {profile}/bin/switch-to-configuration boot
         test {profile} -ef {system}
     """)
-
-
-def reject(target: str, action: str, reason: str) -> None:
-    status, output = machine.execute(f"{target}/bin/switch-to-configuration {action} 2>&1")
-    assert status != 0 and reason in output, output
 
 
 def continuity() -> str:
@@ -66,16 +59,12 @@ def continuity() -> str:
 
 def activate(phase: str) -> None:
     if in_place:
-        reject(profile, "test", "verify the armed boot target")
-        run(f"ln -sT $(readlink -f {profile}) /run/flux-handoff-armed")
         run(f"{profile}/bin/switch-to-configuration dry-activate")
         assert continuity() == running
         run(f"""
             {profile}/bin/switch-to-configuration test
             test /run/current-system -ef {profile}
             test $(cat /etc/phase) = {phase}
-            unlink /run/flux-handoff-armed
-            unlink /run/flux-handoff-approved
         """)
         assert continuity() == running
     else:
@@ -505,12 +494,7 @@ try:
             root_ready("stage", "nixos", 1)
             run("k -n flux-pilot rollout status deployment/git-pilot --timeout=120s")
             running = continuity()
-            reject(baseline + "/specialisation/adopt", "boot", "refusing transition")
-            reject(baseline + "/specialisation/stage", "boot", "missing operator approval")
             stage("stage")
-            run(f"ln -sT $(readlink -f {profile}) /run/flux-handoff-armed")
-            reject(profile, "test", "legacy input still present")
-            run("unlink /run/flux-handoff-armed")
             machine.copy_from_host("@retire@", "/tmp/retire.sh")
             run("bash -x /tmp/retire.sh")
             assert identity() == initial
@@ -526,9 +510,7 @@ try:
     with subtest("Publish the dedicated cert-manager and issuer roots"):
         if legacy:
             run("touch /var/lib/proof/interrupt")
-        reject(baseline + "/specialisation/adopt", "boot", "missing operator approval")
         stage("adopt")
-        reject("/run/current-system", "boot", "conflicting handoff link")
         activate("adopt")
         if legacy:
             interrupted_adoption()

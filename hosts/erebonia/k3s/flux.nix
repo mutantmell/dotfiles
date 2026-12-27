@@ -40,9 +40,9 @@ in {
     }
     {
       assertion =
-        !(k3s.manifests ? flux-platform-roots)
-        || (git.enable && (k3s.manifests.flux-platform.enable or false) && !(k3s.autoDeployCharts ? cert-manager) && !(k3s.manifests ? stepca-clusterissuer));
-      message = "Platform adoption requires the pinned Flux source, platform boundary and retirement of the k3s cert-manager chart and issuer.";
+        !(k3s.manifests.flux-platform-roots.enable or false)
+        || (git.enable && (k3s.manifests.flux-platform.enable or false));
+      message = "Platform roots require the pinned Flux source and platform boundary.";
     }
   ];
 }

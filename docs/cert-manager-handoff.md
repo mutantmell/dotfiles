@@ -33,7 +33,7 @@ fixture. After the backup it arms each next boot before activating its
 closure in place. It checks boot ID, k3s service invocation and process,
 and the running pilot Pod UID and container ID through renewal. It then
 performs the deferred reboot and recovery checks. This exercises live k3s
-and the handoff interlock. KubeVirt, guest scratch, systemd-boot and the
+and in-place activation. KubeVirt, guest scratch, systemd-boot and the
 production backup mechanism require separate operator verification.
 
 The VMs use GRUB specialisations, a local HTTPS Git server, the bundled
@@ -56,8 +56,8 @@ CA, original machine identity and Nix closures remain available.
 
 Production still requires independent media, verified off-host backups,
 boot menu checks, registry and signing trust, actual consumer tests and
-operator approval. Record results per release. Rehearse again after any
-change to the transfer procedure or inputs.
+operator approval. Record results per release. Repeat the relevant scenarios when changing the
+transfer procedure or inputs.
 
 ## Install on an empty cluster
 
@@ -163,10 +163,9 @@ PEM. Commit this with the public PKI inputs.
 
 ## Prepare two reviewed commits
 
-Use the **final** staging and adoption pair identified in PR #396.
-Earlier revisions in the branch lack the boot confirmation check.
-
-Use two **published** commits in this order. Preserve both in the history
+Use the final two **published** commits identified in [PR #396](https://forgejo.internal/mutantmell-net/dotfiles/pulls/396) in order.
+NixOS does not enforce sequencing. Disable automatic updates and do not
+deploy the branch tip directly over the legacy cluster. Preserve both commits in the history
 of upstream main. Do not squash them. Follow the [publication checks](design/fleet-delivery.md#selecting-a-commit)
 and build each with a separate GC root from a clean checkout. Keep the
 full SHAs as `STAGED_REV` and `ADOPTION_REV` and the matching resolved
@@ -183,10 +182,8 @@ checkout available throughout the operation.
 For each checkout run the dependency and bootstrap checks above, evaluate
 `services.k3s.autoDeployCharts`, `services.k3s.manifests` and inspect the
 generated `etc/tmpfiles.d/10-k3s.conf`. Neither system may recreate the
-old chart, archive or issuer. Confirm `cat "$STAGED_SYSTEM/etc/flux-handoff"`
-prints `stage` and the corresponding adoption file prints `adopt`.
-Both generations set the systemd-boot configuration limit to one and
-disable boot counting.
+old chart, archive or issuer. Only adoption may include the
+`flux-platform-roots` AddOn.
 
 ### Choose the activation path
 
@@ -231,20 +228,10 @@ k3s kubectl -n dev-machines get vmi "${VMI:?set dm-name}" -o json |
 
 ### Arm staging only
 
-The [temporary check](../hosts/erebonia/k3s/flux-handoff.sh) requires an
-operator-created link to the exact target on each first transition.
-It guards normal NixOS switches and boot menu updates. It cannot protect
-against bypass flags, direct activation, old boot media or stale profiles.
-Never set `NIXOS_NO_CHECK`. If a check fails, inspect the system profile
-and boot menu before any further action. A rebuild can change the profile
-before activation succeeds. Never leave a failed candidate selected.
-
-From the clean **staging** checkout after approval, with automatic updates
-disabled and all recovery inputs secured, run each command separately.
-Stop on any failure. Keep the approval link until staging activation.
-**Staging arms the next reboot immediately.** An interrupted cutover
-requires inspection of the current boot, files and live writers before
-resuming. Staging never publishes the roots.
+From the clean staging checkout, after approval and backup, set the next
+boot target. **This takes effect on the next reboot**, including an
+unexpected one. If interrupted, inspect the running system, boot selection
+and actual writers before resuming. Stop on any error.
 
 ```bash
 (
@@ -253,21 +240,16 @@ resuming. Staging never publishes the roots.
   test "$rev" = "${STAGED_REV:?}"
   dirty=$(git status --porcelain)
   test -z "$dirty"
-  ln -sT "${STAGED_SYSTEM:?}" /run/flux-handoff-approved
+  test -x "${STAGED_SYSTEM:?}/bin/switch-to-configuration"
   nixos-rebuild boot --flake .#erebonia
   test /nix/var/nix/profiles/system -ef "$STAGED_SYSTEM"
 )
 ```
 
-- Check `systemctl list-timers --all`, `bootctl status`, `bootctl list`
-  and `grep -H '^options ' /boot/loader/entries/nixos-*.conf`. Disable
-  automatic updates and rollback. Exclude stale one-shot, fallback,
-  custom and other profile entries. Require exactly one Erebonia entry
-  selected by default with `init=` pointing at the reviewed system's
-  `/init`. Check the system profile points at that same closure.
-- Stop on any mismatch. Keep console supervision, repair the menu and
-  check again. The limit applies per profile and leaves old profile
-  links intact. Restrict manual switches and rollback access too.
+Use `bootctl status` and `bootctl list` to verify the default entry
+selects the staging closure with no conflicting one-shot override.
+Stop on any mismatch. Older generations remain in the normal boot menu.
+After retirement, booting a legacy generation can restart the old writers.
 
 ## Retire the issuer manifest once
 
@@ -411,47 +393,19 @@ After writer retirement, choose one method for the armed system.
   network, storage, VM or runtime restart. Tmpfiles reactivation delivers
   the manifests. Do not manually restart k3s to force publication.
 
-For in-place activation define this Bash function once. Run each call
-as a standalone command. Stop on any failure. The approval link must
-still identify the reviewed phase and armed profile at each call.
+For in-place staging, preview the selected system.
 
 ```bash
-activate_handoff() (
-  set -euo pipefail
-  case "$1" in
-    stage) target=${STAGED_SYSTEM:?} ;;
-    adopt) target=${ADOPTION_SYSTEM:?} ;;
-    *) exit 1 ;;
-  esac
-  case "$2" in dry-activate|test) ;; *) exit 1 ;; esac
-  test "$(<"$target/etc/flux-handoff")" = "$1"
-  test "$target" -ef /nix/var/nix/profiles/system
-  test "$target" -ef /run/flux-handoff-approved
-  test "$target" -ef /run/flux-handoff-armed
-  "$target/bin/switch-to-configuration" "$2"
-  if [[ $2 == test ]]; then
-    test /run/current-system -ef "$target"
-    test "$target" -ef /nix/var/nix/profiles/system
-    test "$target" -ef /run/flux-handoff-approved
-    unlink /run/flux-handoff-armed
-    unlink /run/flux-handoff-approved
-  fi
-)
-```
-
-For staging only, confirm the boot menu and default entry were verified
-against the exact staging closure, then preview the changes. Never create
-the armed link after a failed boot update. If the armed link exists from a
-previous attempt, stop and inspect the profile, menu and running system.
-
-```bash
-ln -sT "${STAGED_SYSTEM:?}" /run/flux-handoff-armed && activate_handoff stage dry-activate
+test /nix/var/nix/profiles/system -ef "${STAGED_SYSTEM:?}" &&
+  "$STAGED_SYSTEM/bin/switch-to-configuration" dry-activate
 ```
 
 After a successful preview and manual review, activate staging.
 
 ```bash
-activate_handoff stage test
+test /nix/var/nix/profiles/system -ef "${STAGED_SYSTEM:?}" &&
+  "$STAGED_SYSTEM/bin/switch-to-configuration" test &&
+  test /run/current-system -ef "$STAGED_SYSTEM"
 ```
 
 Here `test` activates a closure already installed for boot. It does **not**
@@ -525,19 +479,19 @@ commit from its clean checkout. Stop on any command failure.
   test "$rev" = "${ADOPTION_REV:?}"
   dirty=$(git status --porcelain)
   test -z "$dirty"
-  ln -sT "${ADOPTION_SYSTEM:?}" /run/flux-handoff-approved
+  test -x "${ADOPTION_SYSTEM:?}/bin/switch-to-configuration"
   nixos-rebuild boot --flake .#erebonia
   test /nix/var/nix/profiles/system -ef "$ADOPTION_SYSTEM"
 )
 ```
 
-Repeat the menu and profile checks. An unexpected reboot can now publish
-the roots. For the reboot path, reboot into the reviewed adoption closure and
-verify both running and booted systems. For the in-place path, only after verifying the adoption boot entry,
-use the [function above](#activate-the-armed-staging-system) to preview adoption.
+Verify the default boot entry now selects the adoption closure. An
+unexpected reboot can now publish the roots. Either reboot and verify
+the running and booted systems, or preview in-place adoption.
 
 ```bash
-ln -sT "${ADOPTION_SYSTEM:?}" /run/flux-handoff-armed && activate_handoff adopt dry-activate
+test /nix/var/nix/profiles/system -ef "${ADOPTION_SYSTEM:?}" &&
+  "$ADOPTION_SYSTEM/bin/switch-to-configuration" dry-activate
 ```
 
 Stop on errors or unexpected changes, including a restart of k3s,
@@ -545,7 +499,9 @@ networking, storage, VM or runtime services. Only after manual review
 activate adoption and verify guest continuity.
 
 ```bash
-activate_handoff adopt test
+test /nix/var/nix/profiles/system -ef "${ADOPTION_SYSTEM:?}" &&
+  "$ADOPTION_SYSTEM/bin/switch-to-configuration" test &&
+  test /run/current-system -ef "$ADOPTION_SYSTEM"
 ```
 
 Verify the active closure, profile and boot menu. For an existing release,
@@ -576,8 +532,8 @@ k3s kubectl get clusterissuer/step-ca -o json |
     .type == "Ready" and .status == "True" and .observedGeneration == $g)'
 ```
 
-For legacy adoption only, verify all stale boot paths and old inputs are
-excluded. For an in-place cutover, recheck the VMI and scratch data and
+For legacy adoption only, verify that the default boot entry selects
+the adopted generation and no legacy inputs have returned. For an in-place cutover, recheck the VMI and scratch data and
 keep the guard in place until a scheduled reboot window. Record the
 pending reboot. Save the workspace off-host and arrange for guest
 interruption before continuing. In the reboot window, repeat the checks
@@ -589,11 +545,12 @@ reintroducing the old writer.
 
 ## Recovery
 
-Treat the first accepted Flux generation as the oldest routine rollback
-target. Keep staging and all pre-adoption generations offline for
-disaster recovery only. Never use blind `--rollback`. Raise the boot limit
-only as compatible generations accumulate. Check every staged menu, even
-after profile cleanup. Retain old OCI names and chart and image bytes.
+Prefer a reviewed roll-forward fix under Flux. Identify the failing
+resource, suspend reconciliation if needed, correct the desired state,
+publish a compatible generation and verify convergence. The first
+accepted Flux generation is the oldest routine rollback target.
+Never use blind `--rollback` or boot a pre-transfer system against
+the adopted cluster. Retain OCI names, chart and image bytes.
 Review grants, CRD compatibility and data before every update and rollback.
 Budget ten history entries including failed attempts. Pruning is disabled.
 Audit obsolete sources separately.

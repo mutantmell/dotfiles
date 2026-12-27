@@ -41,7 +41,6 @@ in
       imports = [
         ../../lib/test-minimal-base.nix
         ../../../hosts/erebonia/k3s/flux.nix
-        ../../../hosts/erebonia/k3s/flux-handoff.nix
       ];
       options.rehearsalPhase = lib.mkOption {
         type = lib.types.enum ["legacy" "stage" "adopt" "upgrade" "rescue"];
