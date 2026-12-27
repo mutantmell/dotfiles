@@ -19,8 +19,8 @@
   };
   # Production uses the flake revision. Exercise that binding independently
   # of the disposable Git remote's build-time commit substitution.
-  git = withPlatform false;
-  withPlatform = platform: self: let
+  git = withPlatform false {};
+  withPlatform = platform: charts: self: let
     cfg =
       (import (pkgs.path + "/nixos") {
         system = "x86_64-linux";
@@ -35,18 +35,29 @@
           services.k3s = {
             enable = true;
             package = pkgs.mmell.k3s;
+            autoDeployCharts = charts;
           };
         };
       }).config;
+    failures = map (a: a.message) (lib.filter (a: !a.assertion) cfg.assertions);
   in {
-    valid = lib.all (a: a.assertion) cfg.assertions;
+    inherit failures;
+    valid = failures == [];
     inherit (cfg.services.k3s) manifests;
     pilot = cfg.services.k3s.manifests.flux-pilot.content;
     resource = kind: lib.findSingle (item: item.kind == kind) null null cfg.services.k3s.manifests.flux-root.content;
   };
   rev = builtins.hashString "sha1" "git-test";
   clean = git {inherit rev;};
-  adopted = withPlatform true {inherit rev;};
+  adopted = withPlatform true {} {inherit rev;};
+  competing = withPlatform true {
+    cert-manager = {
+      name = "cert-manager";
+      repo = "https://charts.example.invalid";
+      version = "1.20.2";
+      hash = lib.fakeHash;
+    };
+  } {inherit rev;};
   delivery = adopted.manifests.flux-platform.content;
   releaseRoot = (lib.findSingle (obj: obj.kind == "Kustomization") null null delivery).spec;
   source = (clean.resource "GitRepository").spec;
@@ -71,6 +82,7 @@ in
   assert source.url == "https://forgejo.internal/mutantmell-net/dotfiles.git";
   assert root.path == "./kubernetes/clusters/erebonia" && root.serviceAccountName == "nixos" && root.targetNamespace == "flux-pilot";
   assert adopted.valid && !(clean.manifests ? flux-platform);
+  assert competing.failures == ["Platform adoption requires the pinned Flux source and retirement of the k3s cert-manager chart."];
   assert releaseRoot.sourceRef == root.sourceRef && releaseRoot.path == "${root.path}/platform";
   assert releaseRoot.serviceAccountName == "publish-platform" && releaseRoot.targetNamespace == "flux-platform" && !releaseRoot.prune;
   assert lib.all (item:

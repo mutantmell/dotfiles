@@ -120,13 +120,14 @@ readlink "$archive"
 Verify both symlinks against the active closure. Record the resolved
 manifest path as `ORIGINAL`. Verify the chart has no deletion timestamp
 and its only finalizer is `wrangler.cattle.io/on-helm-chart-remove`.
-After the backup, unlink only those verified inputs and quiesce the chart.
+Record the resolved archive target as `ORIGINAL_ARCHIVE`. After the backup,
+unlink only the manifest and quiesce the chart. Leave the archive available
+while the old controller could still retry.
 Create the [temporary guard](operations/retire-cert-manager.yaml) directly,
 outside the manifest directory. Stop on any command failure.
 
 ```sh
 unlink "$manifest"
-unlink "$archive"
 ks patch "$hc" cert-manager --type=merge \
   -p '{"metadata":{"annotations":{"helmcharts.helm.cattle.io/unmanaged":"true"}},"spec":{"failurePolicy":"abort"}}'
 k3s kubectl create -f docs/operations/retire-cert-manager.yaml
@@ -183,6 +184,14 @@ points to the retired manifest and has no other dependents.
 k3s kubectl delete clusterrolebinding helm-kube-system-cert-manager
 ks delete addons.k3s.cattle.io cert-manager
 helm history cert-manager -n cert-manager
+```
+
+Only after confirming both residual objects are gone and the original
+release remains deployed, remove the unchanged archive link. Stop if its
+target has changed.
+
+```sh
+test -L "$archive" && test "$(readlink -f "$archive")" = "${ORIGINAL_ARCHIVE:?}" && unlink "$archive"
 ```
 
 Boot the staged generation under guard. Verify the reviewed closure,
@@ -263,7 +272,9 @@ Audit obsolete sources separately.
 
 Stop on overlap, failed history, unexpected identity drift or failed
 probes. Freeze writes. Suspend publishing first, then the HelmRelease
-if present. Verify suspension after every AddOn or host change.
+if present. Suspension does not cancel work in progress. Wait for active
+operations to finish and verify both suspension flags after every AddOn
+or host change.
 
 ```sh
 k3s kubectl -n flux-system patch kustomization platform --type=merge -p '{"spec":{"suspend":true}}'
@@ -271,18 +282,44 @@ k3s kubectl -n flux-platform patch helmrelease cert-manager --type=merge -p '{"s
 ```
 
 Never delete the HelmRelease or re-enable the old chart as rollback.
-For a compatible Flux recovery, select the reviewed generation, keeping
-the release suspended. Resume publishing first. Verify the Git artifact
-and the Kustomization's attempted SHA, then inspect the applied HelmRelease
-spec and OCI digest while the release is still suspended. The root waits
-on release health, so check its successful SHA after explicitly resuming
-the HelmRelease. Recheck current Ready conditions, history and identity.
+Select a compatible Flux-owned generation while both resources stay
+suspended. Verify the running closure and set `RECOVERY_REV` to the full
+SHA of that reviewed generation. Keep the Git source active. Before
+resuming the publisher, require the following check to print `true` and
+exit zero. Stop on a stale artifact, a failed check or any other change
+to the shared platform inventory that has not been reviewed.
+
+```bash
+(
+  set -euo pipefail
+  k3s kubectl -n flux-system get gitrepository/nixos -o json |
+    jq -e --arg rev "${RECOVERY_REV:?}" '
+      .spec.url == "https://forgejo.internal/mutantmell-net/dotfiles.git" and
+      .spec.ref == {commit: $rev} and (.spec.suspend != true) and
+      .status.artifact.revision == ("sha1:" + $rev) and
+      (.metadata.generation as $g | any(.status.conditions[];
+        .type == "Ready" and .status == "True" and .observedGeneration == $g))'
+  k3s kubectl -n flux-system get kustomization/platform -o json | jq -e '.spec.suspend == true'
+  k3s kubectl -n flux-platform get helmrelease/cert-manager -o json | jq -e '.spec.suspend == true'
+)
+```
+
+Resume only the publisher. Require a fresh reconciliation attempt at
+the recovery SHA. Confirm the HelmRelease still has `spec.suspend: true`,
+its live spec matches the intended release and the OCI artifact is Ready
+at the reviewed digest. Stop on any mismatch. The publisher waits for
+release health, so it may remain unready until Helm resumes.
 
 ```sh
 k3s kubectl -n flux-system patch kustomization platform --type=merge -p '{"spec":{"suspend":false}}'
-k3s kubectl -n flux-system get gitrepository/nixos kustomization/platform -o yaml
+k3s kubectl -n flux-system get kustomization/platform -o yaml
 k3s kubectl -n flux-platform get helmrelease,ocirepository -o yaml
-# Only after confirming the selection and desired state
+```
+
+Only after those checks, resume Helm. Verify current Ready conditions,
+the publisher's applied SHA, Helm history, resource identities and renewal.
+
+```sh
 k3s kubectl -n flux-platform patch helmrelease cert-manager --type=merge -p '{"spec":{"suspend":false}}'
 ```
 
