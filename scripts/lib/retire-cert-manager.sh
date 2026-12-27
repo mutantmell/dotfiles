@@ -118,6 +118,12 @@ deny() {
 echo "Checking running inputs, staged profile, legacy writers and release health"
 test -r "$guard"
 profile=/nix/var/nix/profiles/system
+# The combined preflight can inspect an unarmed candidate. Applying always
+# requires the selected profile, even if a caller supplies another closure.
+if (($# > 3)); then
+  [[ $mode == --check && $# == 4 ]]
+  profile=$4
+fi
 staged=$profile/etc/tmpfiles.d/10-k3s.conf
 grep -Fq '/manifests/flux-platform.yaml' "$staged"
 awk '/(stepca-clusterissuer|cert-manager|flux-platform-roots)\.yaml|cert-manager\.tgz/ {exit 1}' "$staged"

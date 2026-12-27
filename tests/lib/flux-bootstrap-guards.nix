@@ -100,8 +100,9 @@ in
   }).failures
   == ["Remove the community flux2 chart before enabling the Flux Operator bootstrap."];
     pkgs.runCommand "flux-bootstrap-guards" {
-      nativeBuildInputs = [pkgs.kustomize (pkgs.python3.withPackages (p: [p.pyyaml]))];
+      nativeBuildInputs = [pkgs.jq pkgs.kustomize (pkgs.python3.withPackages (p: [p.pyyaml]))];
     } ''
+      bash ${./migrate-cert-manager.sh} ${../../scripts}
       bash ${./retire-cert-manager-ssh.sh} ${../../scripts}/retire-cert-manager.sh \
         ${../../scripts}/lib/retire-cert-manager.sh
       python ${./flux-platform.py} ${../../kubernetes} \

@@ -1,7 +1,9 @@
 # Erebonia cert-manager checks
 
 Use these checks at the indicated steps of the [handoff](../cert-manager-handoff.md).
-Run from the selected checkout in Bash. Require successful API queries,
+For manual inspection, use Bash on Erebonia. With the combined command,
+`STAGED_SYSTEM` and `ADOPTION_SYSTEM` are the resolved `stage` and `adopt`
+links under `/persist/cert-manager-rollout`. Require successful API queries,
 including when checking absence. Stop if state or ownership is uncertain.
 
 ## Before cutover
@@ -68,7 +70,7 @@ k3s kubectl -n dev-machines get vmi "${VMI:?}" -o json |
 ## Staging checks
 
 Flux can reconcile the previous artifact before the next fetch. Require
-the identical Kubernetes trees and source filters checked in step 1, only
+the identical Kubernetes trees and source filters checked during preflight, only
 reviewed local resources, no symlinks, substitutions or remote bases, and
 the staged Git artifact below. Freeze the source until adoption.
 
@@ -122,7 +124,7 @@ spec:
 YAML
 ```
 
-Return to [adoption](../cert-manager-handoff.md#5-adopt-the-release-and-issuer).
+Return to [adoption](../cert-manager-handoff.md#apply).
 
 ## Acceptance
 
@@ -151,13 +153,13 @@ k3s kubectl get clusterissuer/step-ca -o json |
   fail under `publish-platform`. A suspend dry run should succeed.
   Request fresh reconciliation and repeat health and identity checks.
 
-Return to [reboot verification](../cert-manager-handoff.md#6-verify-and-schedule-the-reboot).
+Return to [reboot verification](../cert-manager-handoff.md#deferred-reboot).
 
 ## Other installations
 
 **Empty cluster.** Stop on any earlier installation or missing datastore.
 Verify bootstrap recovery, namespaces, artifact access and Basel reachability.
-Use step 1 and boot staging directly. Skip legacy retirement, temporary guard
+Use step 1 of the [manual procedure](https://forgejo.internal/mutantmell-net/dotfiles/src/commit/ea0d253704146281d918749e7d59419fa821eb74/docs/cert-manager-handoff.md) and boot staging directly. Skip legacy retirement, temporary guard
 and previous identity comparisons. Complete the staging checks before step 5.
 Expect Helm revision 1. Verify registration, issuance, renewal and trust.
 

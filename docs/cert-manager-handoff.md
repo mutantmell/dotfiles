@@ -1,189 +1,90 @@
 # Move cert-manager to Flux on Erebonia
 
-For the existing cluster, use **select staging → retire the k3s writers →
-activate staging → verify admission → adopt**. NixOS leaves sequencing to the
-operator. **Do not run a normal switch to the branch tip.** Keep the
-pilot running throughout.
+Use the [operator command](../scripts/migrate-cert-manager.sh) once for
+the existing legacy installation. Run it from a reviewed workstation
+checkout, targeting `root@erebonia` by default. For another SSH alias
+place `--target root@alias` before the mode. Keep the connection open.
 
-| Generation | Commit     | What changes                                                                                                       |
-| ---------- | ---------- | ------------------------------------------------------------------------------------------------------------------ |
-| Stage      | `e28feccb` | Drop the old chart and issuer inputs. Supply [RBAC and admission](../kubernetes/bootstrap/erebonia/platform.yaml). |
-| Adopt      | `9414ddc5` | Add only the [cert-manager and issuer roots](../kubernetes/bootstrap/erebonia/roots.yaml).                         |
+The command leaves `/etc/nixos` on clean, updated `main`. After merging,
+fast-forward that checkout without activating it. **Do not run a normal
+switch to main before the handoff.** No worktrees or host installation
+are required.
 
-Use these [PR #396](https://forgejo.internal/mutantmell-net/dotfiles/pulls/396)
-commits even if newer documentation is available. For a
-[blank cluster or disposable rehearsal](operations/cert-manager-checks.md#other-installations)
-use the separate instructions. If interrupted, [assess ownership before resuming](operations/cert-manager-recovery.md).
-
-## 1. Prepare both systems
-
-Run as root in Bash on Erebonia from `/etc/nixos`. Keep this
-shell open. Run commands separately and stop on errors. Have Git, Nix,
-jq, Helm and cmctl available. Use a console
-independent of Kubernetes, retain this guide off-host and save dev-machine
-work elsewhere. A host reboot or guest recreation can lose ephemeral scratch.
-
-After merge, fetch upstream and build both clean commits with independent
-GC roots. Keep the worktrees and result links until recovery inputs are
-secured. The directory below must be new and outside the checkout.
+## Check
 
 ```bash
-STAGED_REV=e28feccbb24a70830e95c1c4a75d4f8f501bbdbd
-ADOPTION_REV=9414ddc5f2d3e13134d4baa4457bfc9dfcd84b19
-work=/persist/cert-manager-cutover
-(
-  set -euo pipefail
-  mkdir -m 700 "$work"
-  git fetch https://forgejo.internal/mutantmell-net/dotfiles.git refs/heads/main
-  for rev in "$STAGED_REV" "$ADOPTION_REV"; do
-    git merge-base --is-ancestor "$rev" FETCH_HEAD
-    git worktree add --detach "$work/$rev" "$rev"
-    (
-      cd "$work/$rev"
-      nix flake metadata --json | jq -e --arg rev "$rev" '.revision == $rev'
-      nix build .#nixosConfigurations.erebonia.config.system.build.toplevel \
-        --out-link "$work/system-$rev"
-    )
-  done
-  git diff --exit-code "$STAGED_REV" "$ADOPTION_REV" -- kubernetes \
-    ':(glob)**/.sourceignore' ':(glob)**/.gitattributes'
-)
+./scripts/migrate-cert-manager.sh --check
 ```
+
+This builds both pinned commits directly from the host Git repository,
+previews service changes and validates the live writers. There are no
+cluster changes or activations. The closure links and private baseline
+are in `/persist/cert-manager-rollout` on Erebonia. The baseline records
+guest and release identifiers and an ACME key fingerprint, never key bytes.
+
+Before applying, confirm [recovery access, consumer and artifact checks](operations/cert-manager-checks.md#before-cutover),
+a tested off-host backup and the maintenance freeze. Save work independently
+and record a [guest scratch marker](operations/cert-manager-checks.md#guest-continuity).
+Confirm the expected VM inventory and normal systemd-boot selection without
+firmware overrides. Keep an independent console and this guide off-host.
+
+## Apply
 
 ```bash
-STAGED_SYSTEM=$(readlink -e "$work/system-$STAGED_REV")
-ADOPTION_SYSTEM=$(readlink -e "$work/system-$ADOPTION_REV")
-cd "$work/$STAGED_REV"
-export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+./scripts/migrate-cert-manager.sh --apply
 ```
 
-After a reboot, restore `STAGED_REV`, `ADOPTION_REV` and `work`, repeat only
-the second block and return to the checkout for the current phase.
+Use only with approval for both transitions and the [one-time finalizer
+removal](operations/cert-manager-retirement.md). Do not run retirement separately.
 
-Complete the [preflight and guest baseline](operations/cert-manager-checks.md#before-cutover).
-Freeze unrelated changes and automatic updates before taking the final
-backup. Require operator approval, a tested off-host restore, verified
-artifacts and healthy consumers.
+1. Repeat preflight and compare the baseline. Select staging `e28feccb`
+   for the next boot and check the default entry. Retire both k3s writers
+   under the temporary Kubernetes guard, retaining the existing release.
+2. Preview and activate that same closure in place. Require healthy Git
+   reconciliation, unchanged release and guest identities, effective RBAC,
+   working admission and absent new roots.
+3. Select adoption `9414ddc5` for boot, check the default entry, preview and
+   activate in place. Wait for the release and dependent issuer, then verify.
 
-## 2. Select staging for the next boot
+Neither transition requests a reboot. An unexpected reboot starts the
+selected generation and can destroy ephemeral guest data. On failure or
+disconnect **stop**. Check whether the command is still running, inspect
+[actual ownership and recovery](operations/cert-manager-recovery.md) and
+roll forward deliberately. Never replay retirement, run legacy tmpfiles
+or boot a legacy generation after transfer.
 
-This changes the boot default immediately. Keep the running system in
-place for retirement. Confirm the default entry points to `$STAGED_SYSTEM`
-and there is no conflicting one-shot selection. Check both profile and menu
-even after a failed rebuild.
+## Verify
 
 ```bash
-(
-  set -euo pipefail
-  test "$(git rev-parse HEAD)" = "${STAGED_REV:?}"
-  dirty=$(git status --porcelain)
-  test -z "$dirty"
-  test -x "${STAGED_SYSTEM:?}/bin/switch-to-configuration"
-  nixos-rebuild boot --flake .#erebonia
-  test /nix/var/nix/profiles/system -ef "$STAGED_SYSTEM"
-  bootctl status
-  bootctl list
-)
+./scripts/migrate-cert-manager.sh --verify
 ```
 
-## 3. Retire the two k3s writers once
+Repeat this read-only cluster check before reboot and before moving to
+another commit. It checks the selected closure and Git revision, inventory
+counts, chart digest, admission, Helm history, issuer and certificate
+identity, webhook, k3s process and dev-machine VMI continuity. Independently
+check guest access, scratch, real issuance, renewal and TLS client trust.
+Record [acceptance](operations/cert-manager-checks.md#acceptance) and the
+pending reboot in [#387](https://forgejo.internal/mutantmell-net/dotfiles/issues/387).
 
-From the **operator workstation**, in the reviewed checkout containing
-[the SSH command](../scripts/retire-cert-manager.sh), run the check. After
-verifying the backup and staging boot entry, explicitly approve retirement
-with the second command. It repeats preflight before making changes.
+## Deferred reboot
+
+Keep the guard until guest interruption is acceptable. At that window save
+work off-host, repeat verification and confirm the adopted boot entry.
+With approval, from Erebonia remove the guard and reboot into the **same**
+generation. Use the original guard from the adoption commit.
 
 ```bash
-./scripts/retire-cert-manager.sh
-./scripts/retire-cert-manager.sh --apply
+set -o pipefail
+git -C /etc/nixos show 9414ddc5:docs/operations/retire-cert-manager.yaml | k3s kubectl delete -f -
 ```
 
-The command stops before activating staging. Keep the temporary Kubernetes
-guard in place. On failure or disconnection **stop** and inspect
-[retirement state](operations/cert-manager-retirement.md) before resuming.
-Never boot a legacy generation or rerun its tmpfiles after retirement.
+After reboot verify the booted closure, absent legacy writers, reconciliation,
+identities, consumers and renewal again. The in-place process IDs and VM
+baseline no longer apply. Obtain operator acceptance before lifting the freeze.
 
-## 4. Activate staging in place
+## Other paths
 
-Preview first. Stop on any unexpected operation, especially a restart of
-k3s, networking, storage, VM or container services. If downtime is approved
-instead, reboot into the selected generation and verify the booted and
-running closures. This alternative applies to both activations.
-
-```bash
-test /nix/var/nix/profiles/system -ef "${STAGED_SYSTEM:?}" &&
-  "$STAGED_SYSTEM/bin/switch-to-configuration" dry-activate
-```
-
-After reviewing the preview, activate the already selected closure.
-`test` changes the running system. The boot default set above persists.
-
-```bash
-test /nix/var/nix/profiles/system -ef "${STAGED_SYSTEM:?}" &&
-  "$STAGED_SYSTEM/bin/switch-to-configuration" test &&
-  test /run/current-system -ef "$STAGED_SYSTEM"
-```
-
-Recheck [guest continuity](operations/cert-manager-checks.md#guest-continuity),
-legacy writer absence and unchanged release health. **Stop here until the
-[staging checks](operations/cert-manager-checks.md#staging-checks) pass.**
-The two roots must still be absent. Do not restart k3s to force publication.
-
-## 5. Adopt the release and issuer
-
-After approval, select the adoption commit. An unexpected reboot can now
-publish both roots. Verify the menu again against `$ADOPTION_SYSTEM`.
-
-```bash
-cd "$work/$ADOPTION_REV"
-(
-  set -euo pipefail
-  test /run/current-system -ef "${STAGED_SYSTEM:?}"
-  test "$(git rev-parse HEAD)" = "${ADOPTION_REV:?}"
-  dirty=$(git status --porcelain)
-  test -z "$dirty"
-  test -x "${ADOPTION_SYSTEM:?}/bin/switch-to-configuration"
-  nixos-rebuild boot --flake .#erebonia
-  test /nix/var/nix/profiles/system -ef "$ADOPTION_SYSTEM"
-  bootctl status
-  bootctl list
-)
-```
-
-Preview adoption and apply the same restart checks as for staging.
-
-```bash
-test /nix/var/nix/profiles/system -ef "${ADOPTION_SYSTEM:?}" &&
-  "$ADOPTION_SYSTEM/bin/switch-to-configuration" dry-activate
-```
-
-Only after a successful review, activate adoption.
-
-```bash
-test /nix/var/nix/profiles/system -ef "${ADOPTION_SYSTEM:?}" &&
-  "$ADOPTION_SYSTEM/bin/switch-to-configuration" test &&
-  test /run/current-system -ef "$ADOPTION_SYSTEM"
-```
-
-## 6. Verify and schedule the reboot
-
-Run the [acceptance checks](operations/cert-manager-checks.md#acceptance).
-Require both roots Ready at `$ADOPTION_REV`, an upgrade in the original
-Helm history, stable identities, successful issuance and renewal, and
-working guests. Record results and any pending reboot in [#387](https://forgejo.internal/mutantmell-net/dotfiles/issues/387).
-If anything fails, [recover under Flux](operations/cert-manager-recovery.md).
-
-Keep the guard until guest interruption is acceptable. At the scheduled
-window save work off-host again, confirm the default still selects the
-adopted generation and repeat the checks. With approval remove the guard
-from the adoption checkout, then reboot into that same generation.
-
-```sh
-k3s kubectl delete -f docs/operations/retire-cert-manager.yaml
-```
-
-Verify the booted closure, absent legacy writers, Git reconciliation,
-identities, consumers and renewal again. Obtain operator acceptance before
-lifting the freeze. The detached worktrees leave `/etc/nixos` unchanged.
-Before any later rebuild there, select a reviewed Flux-owned revision.
-Use reviewed roll-forward changes for repairs.
+For empty installations, independent rehearsals or operator-led recovery,
+see [other installations](operations/cert-manager-checks.md#other-installations)
+and the [manual procedure](https://forgejo.internal/mutantmell-net/dotfiles/src/commit/ea0d253704146281d918749e7d59419fa821eb74/docs/cert-manager-handoff.md).

@@ -1,11 +1,12 @@
 # Retire the k3s cert-manager writers
 
-Use only in [step 3 of the handoff](../cert-manager-handoff.md#3-retire-the-two-k3s-writers-once),
+The [combined command](../cert-manager-handoff.md#apply) already performs this step.
+Use the standalone command only during [manual retirement](https://forgejo.internal/mutantmell-net/dotfiles/src/commit/ea0d253704146281d918749e7d59419fa821eb74/docs/cert-manager-handoff.md#3-retire-the-two-k3s-writers-once),
 after selecting the staging boot entry. This procedure bypasses the k3s
 uninstall finalizer. Require approval for this exact version and operation.
 Keep k3s running.
 
-## Operator command
+## Standalone retirement only
 
 From the reviewed repository on the workstation, run
 `./scripts/retire-cert-manager.sh` for a read-only cluster check or add
@@ -28,7 +29,7 @@ host and selected system profile. It cannot verify firmware boot selection,
 backups or maintenance approval. It sends the [rehearsed worker](../../scripts/lib/retire-cert-manager.sh)
 over SSH, verifies its checksum and runs it with tools from staging’s
 locked nixpkgs. It uses the guard and public issuer from staging. Keep
-SSH connected. After success go directly to [activate staging](../cert-manager-handoff.md#4-activate-staging-in-place).
+SSH connected. After success go directly to [activate staging](https://forgejo.internal/mutantmell-net/dotfiles/src/commit/ea0d253704146281d918749e7d59419fa821eb74/docs/cert-manager-handoff.md#4-activate-staging-in-place).
 
 ## Inspection and interrupted retirement
 
@@ -165,4 +166,4 @@ target has changed.
 test -L "$archive" && test "$(readlink -f "$archive")" = "${ORIGINAL_ARCHIVE:?}" && unlink "$archive"
 ```
 
-Leave the guard installed. Return to [activate staging](../cert-manager-handoff.md#4-activate-staging-in-place).
+Leave the guard installed. Return to [activate staging](https://forgejo.internal/mutantmell-net/dotfiles/src/commit/ea0d253704146281d918749e7d59419fa821eb74/docs/cert-manager-handoff.md#4-activate-staging-in-place).
