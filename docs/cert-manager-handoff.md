@@ -276,9 +276,15 @@ if present. Suspension does not cancel work in progress. Wait for active
 operations to finish and verify both suspension flags after every AddOn
 or host change.
 
+Use [Flux's field manager](https://fluxcd.io/flux/components/kustomize/kustomizations/)
+for the HelmRelease patch. The Git manifest must omit `spec.suspend`.
+In rehearsal, reapplying Git removed the default kubectl patch and
+started an upgrade before the operator could verify the release.
+
 ```sh
 k3s kubectl -n flux-system patch kustomization platform --type=merge -p '{"spec":{"suspend":true}}'
-k3s kubectl -n flux-platform patch helmrelease cert-manager --type=merge -p '{"spec":{"suspend":true}}'
+k3s kubectl -n flux-platform patch helmrelease cert-manager \
+  --field-manager=flux-client-side-apply --type=merge -p '{"spec":{"suspend":true}}'
 ```
 
 Never delete the HelmRelease or re-enable the old chart as rollback.
@@ -320,7 +326,8 @@ Only after those checks, resume Helm. Verify current Ready conditions,
 the publisher's applied SHA, Helm history, resource identities and renewal.
 
 ```sh
-k3s kubectl -n flux-platform patch helmrelease cert-manager --type=merge -p '{"spec":{"suspend":false}}'
+k3s kubectl -n flux-platform patch helmrelease cert-manager \
+  --field-manager=flux-client-side-apply --type=merge -p '{"spec":{"suspend":false}}'
 ```
 
 If ownership is uncertain, isolate the cluster and stop both writers. Use an approved

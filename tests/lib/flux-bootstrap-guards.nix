@@ -156,6 +156,8 @@ in
       assert chart["spec"]["layerSelector"] == {"operation": "copy", "mediaType": "application/vnd.cncf.helm.chart.content.v1.tar+gzip"}
       assert set(chart["spec"]) == {"interval", "url", "ref", "layerSelector"}
       hr = release["spec"]
+      # Leave emergency suspension under operator control during recovery.
+      assert "suspend" not in hr
       assert hr["chartRef"] == {"kind": "OCIRepository", "name": chart["metadata"]["name"]}
       assert hr["releaseName"] == hr["targetNamespace"] == hr["storageNamespace"] == "cert-manager"
       assert hr["serviceAccountName"] == "install-cert-manager" and hr["values"]["crds"]["enabled"]
