@@ -14,6 +14,15 @@ Use `--target root@<ssh-alias>` if needed. The host must already have the
 clean staging checkout (`e28feccb`) at `/etc/nixos` or the runbook’s
 staging worktree. The command creates no checkout and switches no generation.
 
+Before applying, confirm no other controllers or custom resources depend
+on the legacy AddOns. Preflight checks both manifest checksums and the
+complete inventory of their declared kinds across the cluster. It cannot
+discover arbitrary references from unrelated kinds. The live HelmChart
+must match the original spec with only the observed k3s defaults
+(`driver: secret` and `failurePolicy: reinstall`). Stop on any override.
+The worker verifies the completed installer Job against the HelmChart UID
+and rechecks the Job UID immediately before deleting it under the guard.
+
 The [launcher](../../scripts/retire-cert-manager.sh) verifies the remote
 host and selected system profile. It cannot verify firmware boot selection,
 backups or maintenance approval. It sends the [rehearsed worker](../../scripts/lib/retire-cert-manager.sh)

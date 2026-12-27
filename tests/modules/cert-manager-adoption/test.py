@@ -500,6 +500,25 @@ try:
             machine.fail(shell + f"{worker} --apply {inputs}")  # Legacy boot profile
             stage("stage")
             run(f"{worker} --check {inputs}")
+            # Change only the checker's view of live API responses. Never
+            # publish a real chart override or tamper with the actual Job.
+            for query, edit, reason in [
+                ("get helmcharts.helm.cattle.io cert-manager ", '.spec.set={"replicaCount": 3}', "unexpected HelmChart"),
+                ("get job/helm-install-cert-manager ", '.metadata.ownerReferences[0].uid="foreign"', "unexpected installer"),
+                ("get clusterissuers.cert-manager.io -A ", ".items += [.items[0]]", "unexpected AddOn inventory"),
+            ]:
+                status, output = machine.execute(shell + f"""
+                    k3s() {{
+                        if [[ "$*" == *"{query}"* ]]; then
+                            command k3s "$@" | jq '{edit}'
+                        else
+                            command k3s "$@"
+                        fi
+                    }}
+                    export -f k3s
+                    {worker} --check {inputs} 2>&1
+                """)
+                assert status != 0 and reason in output, output
             history(1)
             assert identity() == initial
             run(f"{worker} --apply {inputs}")

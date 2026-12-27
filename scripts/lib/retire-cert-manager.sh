@@ -33,14 +33,44 @@ original_link() {
   test -L "$1" && test "$1" -ef "$expected" && readlink -e "$1"
 }
 addon_uid() {
-  ks get addon/"$1" -o json | jq -er --arg source "$2" '
-    select(.spec.source==$source and .metadata.deletionTimestamp==null and
-      (.metadata.finalizers|length)==0) | .metadata.uid'
+  local digest
+  digest=$(sha256sum <"$3")
+  ks get addon/"$1" -o json | jq -er --arg source "$2" --arg checksum "${digest%% *}" --arg gvk "$4" '
+    select(.spec.source==$source and .spec.checksum==$checksum and
+      .metadata.annotations["addon.k3s.cattle.io/gvks"]==$gvk and
+      .metadata.deletionTimestamp==null and (.metadata.finalizers|length)==0) | .metadata.uid'
+}
+# k3s tracks AddOn children by objectset annotations, not just ownerReferences.
+# Each reviewed AddOn declares exactly one kind. Check that kind cluster-wide.
+addon_inventory() {
+  k get "$1" -A -o json | jq -e --arg parent "$2" --arg uid "$3" --argjson expected "$4" '
+    [.items[] | .metadata |
+      select((.annotations["objectset.rio.cattle.io/owner-gvk"]=="k3s.cattle.io/v1, Kind=Addon" and
+        .annotations["objectset.rio.cattle.io/owner-namespace"]=="kube-system" and
+        .annotations["objectset.rio.cattle.io/owner-name"]==$parent) or
+        any(.ownerReferences[]?; .uid==$uid)) | [.namespace,.name]] == $expected or
+      error("unexpected AddOn inventory for " + $parent)' >/dev/null
+}
+installer_uid() {
+  local live
+  live=$(ks get "$job" --ignore-not-found -o json)
+  if [[ -z $live ]]; then return; fi
+  jq -er --arg chart "$chart_uid" '
+    if .metadata.deletionTimestamp==null and
+      (.metadata.ownerReferences | length)==1 and
+      (.metadata.ownerReferences[0] | .apiVersion=="helm.cattle.io/v1" and
+        .kind=="HelmChart" and .name=="cert-manager" and .uid==$chart) and
+      .spec.template.spec.serviceAccountName=="helm-cert-manager" and
+      .status.succeeded==1 and (.status.active // 0)==0 and (.status.terminating // 0)==0 and
+      any(.status.conditions[]?; .type=="Complete" and .status=="True")
+    then .metadata.uid else error("unexpected installer ownership or status") end' <<<"$live"
 }
 binding_uid() {
   k get "$binding" -o json | jq -er '
     select(.metadata.deletionTimestamp==null and
       .metadata.annotations["objectset.rio.cattle.io/owner-name"]=="cert-manager" and
+      .metadata.annotations["objectset.rio.cattle.io/owner-gvk"]=="helm.cattle.io/v1, Kind=HelmChart" and
+      .metadata.annotations["objectset.rio.cattle.io/owner-namespace"]=="kube-system" and
       .roleRef.name=="cluster-admin" and
       .subjects==[{kind:"ServiceAccount",namespace:"kube-system",name:"helm-cert-manager"}]) |
     .metadata.uid'
@@ -96,8 +126,12 @@ original_issuer=$(original_link "$issuer")
 original=$(original_link "$manifest")
 original_archive=$(original_link "$archive")
 echo "d2a50bd44a09d838c2576a8f3dfca1524597c7393cf8d82ab3ec8a465b9eeb79  $archive" | sha256sum -c -
-issuer_uid=$(addon_uid stepca-clusterissuer "$issuer")
-chart_addon_uid=$(addon_uid cert-manager "$manifest")
+issuer_addon=(stepca-clusterissuer "$issuer" "$original_issuer" 'cert-manager.io/v1, Kind=ClusterIssuer')
+chart_addon=(cert-manager "$manifest" "$original" 'helm.cattle.io/v1, Kind=HelmChart')
+issuer_uid=$(addon_uid "${issuer_addon[@]}")
+chart_addon_uid=$(addon_uid "${chart_addon[@]}")
+addon_inventory clusterissuers.cert-manager.io stepca-clusterissuer "$issuer_uid" '[[null,"step-ca"]]'
+addon_inventory "$hc" cert-manager "$chart_addon_uid" '[["kube-system","cert-manager"]]'
 grant_uid=$(binding_uid)
 intended=$(yq -o=json '.spec.acme' "$desired")
 k get clusterissuer/step-ca -o json | jq -e --argjson expected "$intended" '
@@ -105,22 +139,24 @@ k get clusterissuer/step-ca -o json | jq -e --argjson expected "$intended" '
   .spec.acme.server==$expected.server and .spec.acme.caBundle==$expected.caBundle and
   .spec.acme.privateKeySecretRef==$expected.privateKeySecretRef and
   .spec.acme.solvers==$expected.solvers' >/dev/null
-chart_spec=$(yq -o=json '.items[0].spec' "$original")
+# Only the two observed k3s defaults may augment the pinned manifest.
+# Full equality rejects set, valuesSecrets, chartContent and future overrides.
+chart_spec=$(yq -o=json '.items[0].spec' "$original" | jq -ce '
+  select((keys==["bootstrap","chart","createNamespace","targetNamespace","valuesContent"]) and
+    .targetNamespace=="cert-manager" and .createNamespace and .bootstrap==false) |
+  . + {driver:"secret",failurePolicy:"reinstall"}')
 chart_uid=$(ks get "$hc" cert-manager -o json | jq -er --argjson expected "$chart_spec" '
-  select(.metadata.deletionTimestamp==null and
+  if .metadata.deletionTimestamp==null and
     .metadata.annotations["helmcharts.helm.cattle.io/unmanaged"]==null and
-    .spec.chart==$expected.chart and .spec.targetNamespace=="cert-manager" and
-    .spec.valuesContent==$expected.valuesContent and
-    .metadata.finalizers==["wrangler.cattle.io/on-helm-chart-remove"]) | .metadata.uid')
+    .spec==$expected and
+    .metadata.finalizers==["wrangler.cattle.io/on-helm-chart-remove"]
+  then .metadata.uid else error("unexpected HelmChart spec or state") end')
 absent validatingadmissionpolicy/hold-cert-manager validatingadmissionpolicybinding/hold-cert-manager
 k create -f "$guard" --dry-run=server >/dev/null
 absent -n flux-system kustomization/cert-manager kustomization/issuers
 absent -n flux-platform helmrelease/cert-manager
 absent -n kube-system job/helm-delete-cert-manager helmchartconfigs.helm.cattle.io/cert-manager
-installer=$(ks get "$job" --ignore-not-found -o name)
-if [[ -n $installer ]]; then
-  ks get "$job" -o json | jq -e '.status.succeeded==1 and (.status.active // 0)==0' >/dev/null
-fi
+installer=$(installer_uid)
 ks get pods -o json | jq -e 'all(.items[];
   (.metadata.name|test("^helm-(install|delete)-cert-manager")|not) or
   ((.metadata.name|startswith("helm-install-cert-manager-")) and .status.phase=="Succeeded"))' >/dev/null
@@ -132,7 +168,7 @@ if [[ $mode == --check ]]; then exit 0; fi
 
 phase="issuer retirement"
 echo "Retiring the issuer AddOn with orphan propagation"
-test "$issuer_uid" = "$(addon_uid stepca-clusterissuer "$issuer")"
+test "$issuer_uid" = "$(addon_uid "${issuer_addon[@]}")"
 test "$(original_link "$issuer")" = "$original_issuer"
 unlink "$issuer"
 ks delete addon/stepca-clusterissuer --cascade=orphan --timeout=60s
@@ -141,10 +177,13 @@ verify_release
 phase="chart quiescence"
 echo "Quiescing the k3s HelmChart and installing the temporary admission guard"
 test "$(original_link "$manifest")" = "$original"
-unlink "$manifest"
-quiesce=$(jq -cn --arg uid "$chart_uid" '{
-  metadata:{uid:$uid,annotations:{"helmcharts.helm.cattle.io/unmanaged":"true"}},
+version=$(ks get "$hc" cert-manager -o json | jq -er --arg uid "$chart_uid" --argjson expected "$chart_spec" '
+  select(.metadata.uid==$uid and .metadata.deletionTimestamp==null and .spec==$expected) |
+  .metadata.resourceVersion')
+quiesce=$(jq -cn --arg uid "$chart_uid" --arg version "$version" '{
+  metadata:{uid:$uid,resourceVersion:$version,annotations:{"helmcharts.helm.cattle.io/unmanaged":"true"}},
   spec:{failurePolicy:"abort"}}')
+unlink "$manifest"
 ks patch "$hc" cert-manager --type=merge -p "$quiesce"
 k create -f "$guard"
 k wait --for=jsonpath='{.status.observedGeneration}'=1 validatingadmissionpolicy/hold-cert-manager --timeout=60s
@@ -152,7 +191,15 @@ k get validatingadmissionpolicy hold-cert-manager -o json | jq -e '(.status.type
 ks get "$hc" cert-manager -o json | jq -e --arg uid "$chart_uid" '
   .metadata.uid==$uid and .metadata.deletionTimestamp==null and
   .metadata.annotations["helmcharts.helm.cattle.io/unmanaged"]=="true" and .spec.failurePolicy=="abort"' >/dev/null
-if [[ -n $installer ]]; then ks delete "$job" --cascade=foreground --timeout=60s; fi
+# Verify admission before deleting the completed Job, so a new installer
+# cannot take its name between the final UID check and foreground deletion.
+deny create job helm-install-cert-manager --image=invalid
+current_installer=$(installer_uid)
+test "$current_installer" = "$installer"
+if [[ -n $installer ]]; then
+  echo "Removing completed installer Job $installer for HelmChart $chart_uid"
+  ks delete "$job" --cascade=foreground --timeout=60s
+fi
 inactive
 deny annotate "$hc" cert-manager helmcharts.helm.cattle.io/unmanaged-
 deny create job helm-install-cert-manager --image=invalid
@@ -179,7 +226,8 @@ deny create -f "$original"
 
 phase="residual cleanup"
 test "$grant_uid" = "$(binding_uid)"
-test "$chart_addon_uid" = "$(addon_uid cert-manager "$manifest")"
+test "$chart_addon_uid" = "$(addon_uid "${chart_addon[@]}")"
+addon_inventory "$hc" cert-manager "$chart_addon_uid" '[]'
 k delete "$binding" --timeout=60s
 ks delete addon/cert-manager --timeout=60s
 absent -n kube-system addon/stepca-clusterissuer addon/cert-manager "$hc/cert-manager" \
