@@ -201,6 +201,8 @@ def restore() -> None:
         test -z "$(k get configmap/post-backup --ignore-not-found -o name)"
     """)
     history(1)
+    # Restored readiness conditions can predate the current webhook endpoint.
+    run("cmctl check api --wait=3m")
     renew()
     assert identity() == initial
 

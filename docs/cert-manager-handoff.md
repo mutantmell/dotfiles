@@ -582,5 +582,7 @@ writes.
    A post-transfer restore needs the platform inputs without either old input.
    Stop on missing or mixed inputs.
 3. With approval boot the matching generation without the mask. Verify a
-   single owner, history, identity, issuance, renewal and consumers before
+   single owner and history. Wait for a live webhook response before renewal
+   (for example, `cmctl check api --wait=3m`). Restored Ready conditions can
+   predate this boot. Verify identity, issuance, renewal and consumers before
    reopening access.
