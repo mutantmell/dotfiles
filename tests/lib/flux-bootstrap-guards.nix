@@ -19,17 +19,13 @@
   };
   # Production uses the flake revision. Exercise that binding independently
   # of the disposable Git remote's build-time commit substitution.
-  git = withPlatform false {};
-  withPlatform = platform: k3s: self: let
+  git = withK3s {};
+  withK3s = k3s: self: let
     cfg =
       (import (pkgs.path + "/nixos") {
         system = "x86_64-linux";
         configuration = {
-          imports =
-            [
-              (import ../../hosts/erebonia/k3s/flux.nix {inherit pkgs self;})
-            ]
-            ++ lib.optional platform ../../hosts/erebonia/k3s/platform.nix;
+          imports = [({config, ...}: import ../../hosts/erebonia/k3s/flux.nix {inherit pkgs config self;})];
           system.stateVersion = "26.05";
           boot.isContainer = true;
           services.k3s =
@@ -45,13 +41,17 @@
     inherit failures;
     valid = failures == [];
     inherit (cfg.services.k3s) manifests;
-    pilot = cfg.services.k3s.manifests.flux-pilot.content;
-    resource = kind: lib.findSingle (item: item.kind == kind) null null cfg.services.k3s.manifests.flux-root.content;
   };
   rev = builtins.hashString "sha1" "git-test";
   clean = git {inherit rev;};
-  adopted = withPlatform true {} {inherit rev;};
-  competing = withPlatform true {
+  bootstrap = ../../kubernetes/bootstrap/erebonia;
+  adoption = {
+    flux-platform.source = bootstrap + "/platform.yaml";
+    flux-platform-roots.source = bootstrap + "/roots.yaml";
+  };
+  adopted = withK3s {manifests = adoption;} {inherit rev;};
+  competing = withK3s {
+    manifests = adoption;
     autoDeployCharts.cert-manager = {
       name = "cert-manager";
       repo = "https://charts.example.invalid";
@@ -59,16 +59,13 @@
       hash = lib.fakeHash;
     };
   } {inherit rev;};
-  competingIssuer = withPlatform true {
-    manifests.stepca-clusterissuer.content = [];
+  competingIssuer = withK3s {
+    manifests = adoption // {stepca-clusterissuer.content = [];};
   } {inherit rev;};
-  source = (clean.resource "GitRepository").spec;
-  root = (clean.resource "Kustomization").spec;
-  trust = clean.resource "Secret";
-  role = clean.resource "Role";
-  namespace = builtins.head clean.pilot;
-  policy = lib.last clean.pilot;
-  bare = evaluate ../../modules/flux-bootstrap {};
+  missingBoundary = withK3s {
+    manifests = lib.mkForce {inherit (adoption) flux-platform-roots;};
+  } {inherit rev;};
+  bare = evaluate ../../modules/flux {};
   enabled = evaluate bootstrapModule;
   server = enabled {enable = true;};
   serverRequired = ["Flux bootstrap requires an enabled k3s server."];
@@ -77,29 +74,12 @@
     systemPolicy = "system-policy.json";
   };
 in
-  assert clean.valid && source.ref == {commit = rev;};
-  assert source.secretRef.name == trust.metadata.name;
-  assert trust.stringData == {"ca.crt" = builtins.readFile pkgs.mmell.lib.data.pki.root;};
-  assert !(trust ? data);
-  assert source.url == "https://forgejo.internal/mutantmell-net/dotfiles.git";
-  assert root.path == "./kubernetes/clusters/erebonia" && root.serviceAccountName == "nixos" && root.targetNamespace == "flux-pilot";
-  assert adopted.valid && !(clean.manifests ? flux-platform);
-  assert competing.failures == ["Platform adoption requires the pinned Flux source and retirement of the k3s cert-manager chart and issuer."];
-  assert competingIssuer.failures == competing.failures;
-  assert !(clean.manifests ? flux-platform-roots);
-  assert adopted.manifests.flux-platform.source == ../../kubernetes/bootstrap/erebonia/platform.yaml;
-  assert adopted.manifests.flux-platform-roots.source == ../../kubernetes/bootstrap/erebonia/roots.yaml;
-  assert namespace.kind == "Namespace" && namespace.metadata.name == root.targetNamespace;
-  assert namespace.metadata.labels."pod-security.kubernetes.io/enforce" == "restricted";
-  assert policy.kind == "NetworkPolicy" && policy.metadata.namespace == root.targetNamespace;
-  assert policy.spec
-  == {
-    podSelector = {};
-    policyTypes = ["Ingress" "Egress"];
-  };
-  assert role.metadata.namespace == root.targetNamespace;
-  assert map (rule: rule.resources) role.rules == [["deployments"] ["replicasets"] ["pods"]];
-  assert lib.all (rule: rule.verbs == ["get" "list" "watch"]) (builtins.tail role.rules);
+  assert clean.valid && adopted.valid;
+  assert clean.manifests.flux-pilot.source == bootstrap + "/pilot.yaml";
+  assert clean.manifests.flux-pilot.target == "flux-pilot.yaml";
+  assert clean.manifests.flux-root.target == "flux-root.yaml";
+  assert competing.failures == ["Platform adoption requires the pinned Flux source, platform boundary and retirement of the k3s cert-manager chart and issuer."];
+  assert competingIssuer.failures == competing.failures && missingBoundary.failures == competing.failures;
   assert !(git {}).valid
   && !(git {rev = "main";}).valid
   && !(git {rev = "0000000000000000000000000000000000000000";}).valid
@@ -130,7 +110,8 @@ in
       nativeBuildInputs = [pkgs.kustomize (pkgs.python3.withPackages (p: [p.pyyaml]))];
     } ''
       python ${./flux-platform.py} ${../../kubernetes} \
-        ${pkgs.mmell.lib.data.pki.root} ${pkgs.mmell.lib.data.pki.intermediate}
+        ${pkgs.mmell.lib.data.pki.root} ${pkgs.mmell.lib.data.pki.intermediate} \
+        ${clean.manifests.flux-root.source} ${rev}
       export XDG_CONFIG_HOME=$PWD
       mkdir containers
       ln -s missing system-policy.json

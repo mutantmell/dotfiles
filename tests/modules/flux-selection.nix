@@ -31,7 +31,7 @@ in
     kind: Deployment
     metadata:
       name: proof
-      namespace: default
+      namespace: flux-pilot
     spec:
       replicas: 1
       strategy:
@@ -43,10 +43,18 @@ in
           labels: {app: proof}
         spec:
           terminationGracePeriodSeconds: 1
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile: {type: RuntimeDefault}
           containers:
             - name: proof
               image: @IMAGE@
               imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities: {drop: ["ALL"]}
               command:
                 - /bin/sh
                 - -ec

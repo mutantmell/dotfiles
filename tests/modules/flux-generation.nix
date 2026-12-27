@@ -10,19 +10,19 @@
     git config http.receivepack false
     git config user.name Test
     git config user.email test@example.org
-    mkdir -p clusters/test
+    mkdir -p kubernetes/clusters/erebonia
     ${lib.concatMapStrings (v: ''
       ${
         if v == "wrong"
         then ''
-          rm clusters/test/deployment.yaml
-          IMAGE=${wrong} bash ${./flux-render.sh} ${image "b"}/template >clusters/test/deployment.yaml
+          rm kubernetes/clusters/erebonia/deployment.yaml
+          IMAGE=${wrong} bash ${./flux-render.sh} ${image "b"}/template >kubernetes/clusters/erebonia/deployment.yaml
         ''
         else ''
-          cp -f ${image v}/deployment.yaml clusters/test/
+          cp -f ${image v}/deployment.yaml kubernetes/clusters/erebonia/
         ''
       }
-      git add clusters
+      git add kubernetes
       git commit -m ${v}
       mkdir -p "$out/${v}"
       git rev-parse HEAD >"$out/${v}/revision"
@@ -39,22 +39,22 @@ in
       ...
     }: let
       version =
-        if config.services.flux-git.revision == revision "a"
+        if config.services.flux.git.revision == revision "a"
         then "a"
         else "b";
       # Bind the generated Git commit and the VM's ephemeral TLS certificate
       # without importing build outputs or embedding a server key in the store.
-      template = pkgs.writeText "roots.json" (builtins.toJSON {
-        apiVersion = "v1";
-        kind = "List";
-        items = config.services.k3s.manifests.flux-root.content;
-      });
+      template = import ../../hosts/erebonia/k3s/flux-root.nix {
+        inherit pkgs;
+        inherit (config.services.flux.git) source;
+      };
       roots = "/run/proof-git/root-${version}.json";
     in {
       imports = [
         ../lib/test-minimal-base.nix
-        (import ../../hosts/erebonia/k3s/flux.nix {inherit pkgs;})
+        ../../hosts/erebonia/k3s/flux.nix
       ];
+      _module.args.self = {};
       virtualisation = {
         memorySize = 4096;
         cores = 2;
@@ -74,14 +74,12 @@ in
         disable = ["traefik" "servicelb" "metrics-server" "local-storage"];
         manifests.flux-root.source = lib.mkForce roots;
       };
-      services.flux-git = {
+      services.flux.git = {
         enable = true;
         revision = lib.mkDefault (revision "a");
         url = "https://10.42.0.1/proof.git";
-        path = "./clusters/test";
-        targetNamespace = "default";
       };
-      specialisation.b.configuration.services.flux-git.revision = revision "b";
+      specialisation.b.configuration.services.flux.git.revision = revision "b";
       environment.systemPackages = [pkgs.jq];
       environment.etc."proof/a".source = image "a";
       environment.etc."proof/b".source = image "b";

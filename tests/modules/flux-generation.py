@@ -6,6 +6,7 @@ import time
 from datetime import timedelta
 
 k = "k3s kubectl "
+pilot = k + "-n flux-pilot "
 flux = k + "-n flux-system "
 root = "kustomization.kustomize.toolkit.fluxcd.io/nixos"
 profile = "/nix/var/nix/profiles/system"
@@ -110,14 +111,14 @@ def blocked(commit: str, previous: str, ref: str, error: str) -> list[str]:
         timeout=limit,
     )
     machine.succeed(
-        k + "get pods -l app=proof -o json | jq -e '"
+        pilot + "get pods -l app=proof -o json | jq -e '"
         f'.items | length == 1 and (.[0].spec.containers[0].image == "{ref}") and '
         '(.[0].status.containerStatuses[0] | .ready == false and .restartCount == 0 and '
         '(.state.waiting.reason | test("ImagePullBackOff|ErrImagePull")))\'',
-        k + "get events -o json | jq -r '.items[].message' | "
+        pilot + "get events -o json | jq -r '.items[].message' | "
         f"grep -F '{ref}' | grep -iE '{error}'",
     )
-    machine.fail(k + "rollout status deploy/proof --timeout=2s")
+    machine.fail(pilot + "rollout status deploy/proof --timeout=2s")
     history = read("/var/lib/proof/history").splitlines()
     print("Blocked", commit, ref, history, machine.succeed(flux + f"get {root} -o json | jq .status"))
     return history
@@ -151,28 +152,28 @@ def check(digest: str, ref: str) -> list[str]:
     assert any(c["type"] == "Ready" and c["status"] == "True" for c in state["status"]["conditions"]), state
     assert state["spec"]["sourceRef"]["name"] == "nixos", state
     assert [item["id"] for item in state["status"]["inventory"]["entries"]] == [
-        "default_proof_apps_Deployment"
+        "flux-pilot_proof_apps_Deployment"
     ], state
     machine.wait_until_succeeds(
-        k + "get pods -l app=proof -o json | jq -e '"
+        pilot + "get pods -l app=proof -o json | jq -e '"
         f'.items | length == 1 and (.[0].status.containerStatuses[0] | '
         f'(.ready and .imageID == "{ref}"))\'',
         timeout=limit,
     )
     machine.succeed(
-        k + "rollout status deployment/proof --timeout=30s",
-        k + "get deploy/proof -o json | jq -e "
+        pilot + "rollout status deployment/proof --timeout=30s",
+        pilot + "get deploy/proof -o json | jq -e "
         f"'.spec.template.spec.containers[0].image == \"{ref}\"'",
     )
-    history = machine.succeed(k + "exec deploy/proof -- cat /data/history").splitlines()
-    assert machine.succeed(k + "exec deploy/proof -- cat /version").strip() == history[-1]
+    history = machine.succeed(pilot + "exec deploy/proof -- cat /data/history").splitlines()
+    assert machine.succeed(pilot + "exec deploy/proof -- cat /version").strip() == history[-1]
     assert read(f"/etc/proof/{history[-1]}/ref") == ref
     print("Verified", digest, ref, history)
     return history
 
 
 def uid() -> str:
-    return machine.succeed(k + "get pvc proof -o jsonpath='{.metadata.uid}'")
+    return machine.succeed(pilot + "get pvc proof -o jsonpath='{.metadata.uid}'")
 
 
 def restart() -> None:
@@ -195,6 +196,8 @@ def restart() -> None:
 machine.start()
 try:
     ready()
+    # Match the restricted pilot's non-root workload UID on the hostPath volume.
+    machine.succeed("install -d -o 1000 /var/lib/proof")
     machine.succeed(k + """apply -f - <<'YAML'
 apiVersion: v1
 kind: PersistentVolume
@@ -207,7 +210,7 @@ spec:
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
-metadata: {name: proof}
+metadata: {name: proof, namespace: flux-pilot}
 spec:
   storageClassName: ""
   accessModes: [ReadWriteOnce]
@@ -221,7 +224,7 @@ YAML""")
         machine.wait_for_unit("multi-user.target")
         machine.fail("systemctl is-active nginx")
         observed(a, False)
-        machine.fail(k + "get deploy/proof")
+        machine.fail(pilot + "get deploy/proof")
         image_a = read("/etc/proof/a/ref")
         image_b = read("/etc/proof/b/ref")
         assert image_a != image_b
@@ -235,7 +238,8 @@ YAML""")
         machine.succeed(k + "apply -f /tmp/platform.yaml")
         publisher = k + "--as=system:serviceaccount:flux-system:publish-platform "
         workload = k + "--as=system:serviceaccount:flux-system:nixos "
-        machine.succeed(workload + "auth can-i patch deployments -n default")
+        machine.succeed(workload + "auth can-i patch deployments -n flux-pilot")
+        assert "no" in machine.fail(workload + "auth can-i patch deployments -n default").split()
         issuer = k + "--as=system:serviceaccount:flux-system:publish-issuers "
         for client in (publisher, workload, issuer):
             for action in (
@@ -314,7 +318,7 @@ YAML""")
         observed(a, False)
         machine.succeed(
             flux + f"get {source} -o json | jq -r '.status.conditions[].message' | grep -i x509",
-            k + "exec deploy/proof -- cat /version | grep -Fx a",
+            pilot + "exec deploy/proof -- cat /version | grep -Fx a",
             "systemctl stop nginx",
             "cp /run/proof-git/ca.crt /run/proof-git/server.crt",
         )
@@ -329,14 +333,14 @@ YAML""")
         patch = flux + f"patch {root} --type=merge -p "
         machine.succeed(
             patch + """'{"spec":{"suspend":true}}'""",
-            k + "scale deploy/proof --replicas=0",
-            k + "wait --for=delete pods -l app=proof --timeout=30s",
+            pilot + "scale deploy/proof --replicas=0",
+            pilot + "wait --for=delete pods -l app=proof --timeout=30s",
         )
         machine.succeed(flux + f"annotate --overwrite {root} reconcile.fluxcd.io/requestedAt=paused")
         time.sleep(75)
         observed(a, True)
         machine.succeed(
-            k + "get deployment/proof -o json | jq -e '.spec.replicas == 0'",
+            pilot + "get deployment/proof -o json | jq -e '.spec.replicas == 0'",
             patch + """'{"spec":{"suspend":false}}'""",
         )
         reconcile(root, "resumed")
@@ -369,7 +373,7 @@ YAML""")
         # Require a fresh failed fetch against the online A-only server.
         reconcile(source, "missing-b")
         observed(b, False)
-        machine.succeed(k + "exec deploy/proof -- cat /version | grep -Fx a")
+        machine.succeed(pilot + "exec deploy/proof -- cat /version | grep -Fx a")
         publish("b")
     with subtest("Publish B late while Git stays online"):
         prior = prior + ["a"]

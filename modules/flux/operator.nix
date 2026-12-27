@@ -4,10 +4,10 @@
   lib,
   ...
 }: let
-  cfg = config.services.flux-bootstrap;
+  cfg = config.services.flux.operator;
   inherit (lib) mkOption types;
 in {
-  options.services.flux-bootstrap = {
+  options.services.flux.operator = {
     enable = lib.mkEnableOption "Flux Operator bootstrap via k3s";
     chart = mkOption {
       type = types.attrsOf types.str;

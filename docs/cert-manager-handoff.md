@@ -62,8 +62,8 @@ history and verified chart/image bytes available without a new CI build.
 
 ## Review the permanent boundary
 
-[The optional host module](../hosts/erebonia/k3s/platform.nix) is absent
-from Erebonia's imports. k3s delivers [native permissions and admission
+[Erebonia's Flux configuration](../hosts/erebonia/k3s/flux.nix) initially
+selects only the pilot. During adoption k3s delivers [native permissions and admission
 policies](../kubernetes/bootstrap/erebonia/platform.yaml) and [two Flux
 roots](../kubernetes/bootstrap/erebonia/roots.yaml) as separate AddOns.
 Keep them outside all Flux inventories. Both roots use the pilot's pinned
@@ -118,16 +118,20 @@ PEM. Commit this with the public PKI inputs.
    from the host imports. Keep the Git base, cluster paths and historical pin.
    The [pin check](../tests/lib/test-pins.nix) exercises only active
    charts. Run the `cluster-dependencies` check at both revisions. Stage
-   only the native boundary by adding this line to Erebonia's k3s module.
-   Leave the two roots disabled.
+   only the native boundary by adding this line inside `services.k3s.manifests`
+   in [flux.nix](../hosts/erebonia/k3s/flux.nix). Leave the two roots disabled.
 
    ```nix
-   services.k3s.manifests.flux-platform.source = ../../../kubernetes/bootstrap/erebonia/platform.yaml;
+   flux-platform.source = bootstrap + "/platform.yaml";
    ```
 
-2. In the adoption commit replace that line with an import of `./platform.nix` from
-   [Erebonia k3s](../hosts/erebonia/k3s/default.nix). Change no Git
-   delivery inputs. Evaluate both systems, inspect chart sets, generated
+2. In the adoption commit keep the boundary and add this line alongside it.
+
+   ```nix
+   flux-platform-roots.source = bootstrap + "/roots.yaml";
+   ```
+
+   Change no Git delivery inputs. Evaluate both systems, inspect chart sets, generated
    manifests and tmpfiles. Neither may recreate either old manifest or the archive.
 
 Set `boot.loader.systemd-boot.configurationLimit = 1;` and disable boot

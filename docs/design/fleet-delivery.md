@@ -1,7 +1,7 @@
 # Deployment from a NixOS generation
 
 Erebonia runs the [NixOS-managed Flux Operator bootstrap](cluster-ownership.md).
-Erebonia enables the [Git root](../../modules/flux-git/default.nix) for one
+Erebonia enables the [Git root](../../kubernetes/bootstrap/erebonia/pilot-root.yaml) for one
 stateless pilot. [Erebonia integration](https://forgejo.internal/mutantmell-net/dotfiles/issues/366),
 [Calvard bootstrap](https://forgejo.internal/mutantmell-net/dotfiles/issues/256)
 and individual [workload transfers](https://forgejo.internal/mutantmell-net/dotfiles/issues/207)
@@ -40,6 +40,16 @@ Keep the roots, bootstrap, CA certificate and authorization outside the
 pruning inventory they enable. k3s installs the manifest as Flux CRDs become
 available. Flux polls independently of host activation.
 
+The [shared Git module](../../modules/flux/git.nix) produces a List with
+the GitRepository and public CA Secret. The host [bundles](../../hosts/erebonia/k3s/flux-root.nix)
+these with the [pilot root and permissions](../../kubernetes/bootstrap/erebonia/pilot-root.yaml)
+under the existing `flux-root.yaml` AddOn. The [pilot namespace and isolation
+policy](../../kubernetes/bootstrap/erebonia/pilot.yaml) stay in `flux-pilot.yaml`.
+Preserve these names and inventories to avoid competing k3s owners.
+The platform and issuer roots have separate AddOns from the pilot and share
+its source after adoption. Check every consumer before suspending or retiring
+the source.
+
 Build releases from a clean published commit reachable on the internal
 Forgejo remote. The enabled configuration rejects missing, dirty and malformed
 revisions. Pure evaluation cannot establish publication or continued access.
@@ -75,8 +85,8 @@ Unrelated dotfiles changes can advance the selected SHA on the next host rebuild
   no Forgejo account or token. Keep certificate verification enabled. If
   access fails, check repository visibility, DNS and CA trust before rollout.
 - Prepare an isolated workload namespace with appropriate admission and
-  runtime restrictions. Set `services.flux-git.targetNamespace` and enable
-  `services.flux-git.enable` only after reviewing its inventory. The
+  runtime restrictions. Review the root's target namespace, inventory and
+  role bindings before enabling `services.flux.git.enable` on the host. The
   `flux-system:nixos` service account can manage Deployments and inspect
   ReplicaSets and Pods for health in that namespace. Deployments allow
   running code and mounting namespace resources.
@@ -227,10 +237,13 @@ Treat disabling Git delivery or returning to a generation that predates it
 as an ownership handoff. Removing the manifest does not remove the live
 resources. Deleting a pruning Kustomization can delete its workloads.
 
-1. While still on the enabled generation, suspend the Kustomization and
-   then the source. Record the inventory, running image IDs and resource
+1. While still on the enabled generation, suspend the Kustomization.
+   Suspend the source only if all its consumers are being retired. Record the inventory, running image IDs and resource
    UIDs. Agree on the next owner of each workload and preserve its data.
-2. Switch to the generation without the root. Check for a stale
+2. If other consumers use the source, keep Git enabled and deliver
+   `config.services.flux.git.source` alone under the same `flux-root` AddOn
+   after explicitly handing off the pilot. Otherwise switch to the generation
+   without the root. Check for a stale
    `/var/lib/rancher/k3s/server/manifests/flux-root.yaml` link and remove it
    only after confirming that NixOS no longer supplies it. Verify that
    the live root remains suspended and k3s no longer reapplies it.
