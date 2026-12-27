@@ -47,5 +47,5 @@ in
   assert builtins.attrNames registry.flux.preloadHashes == builtins.attrNames images;
   assert lib.all preloadChanges (builtins.attrNames images);
   assert lib.all archiveChanges (builtins.attrValues registry.woodpecker);
-  assert !(current.autoDeployCharts ? flux2);
+  assert !(current.autoDeployCharts ? flux2 || current.autoDeployCharts ? cert-manager);
   assert lib.all chartChanges (builtins.attrNames current.autoDeployCharts); true

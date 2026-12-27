@@ -17,7 +17,7 @@
   # "not production ready" and only re-wrap this same YAML), so the canonical
   # operator manifest is both the maintained path and the closest fit to the
   # `services.k3s.manifests.<name>` auto-apply pattern the rest of the platform
-  # uses (cert-manager.nix / kyverno.nix / flux.nix land HelmCharts the same way,
+  # uses (kyverno.nix / flux.nix land HelmCharts the same way,
   # but here `.source`/`.content` carry plain manifests instead).
   #
   # Bump deliberately: refresh both `kubevirtVersion` and the operator manifest

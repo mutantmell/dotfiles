@@ -46,7 +46,7 @@ these with the [pilot root and permissions](../../kubernetes/bootstrap/erebonia/
 under the existing `flux-root.yaml` AddOn. The [pilot namespace and isolation
 policy](../../kubernetes/bootstrap/erebonia/pilot.yaml) stay in `flux-pilot.yaml`.
 Preserve these names and inventories to avoid competing k3s owners.
-The platform and issuer roots share a separate `flux-platform-roots` AddOn
+The cert-manager and issuer roots share a separate `flux-platform-roots` AddOn
 and use the pilot’s source after adoption. Check every consumer before suspending or retiring
 the source.
 

@@ -31,7 +31,6 @@ in {
       inherit pkgs;
       inherit (git) source;
     };
-    # Stage platform.yaml before roots.yaml. See docs/cert-manager-handoff.md.
   };
 
   assertions = [

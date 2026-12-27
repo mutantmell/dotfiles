@@ -62,8 +62,7 @@ in {
     # Flake-owned control-plane CAs (adopted from erebonia's initialized cluster;
     # seeded into server/tls if absent so a rebuild reproduces the same trust).
     ./ca-adoption.nix
-    # Chunk 2 — platform HelmCharts (all erebonia-local auto-apply manifests).
-    ./cert-manager.nix
+    ./flux-handoff.nix
     ./kyverno.nix
     ./flux.nix
     ./woodpecker-ci.nix
@@ -96,6 +95,8 @@ in {
   # clusterInit (that flips to embedded etcd / HA — deferred, see the plan's
   # "Deferred — multi-node & HA").
   services.k3s = {
+    # Stage the native boundary before publishing either reconciliation root.
+    manifests.flux-platform.source = ../../../kubernetes/bootstrap/erebonia/platform.yaml;
     inherit (activeCharts) autoDeployCharts charts;
     enable = true;
     role = "server";

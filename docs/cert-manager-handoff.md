@@ -1,6 +1,6 @@
 # One-way cert-manager adoption on Erebonia
 
-**Default owner is k3s.** Git's pilot Kustomization lists only the pilot and
+**Do not switch directly from legacy to adoption.** The running legacy cluster keeps its k3s writers until guarded retirement. Git's pilot Kustomization lists only the pilot and
 cannot apply anything from [the cert-manager directory](../kubernetes/clusters/erebonia/cert-manager).
 After the [ownership transfer](design/cluster-ownership.md#ownership-rule),
 Flux owns the Helm release and the step-ca ClusterIssuer. Basel keeps
@@ -18,6 +18,7 @@ one at a time. They run separately from the parallel flake checks. Allow
 ./scripts/agent-preflight.sh flux-bootstrap-guards cluster-dependencies
 nix build --no-link -L .#cert-manager-fresh
 nix build --no-link -L .#cert-manager-adoption
+nix build --no-link -L .#cert-manager-in-place
 ```
 
 The fresh VM starts with admission staged and no previous release. The
@@ -26,6 +27,14 @@ adoption VM starts with the legacy HelmChart and issuer. It uses the
 [disposable retirement checks](../tests/modules/cert-manager-adoption/retire.sh).
 Both use the staged native roots and the same pinned chart and images.
 The driver never talks to Erebonia. Do not run the test scripts on a host.
+
+The in-place variant uses the same legacy backup and offline restore
+fixture. After the backup it arms each next boot before activating its
+closure in place. It checks boot ID, k3s service invocation and process,
+and the running pilot Pod UID and container ID through renewal. It then
+performs the deferred reboot and recovery checks. This exercises live k3s
+and the handoff interlock. KubeVirt, guest scratch, systemd-boot and the
+production backup mechanism require separate operator verification.
 
 The VMs use GRUB specialisations, a local HTTPS Git server, the bundled
 k3s pause image for the pilot, and a read-only HTTP mirror of the pinned
@@ -105,7 +114,7 @@ history and verified chart/image bytes available without a new CI build.
 ## Review the permanent boundary
 
 [Erebonia's Flux configuration](../hosts/erebonia/k3s/flux.nix) initially
-selects only the pilot. During adoption k3s delivers [native permissions and admission
+selects only the pilot. The [host configuration](../hosts/erebonia/k3s/default.nix) delivers [native permissions and admission
 policies](../kubernetes/bootstrap/erebonia/platform.yaml) and [two Flux
 roots](../kubernetes/bootstrap/erebonia/roots.yaml) as separate AddOns.
 Keep them outside all Flux inventories. Both roots use the pilot's pinned
@@ -154,33 +163,91 @@ PEM. Commit this with the public PKI inputs.
 
 ## Prepare two reviewed commits
 
-1. In a staging commit, remove the cert-manager entry from
-   [active charts](../hosts/erebonia/k3s/active-charts.nix) and remove the
-   [chart and issuer module](../hosts/erebonia/k3s/cert-manager.nix)
-   from the host imports. Keep the Git base, cluster paths and historical pin.
-   The [pin check](../tests/lib/test-pins.nix) exercises only active
-   charts. Run the `cluster-dependencies` check at both revisions. Stage
-   only the native boundary by adding this line inside `services.k3s.manifests`
-   in [flux.nix](../hosts/erebonia/k3s/flux.nix). Leave the two roots disabled.
+Use two **published** commits in this order. Preserve both in the history
+of upstream main. Do not squash them. Follow the [publication checks](design/fleet-delivery.md#selecting-a-commit)
+and build each with a separate GC root from a clean checkout. Keep the
+full SHAs as `STAGED_REV` and `ADOPTION_REV` and the matching resolved
+system paths as `STAGED_SYSTEM` and `ADOPTION_SYSTEM`. Keep the staging
+checkout available throughout the operation.
 
-   ```nix
-   flux-platform.source = bootstrap + "/platform.yaml";
-   ```
+1. **Stage** removes both legacy inputs and the active chart pin, retains
+   the pilot and delivers only the native platform boundary. The historical
+   chart pin and frozen values remain available for the disposable fixture.
+2. **Adopt** adds the `flux-platform-roots` AddOn. Its Kubernetes tree
+   must match staging exactly. Do not use this generation to install a
+   blank host or to upgrade directly from a pilot generation.
 
-2. In the adoption commit keep the boundary and add this line alongside it.
+For each checkout run the dependency and bootstrap checks above, evaluate
+`services.k3s.autoDeployCharts`, `services.k3s.manifests` and inspect the
+generated `etc/tmpfiles.d/10-k3s.conf`. Neither system may recreate the
+old chart, archive or issuer. Confirm `cat "$STAGED_SYSTEM/etc/flux-handoff"`
+prints `stage` and the corresponding adoption file prints `adopt`.
+Both generations set the systemd-boot configuration limit to one and
+disable boot counting.
 
-   ```nix
-   flux-platform-roots.source = bootstrap + "/roots.yaml";
-   ```
+### Choose the activation path
 
-   Change no Git delivery inputs. Evaluate both systems, inspect chart sets, generated
-   manifests and tmpfiles. Neither may recreate either old manifest or the archive.
+The reboot path remains available. **A host reboot destroys a running
+dev-machine instance and its ephemeral scratch disk.** Save work elsewhere
+before either path. Keep the independent console and these instructions
+outside the cluster. Stop if backup, restore or other maintenance requires
+an outage that has not been approved.
 
-Set `boot.loader.systemd-boot.configurationLimit = 1;` and disable boot
-counting in both commits. Before retirement stage only the first commit
-using `nixos-rebuild boot --flake .#erebonia`. **Staging arms the next
-reboot immediately.** Keep independent rescue media and offline copies
-of old closures. Verify the menu before each reboot.
+For an in-place attempt, compare both target closures against the running
+system before retirement. Verify the same kernel, k3s unit and restart
+triggers, container runtime, KubeVirt, networking and guest inputs. Only
+the expected tmpfiles changes and platform inputs may change. In particular
+the k3s unit must be identical. Use the resolved system paths on Erebonia.
+
+```bash
+(
+  set -euo pipefail
+  for target in "${STAGED_SYSTEM:?}" "${ADOPTION_SYSTEM:?}"; do
+    test /run/current-system/kernel -ef "$target/kernel"
+    test /run/current-system/etc/systemd/system/k3s.service -ef "$target/etc/systemd/system/k3s.service"
+    diff -u /run/current-system/etc/tmpfiles.d/10-k3s.conf "$target/etc/tmpfiles.d/10-k3s.conf" ||
+      test "$?" -eq 1
+  done
+)
+```
+
+Record the host boot ID, k3s invocation and guest identity on Erebonia.
+Use the actual VMI name and namespace. Repeat after staging, adoption and
+renewal. Require unchanged values, a running VMI, working guest access
+and the original workspace and scratch data. From the workstation keep a
+`dev-machine ssh` session open, record the guest boot ID and verify a
+unique nonsecret file in the workspace across each transition.
+
+```sh
+cat /proc/sys/kernel/random/boot_id
+systemctl show k3s -p ActiveState -p InvocationID -p MainPID
+k3s kubectl -n dev-machines get vmi "${VMI:?set dm-name}" -o json |
+  jq -e 'select(.status.phase=="Running" and .metadata.deletionTimestamp==null)
+    | [.metadata.uid,.status.nodeName,.status.activePods]'
+```
+
+### Arm staging only
+
+The [temporary check](../hosts/erebonia/k3s/flux-handoff.sh) requires an
+operator-created link to the exact target on each first transition.
+It guards normal NixOS switches and boot menu updates. It cannot protect
+against bypass flags, direct activation, old boot media or stale profiles.
+Never set `NIXOS_NO_CHECK`. If a check fails, inspect the system profile
+and boot menu before any further action. A rebuild can change the profile
+before activation succeeds. Never leave a failed candidate selected.
+
+From the clean **staging** checkout after approval, with automatic updates
+disabled and all recovery inputs secured, run each command separately.
+Stop on any failure. Keep the approval link until staging activation.
+**Staging arms the next reboot immediately.** An interrupted cutover
+requires inspection of the current boot, files and live writers before
+resuming. Staging never publishes the roots.
+
+```sh
+ln -sT "${STAGED_SYSTEM:?}" /run/flux-handoff-approved
+nixos-rebuild boot --flake .#erebonia
+test /nix/var/nix/profiles/system -ef "$STAGED_SYSTEM"
+```
 
 - Check `systemctl list-timers --all`, `bootctl status`, `bootctl list`
   and `grep -H '^options ' /boot/loader/entries/nixos-*.conf`. Disable
@@ -323,9 +390,39 @@ target has changed.
 test -L "$archive" && test "$(readlink -f "$archive")" = "${ORIGINAL_ARCHIVE:?}" && unlink "$archive"
 ```
 
-Boot the staged generation under guard. Verify the reviewed closure,
-no cert-manager chart inputs on disk or in tmpfiles, no stale AddOn,
-binding, Jobs or chart and unchanged release history, identity and health.
+### Activate the armed staging system
+
+After writer retirement, choose one method for the armed system.
+
+- **Reboot** with the independent console. Require the running and booted
+  systems to match the reviewed closure after startup.
+- **In place** run the following against the armed closure. Inspect the
+  dry run first and stop on unexpected operations, particularly any k3s,
+  network, storage, VM or runtime restart. Tmpfiles reactivation delivers
+  the manifests. Do not manually restart k3s to force publication.
+
+```sh
+# For the second transition use TARGET=$ADOPTION_SYSTEM instead.
+TARGET=${STAGED_SYSTEM:?}
+test "$TARGET" -ef /nix/var/nix/profiles/system
+test "$TARGET" -ef /run/flux-handoff-approved
+"$TARGET/bin/switch-to-configuration" dry-activate
+# Only after reviewing the dry run
+"$TARGET/bin/switch-to-configuration" test
+test /run/current-system -ef "$TARGET"
+unlink /run/flux-handoff-approved
+```
+
+Here `test` activates a closure already installed for boot. It does **not**
+make this handoff reversible. The running system changes while
+`/run/booted-system` remains the previous boot until the deferred reboot.
+After either method verify the active closure, menu and profile, absence
+of both legacy inputs in tmpfiles and on disk, no stale AddOn, binding,
+Jobs or chart and unchanged release history, identity and health. Require
+the guard to remain active. Verify guest continuity on the in-place path.
+If a switch fails or a guest changes, freeze the rollout. Inspect active
+units, tmpfiles and actual writers before proceeding. Do not restore the
+old profile or run old tmpfiles after retirement.
 
 ## Gate the first Flux boot
 
@@ -377,8 +474,20 @@ Require exit zero and `true`.
 )
 ```
 
-Stage the adoption commit with the same boot command and repeat the menu
-and profile checks above. Reboot only after all checks pass.
+Only after those checks and explicit operator approval, arm the adoption
+commit from its clean checkout. Stop on any command failure.
+
+```sh
+ln -sT "${ADOPTION_SYSTEM:?}" /run/flux-handoff-approved
+nixos-rebuild boot --flake .#erebonia
+test /nix/var/nix/profiles/system -ef "$ADOPTION_SYSTEM"
+```
+
+Repeat the menu and profile checks. An unexpected reboot can now publish
+the roots. Repeat the [activation procedure](#activate-the-armed-staging-system)
+for the adoption closure, setting `TARGET=$ADOPTION_SYSTEM` for in-place
+activation. Stop if the Git source, admission or writer state changes
+unexpectedly.
 
 ## Adopt and verify
 
@@ -404,7 +513,11 @@ k3s kubectl get clusterissuer/step-ca -o json |
 ```
 
 For legacy adoption only, verify all stale boot paths and old inputs are
-excluded, then remove the temporary guard with `k3s kubectl delete -f docs/operations/retire-cert-manager.yaml`.
+excluded. For an in-place cutover, recheck the VMI and scratch data and
+keep the guard in place until a scheduled reboot window. Record the
+pending reboot. Save the workspace off-host and arrange for guest
+interruption before continuing. In the reboot window, repeat the checks
+above, then remove the temporary guard with `k3s kubectl delete -f docs/operations/retire-cert-manager.yaml`.
 Reboot into the same chart-free generation. Repeat the absence checks,
 Git recovery, reconciliation and identity tests. Require operator acceptance
 before lifting the freeze. No policy now prevents an administrator from

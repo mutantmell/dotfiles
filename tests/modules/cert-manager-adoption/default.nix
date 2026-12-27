@@ -1,6 +1,7 @@
 {
   pkgs,
   fresh ? false,
+  inPlace ? false,
 }: let
   inherit (pkgs) lib;
   chart = pkgs.mmell.lib.data.cluster.charts.cert-manager;
@@ -21,6 +22,8 @@ in
     name =
       if fresh
       then "cert-manager-fresh"
+      else if inPlace
+      then "cert-manager-in-place"
       else "cert-manager-adoption";
     nodes.machine = {config, ...}: let
       phase = config.rehearsalPhase;
@@ -34,11 +37,11 @@ in
         inherit pkgs;
         inherit (config.services.flux.git) source;
       };
-      old = import ../../../hosts/erebonia/k3s/cert-manager.nix {inherit config pkgs lib;};
     in {
       imports = [
         ../../lib/test-minimal-base.nix
         ../../../hosts/erebonia/k3s/flux.nix
+        ../../../hosts/erebonia/k3s/flux-handoff.nix
       ];
       options.rehearsalPhase = lib.mkOption {
         type = lib.types.enum ["legacy" "stage" "adopt" "upgrade" "rescue"];
@@ -71,7 +74,18 @@ in
           package = pkgs.mmell.k3s;
           images = [config.services.k3s.package.airgap-images] ++ images;
           disable = ["metrics-server" "local-storage"];
-          autoDeployCharts.cert-manager = lib.mkIf legacy (old.services.k3s.autoDeployCharts.cert-manager // chart);
+          # Frozen pre-transfer chart values from generation 97.
+          autoDeployCharts.cert-manager = lib.mkIf legacy (chart
+            // {
+              targetNamespace = "cert-manager";
+              createNamespace = true;
+              values = {
+                crds.enabled = true;
+                replicaCount = 1;
+                webhook.replicaCount = 1;
+                cainjector.replicaCount = 1;
+              };
+            });
           manifests = {
             flux-root.source = lib.mkForce "/run/root-${selection}.json";
             stepca-clusterissuer = lib.mkIf legacy {source = "/var/lib/proof/legacy-issuer.yaml";};
@@ -91,7 +105,9 @@ in
           };
         };
         services.flux.git = {
-          revision = builtins.hashString "sha1" selection;
+          # Pin the fixture service across switches. The boot script inserts
+          # the three actual SHAs into separate runtime manifests.
+          revision = builtins.hashString "sha1" "fixture";
           url = "https://10.42.0.1:8443/proof.git";
         };
         specialisation = lib.genAttrs (["adopt"] ++ lib.optionals (!fresh) ["stage" "upgrade" "rescue"]) (name: {
@@ -121,7 +137,7 @@ in
           script = ''
             (
               export PATH=${lib.makeBinPath [pkgs.gitMinimal pkgs.step-cli pkgs.openssl pkgs.yq-go pkgs.jq]}:$PATH
-              export tree=${../../../kubernetes} registry=${registry} template=${template} selection=${selection}
+              export tree=${../../../kubernetes} registry=${registry} template=${template}
               ${pkgs.bash}/bin/bash ${./fixture.sh}
             )
           '';
@@ -178,5 +194,8 @@ in
         };
       };
     };
-    testScript = builtins.replaceStrings ["@retire@"] ["${./retire.sh}"] (builtins.readFile ./test.py);
+    testScript = builtins.replaceStrings ["@retire@" "@inPlace@"] [
+      "${./retire.sh}"
+      (lib.optionalString inPlace "1")
+    ] (builtins.readFile ./test.py);
   }

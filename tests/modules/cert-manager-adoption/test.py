@@ -13,6 +13,7 @@ pub() { k -n flux-platform "$@"; }
 cm() { k -n cert-manager "$@"; }
 """
 profile = "/nix/var/nix/profiles/system"
+in_place = bool("@inPlace@")
 
 
 def run(command: str) -> str:
@@ -37,11 +38,43 @@ def ready() -> None:
 
 def stage(phase: str) -> None:
     system = baseline if phase == "legacy" else baseline + "/specialisation/" + phase
+    if phase in ("stage", "adopt"):
+        run(f"ln -sfn $(readlink -f {system}) /run/flux-handoff-approved")
     run(f"""
         nix-env -p {profile} --set $(readlink -f {system})
         {profile}/bin/switch-to-configuration boot
         test {profile} -ef {system}
     """)
+
+
+def reject(target: str, action: str, reason: str) -> None:
+    status, output = machine.execute(f"{target}/bin/switch-to-configuration {action} 2>&1")
+    assert status != 0 and reason in output, output
+
+
+def continuity() -> str:
+    return run("""
+        cat /proc/sys/kernel/random/boot_id
+        systemctl is-active k3s
+        systemctl show -p InvocationID -p MainPID k3s
+        k -n flux-pilot get pod -l app=git-pilot -o json |
+          jq -ec 'select((.items|length)==1) | .items[0] |
+            select(.metadata.deletionTimestamp==null and .status.containerStatuses[0].ready) |
+            [.metadata.uid,.status.containerStatuses[0].containerID]'
+    """)
+
+
+def activate(phase: str) -> None:
+    if in_place:
+        run(f"""
+            {profile}/bin/switch-to-configuration test
+            test /run/current-system -ef {profile}
+            test $(cat /etc/phase) = {phase}
+            unlink /run/flux-handoff-approved
+        """)
+        assert continuity() == running
+    else:
+        boot(phase)
 
 
 def boot(phase: str) -> None:
@@ -464,11 +497,17 @@ try:
         with subtest("Freeze writes and verify recovery inputs on independent media"):
             backup()
         with subtest("Retire both legacy writers under guard before publishing"):
+            root_ready("stage", "nixos", 1)
+            run("k -n flux-pilot rollout status deployment/git-pilot --timeout=120s")
+            running = continuity()
+            reject(baseline + "/specialisation/adopt", "boot", "refusing transition")
+            reject(baseline + "/specialisation/stage", "boot", "missing operator approval")
             stage("stage")
+            reject(profile, "test", "legacy input still present")
             machine.copy_from_host("@retire@", "/tmp/retire.sh")
             run("bash -x /tmp/retire.sh")
             assert identity() == initial
-            boot("stage")
+            activate("stage")
             retired()
             history(1)
             assert identity() == initial
@@ -480,8 +519,9 @@ try:
     with subtest("Publish the dedicated cert-manager and issuer roots"):
         if legacy:
             run("touch /var/lib/proof/interrupt")
+        reject(baseline + "/specialisation/adopt", "boot", "missing operator approval")
         stage("adopt")
-        boot("adopt")
+        activate("adopt")
         if legacy:
             interrupted_adoption()
         revision = 2 if legacy else 1
@@ -493,6 +533,8 @@ try:
         renew()
         assert identity() == initial
     if legacy:
+        if in_place:
+            assert continuity() == running
         with subtest("Remove the temporary guard and reboot with Flux as the sole writer"):
             run("k delete -f /etc/guard.yaml")
             boot("adopt")

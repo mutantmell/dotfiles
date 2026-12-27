@@ -97,7 +97,7 @@ In the [proposed game service](https://forgejo.internal/mutantmell-net/dotfiles/
 
 ### cert-manager and workload TLS
 
-For workload TLS, Basel retains step-ca and its private signing keys under NixOS. k3s keeps its independent control-plane CA. Today Erebonia supplies both cert-manager and its step-ca ClusterIssuer through k3s. The [one-way handoff](../cert-manager-handoff.md) transfers both to Flux. The platform HelmRelease installs the CRDs and waits for the webhook and startup API check. A dependent Kustomization applies the issuer with public CA trust. cert-manager registers the account, issues and renews certificates and maintains account and serving Secrets. Back up that runtime state privately.
+For workload TLS, Basel retains step-ca and its private signing keys under NixOS. k3s keeps its independent control-plane CA. Legacy Erebonia generations supply both cert-manager and its step-ca ClusterIssuer through k3s. The [one-way handoff](../cert-manager-handoff.md) transfers both to Flux. The platform HelmRelease installs the CRDs and waits for the webhook and startup API check. A dependent Kustomization applies the issuer with public CA trust. cert-manager registers the account, issues and renews certificates and maintains account and serving Secrets. Back up that runtime state privately.
 
 Give each independently recoverable component its own native Kustomization
 and path under the pinned GitRepository. Keep an OCI source and its release
@@ -216,7 +216,7 @@ Before switching distributions, compare each installed CRD's `status.storedVersi
 ### Current pin coverage
 
 - Erebonia and the Flux and Woodpecker VM tests share `pkgs.mmell.k3s`, currently k3s 1.36 from locked Nixpkgs.
-- Nix currently supplies verified archives for Flux, cert-manager, Kyverno and Multus. After adoption, Flux fetches cert-manager from the Git-selected OCI digest. Retire its active Nix chart selection during staging. Erebonia selects the source, Kustomize, Helm and notification controllers from the Operator’s pinned embedded distribution. Other chart-managed images still need qualification during add-on migration.
+- Nix supplies verified archives for Flux, Kyverno and Multus. After adoption, Flux fetches cert-manager from the Git-selected OCI digest. Staging retires the active Nix chart selection. Erebonia selects the source, Kustomize, Helm and notification controllers from the Operator’s pinned embedded distribution. Other chart-managed images still need qualification during add-on migration.
 - Nix verifies the KubeVirt operator YAML. Operator-selected images and the macvtap DaemonSet tag remain outside bootstrap validation.
 
 ### Woodpecker preloads

@@ -197,7 +197,7 @@ in {
   #
   # autoDeployCharts FOD-fetches the chart tgz at build time (hash-pinned) and
   # hands it to k3s' helm-controller via the local static-charts path — no
-  # in-cluster internet fetch, same posture as cert-manager.nix / flux.nix. Bump
+  # in-cluster internet fetch, same posture as kyverno.nix / flux.nix. Bump
   # `version` + `hash` together (re-pin with `nix build` — it prints the new hash
   # on mismatch). The chart's DaemonSet still pulls its container images
   # (rancher/hardened-multus-cni, hardened-cni-plugins) from docker.io, which

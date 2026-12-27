@@ -16,7 +16,13 @@
     ./k3s
   ];
 
-  boot.loader.systemd-boot.enable = true;
+  # The previous chart writer must not reappear through automatic fallback.
+  # Revisit the limit once compatible Flux-owned generations accumulate.
+  boot.loader.systemd-boot = {
+    enable = true;
+    configurationLimit = 1;
+    bootCounting.enable = false;
+  };
   boot.loader.efi.canTouchEfiVariables = true;
 
   common.impermanence.enable = true;

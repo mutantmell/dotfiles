@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-: "${tree:?}" "${registry:?}" "${template:?}" "${selection:?}"
+: "${tree:?}" "${registry:?}" "${template:?}"
 export STEPPATH=/var/lib/test-ca
 if [[ ! -f $STEPPATH/config/ca.json ]]; then
   install -m 700 -d "$STEPPATH"
@@ -59,7 +59,9 @@ if [[ ! -e proof.git ]]; then
 fi
 
 # Bind the runtime ACME and Git trust anchors without embedding private keys in Nix.
-jq --rawfile ca ca.crt --arg rev "$(cat "$selection")" '
-  (.items[] | select(.kind == "Secret").stringData."ca.crt") = $ca |
-  (.items[] | select(.kind == "GitRepository").spec.ref.commit) = $rev
-' "$template" >"/run/root-$selection.json"
+for selection in stage adopt upgrade; do
+  jq --rawfile ca ca.crt --arg rev "$(cat "$selection")" '
+    (.items[] | select(.kind == "Secret").stringData."ca.crt") = $ca |
+    (.items[] | select(.kind == "GitRepository").spec.ref.commit) = $rev
+  ' "$template" >"/run/root-$selection.json"
+done
