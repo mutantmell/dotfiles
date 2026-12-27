@@ -357,8 +357,8 @@ k3s kubectl get clusterissuer/step-ca -o json |
     .type == "Ready" and .status == "True" and .observedGeneration == $g)'
 ```
 
-After verifying all stale boot paths and old inputs are excluded, remove
-the temporary guard with `k3s kubectl delete -f docs/operations/retire-cert-manager.yaml`.
+For legacy adoption only, verify all stale boot paths and old inputs are
+excluded, then remove the temporary guard with `k3s kubectl delete -f docs/operations/retire-cert-manager.yaml`.
 Reboot into the same chart-free generation. Repeat the absence checks,
 Git recovery, reconciliation and identity tests. Require operator acceptance
 before lifting the freeze. No policy now prevents an administrator from

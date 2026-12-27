@@ -80,7 +80,7 @@ def cold(version: str) -> None:
     manifest, config, layer = digests(version)
     machine.succeed(
         "k3s crictl ps -a --state Exited --name '^proof$' -q | xargs -r k3s crictl rm",
-        f"k3s crictl rmi {ref}",
+        f"k3s crictl --timeout 60s rmi {ref}",
     )
     machine.wait_until_succeeds(
         "set -eo pipefail; "
@@ -236,17 +236,22 @@ YAML""")
         publisher = k + "--as=system:serviceaccount:flux-system:publish-platform "
         workload = k + "--as=system:serviceaccount:flux-system:nixos "
         machine.succeed(workload + "auth can-i patch deployments -n default")
-        for client in (publisher, workload):
+        issuer = k + "--as=system:serviceaccount:flux-system:publish-issuers "
+        for client in (publisher, workload, issuer):
             for action in (
                 "patch gitrepositories.source.toolkit.fluxcd.io/nixos -n flux-system",
                 "create kustomizations.kustomize.toolkit.fluxcd.io -n flux-system",
+                "patch kustomizations.kustomize.toolkit.fluxcd.io/platform -n flux-system",
                 "patch validatingadmissionpolicies/publish-platform",
                 "create pods -n flux-platform",
                 "create serviceaccounts/install-platform --subresource=token -n flux-platform",
             ):
                 assert "no" in machine.fail(client + "auth can-i " + action).split()
-        for resource in ("helmreleases", "ocirepositories"):
-            assert "no" in machine.fail(workload + f"auth can-i create {resource} -n flux-platform").split()
+        for client in (workload, issuer):
+            for resource in ("helmreleases", "ocirepositories"):
+                for verb in ("create", "patch"):
+                    action = f"auth can-i {verb} {resource} -n flux-platform"
+                    assert "no" in machine.fail(client + action).split()
 
         # Probe admission with the real publisher, without persisting a release.
         def probe(**changes: object) -> str:
@@ -279,6 +284,24 @@ YAML""")
             denial = machine.fail(invalid)
             assert "Use the platform installer" in denial, denial
         machine.succeed(probe())
+
+        # Use admin credentials and a restricted-profile Pod to isolate the admission decision.
+        pod = {
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {"name": "probe", "namespace": "flux-platform"},
+            "spec": {
+                "serviceAccountName": "install-platform",
+                "securityContext": {"runAsNonRoot": True, "seccompProfile": {"type": "RuntimeDefault"}},
+                "containers": [{
+                    "name": "probe",
+                    "image": "registry.k8s.io/pause:3.10",
+                    "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}},
+                }],
+            },
+        }
+        denial = machine.fail("echo " + shlex.quote(json.dumps(pod)) + " | " + k + "create --dry-run=server -f - 2>&1")
+        assert "isolate-platform" in denial, denial
 
     with subtest("An untrusted server cannot supply the next revision"):
         machine.succeed(

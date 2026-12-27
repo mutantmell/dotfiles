@@ -38,17 +38,37 @@ def render(name):
     return list(yaml.safe_load_all(subprocess.check_output(["kustomize", "build", path / name])))
 
 
+# Reject extra grants, duplicate objects and namespace changes even when the
+# expected publisher bindings still exist.
+expected = {
+    ("Namespace", None, "flux-platform"),
+    ("Role", "flux-platform", "publish-platform"),
+    ("ClusterRole", None, "publish-issuers"),
+}
+for policy in ("publish-platform", "isolate-platform"):
+    expected.add(("ValidatingAdmissionPolicy", None, policy))
+    expected.add(("ValidatingAdmissionPolicyBinding", None, policy))
+
 assert len(roots) == 2
 for name, binding, namespace, grant in [
     ("publish-platform", "RoleBinding", "flux-system", "publish-platform"),
     ("install-platform", "ClusterRoleBinding", "flux-platform", "cluster-admin"),
     ("publish-issuers", "ClusterRoleBinding", "flux-system", "publish-issuers"),
 ]:
+    expected.add(("ServiceAccount", namespace, name))
+    expected.add((binding, "flux-platform" if binding == "RoleBinding" else None, name))
     account = find("ServiceAccount", name)
     assert account["metadata"]["namespace"] == namespace and not account["automountServiceAccountToken"]
     obj = find(binding, name)
-    assert obj["roleRef"]["name"] == grant
+    assert obj["roleRef"] == {
+        "apiGroup": "rbac.authorization.k8s.io",
+        "kind": binding.removesuffix("Binding"),
+        "name": grant,
+    }
     assert obj["subjects"] == [{"kind": "ServiceAccount", "name": name, "namespace": namespace}]
+
+actual = {(obj["kind"], obj["metadata"].get("namespace"), obj["metadata"]["name"]) for obj in boundary}
+assert len(boundary) == len(expected) and actual == expected, actual ^ expected
 
 issuer_rule, = find("ClusterRole", "publish-issuers")["rules"]
 assert issuer_rule["apiGroups"] == ["cert-manager.io"]
