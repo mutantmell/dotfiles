@@ -109,6 +109,7 @@ in
     pkgs.runCommand "flux-bootstrap-guards" {
       nativeBuildInputs = [pkgs.kustomize (pkgs.python3.withPackages (p: [p.pyyaml]))];
     } ''
+      bash ${./flux-handoff.sh} ${../../hosts/erebonia/k3s/flux-handoff.sh}
       python ${./flux-platform.py} ${../../kubernetes} \
         ${pkgs.mmell.lib.data.pki.root} ${pkgs.mmell.lib.data.pki.intermediate} \
         ${clean.manifests.flux-root.source} ${rev}

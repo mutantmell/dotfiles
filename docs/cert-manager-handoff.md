@@ -163,6 +163,9 @@ PEM. Commit this with the public PKI inputs.
 
 ## Prepare two reviewed commits
 
+Use the **final** staging and adoption pair identified in PR #396.
+Earlier revisions in the branch lack the boot confirmation check.
+
 Use two **published** commits in this order. Preserve both in the history
 of upstream main. Do not squash them. Follow the [publication checks](design/fleet-delivery.md#selecting-a-commit)
 and build each with a separate GC root from a clean checkout. Keep the
@@ -243,10 +246,17 @@ Stop on any failure. Keep the approval link until staging activation.
 requires inspection of the current boot, files and live writers before
 resuming. Staging never publishes the roots.
 
-```sh
-ln -sT "${STAGED_SYSTEM:?}" /run/flux-handoff-approved
-nixos-rebuild boot --flake .#erebonia
-test /nix/var/nix/profiles/system -ef "$STAGED_SYSTEM"
+```bash
+(
+  set -euo pipefail
+  rev=$(git rev-parse HEAD)
+  test "$rev" = "${STAGED_REV:?}"
+  dirty=$(git status --porcelain)
+  test -z "$dirty"
+  ln -sT "${STAGED_SYSTEM:?}" /run/flux-handoff-approved
+  nixos-rebuild boot --flake .#erebonia
+  test /nix/var/nix/profiles/system -ef "$STAGED_SYSTEM"
+)
 ```
 
 - Check `systemctl list-timers --all`, `bootctl status`, `bootctl list`
@@ -401,25 +411,56 @@ After writer retirement, choose one method for the armed system.
   network, storage, VM or runtime restart. Tmpfiles reactivation delivers
   the manifests. Do not manually restart k3s to force publication.
 
-```sh
-# For the second transition use TARGET=$ADOPTION_SYSTEM instead.
-TARGET=${STAGED_SYSTEM:?}
-test "$TARGET" -ef /nix/var/nix/profiles/system
-test "$TARGET" -ef /run/flux-handoff-approved
-"$TARGET/bin/switch-to-configuration" dry-activate
-# Only after reviewing the dry run
-"$TARGET/bin/switch-to-configuration" test
-test /run/current-system -ef "$TARGET"
-unlink /run/flux-handoff-approved
+For in-place activation define this Bash function once. Run each call
+as a standalone command. Stop on any failure. The approval link must
+still identify the reviewed phase and armed profile at each call.
+
+```bash
+activate_handoff() (
+  set -euo pipefail
+  case "$1" in
+    stage) target=${STAGED_SYSTEM:?} ;;
+    adopt) target=${ADOPTION_SYSTEM:?} ;;
+    *) exit 1 ;;
+  esac
+  case "$2" in dry-activate|test) ;; *) exit 1 ;; esac
+  test "$(<"$target/etc/flux-handoff")" = "$1"
+  test "$target" -ef /nix/var/nix/profiles/system
+  test "$target" -ef /run/flux-handoff-approved
+  test "$target" -ef /run/flux-handoff-armed
+  "$target/bin/switch-to-configuration" "$2"
+  if [[ $2 == test ]]; then
+    test /run/current-system -ef "$target"
+    test "$target" -ef /nix/var/nix/profiles/system
+    test "$target" -ef /run/flux-handoff-approved
+    unlink /run/flux-handoff-armed
+    unlink /run/flux-handoff-approved
+  fi
+)
+```
+
+For staging only, confirm the boot menu and default entry were verified
+against the exact staging closure, then preview the changes. Never create
+the armed link after a failed boot update. If the armed link exists from a
+previous attempt, stop and inspect the profile, menu and running system.
+
+```bash
+ln -sT "${STAGED_SYSTEM:?}" /run/flux-handoff-armed && activate_handoff stage dry-activate
+```
+
+After a successful preview and manual review, activate staging.
+
+```bash
+activate_handoff stage test
 ```
 
 Here `test` activates a closure already installed for boot. It does **not**
 make this handoff reversible. The running system changes while
 `/run/booted-system` remains the previous boot until the deferred reboot.
-After either method verify the active closure, menu and profile, absence
+After either staging method verify the active closure, menu and profile, absence
 of both legacy inputs in tmpfiles and on disk, no stale AddOn, binding,
-Jobs or chart and unchanged release history, identity and health. Require
-the guard to remain active. Verify guest continuity on the in-place path.
+Jobs or chart. For legacy migration only, require unchanged release
+history, identity and health and keep the temporary guard active. Verify guest continuity on the in-place path.
 If a switch fails or a guest changes, freeze the rollout. Inspect active
 units, tmpfiles and actual writers before proceeding. Do not restore the
 old profile or run old tmpfiles after retirement.
@@ -477,22 +518,45 @@ Require exit zero and `true`.
 Only after those checks and explicit operator approval, arm the adoption
 commit from its clean checkout. Stop on any command failure.
 
-```sh
-ln -sT "${ADOPTION_SYSTEM:?}" /run/flux-handoff-approved
-nixos-rebuild boot --flake .#erebonia
-test /nix/var/nix/profiles/system -ef "$ADOPTION_SYSTEM"
+```bash
+(
+  set -euo pipefail
+  rev=$(git rev-parse HEAD)
+  test "$rev" = "${ADOPTION_REV:?}"
+  dirty=$(git status --porcelain)
+  test -z "$dirty"
+  ln -sT "${ADOPTION_SYSTEM:?}" /run/flux-handoff-approved
+  nixos-rebuild boot --flake .#erebonia
+  test /nix/var/nix/profiles/system -ef "$ADOPTION_SYSTEM"
+)
 ```
 
 Repeat the menu and profile checks. An unexpected reboot can now publish
-the roots. Repeat the [activation procedure](#activate-the-armed-staging-system)
-for the adoption closure, setting `TARGET=$ADOPTION_SYSTEM` for in-place
-activation. Stop if the Git source, admission or writer state changes
+the roots. For the reboot path, reboot into the reviewed adoption closure and
+verify both running and booted systems. For the in-place path, only after verifying the adoption boot entry,
+use the [function above](#activate-the-armed-staging-system) to preview adoption.
+
+```bash
+ln -sT "${ADOPTION_SYSTEM:?}" /run/flux-handoff-armed && activate_handoff adopt dry-activate
+```
+
+Stop on errors or unexpected changes, including a restart of k3s,
+networking, storage, VM or runtime services. Only after manual review
+activate adoption and verify guest continuity.
+
+```bash
+activate_handoff adopt test
+```
+
+Verify the active closure, profile and boot menu. For an existing release,
+keep the temporary guard active and verify both old writers remain absent.
+Stop if the Git source, admission or writer state changes
 unexpectedly.
 
 ## Adopt and verify
 
 Confirm the expected running closure, current Ready conditions, selected
-SHA for both roots, two cert-manager entries, one issuer entry and an upgrade in the **existing** Helm history.
+SHA for both roots, two cert-manager entries, one issuer entry and an upgrade in the **existing** Helm history (revision 1 for an empty installation).
 Check the OCI artifact digest against the chart layer above. Compare
 identities and runtime digests, run the consumer and renewal tests, then
 force fresh reconciliation and repeat. Check admission status and verify
