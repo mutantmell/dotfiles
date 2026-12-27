@@ -81,3 +81,46 @@ spec:
     name: cert-manager
     parameterNotFoundAction: Deny
   validationActions: [Deny]
+---
+# The publisher can patch the OCI source. Pin the complete source identity
+# independently of the HelmRelease reference and reject transport overrides.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: pin-cert-manager-chart
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["source.toolkit.fluxcd.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["ocirepositories"]
+  matchConditions:
+    - name: delivery
+      expression: "request.namespace == 'flux-cert-manager'"
+  validations:
+    - expression: >-
+        object.metadata.name == 'cert-manager-v1-20-2' &&
+        object.spec.url == 'oci://quay.io/jetstack/charts/cert-manager' &&
+        object.spec.ref.digest == 'sha256:294a761ca972ea11ae79b9219960ca13a5337a1cbb550604c151586d266159eb' &&
+        object.spec.layerSelector.mediaType == 'application/vnd.cncf.helm.chart.content.v1.tar+gzip' &&
+        object.spec.layerSelector.operation == 'copy'
+      message: "Use the reviewed cert-manager OCI chart"
+    - expression: >-
+        !has(object.spec.ref.tag) && !has(object.spec.ref.semver) &&
+        !has(object.spec.ref.semverFilter) &&
+        object.spec.provider == 'generic' &&
+        (!has(object.spec.insecure) || !object.spec.insecure) &&
+        !has(object.spec.secretRef) && !has(object.spec.certSecretRef) &&
+        !has(object.spec.proxySecretRef) && !has(object.spec.serviceAccountName) &&
+        !has(object.spec.ignore) && !has(object.spec.verify)
+      message: "Use digest-only anonymous HTTPS without source overrides"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: pin-cert-manager-chart
+spec:
+  policyName: pin-cert-manager-chart
+  validationActions: [Deny]

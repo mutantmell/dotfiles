@@ -145,11 +145,22 @@ in
       assert set(chart["spec"]["ref"]) == {"digest"}
       hr = load("release.yaml")["spec"]
       assert hr["chartRef"] == {"kind": "OCIRepository", "name": chart["metadata"]["name"]}
-      policies = yaml.safe_load_all(pathlib.Path(sys.argv[2]).read_text())
-      guard = next(o["spec"] for o in policies
-                   if o["kind"] == "ValidatingAdmissionPolicy" and o["metadata"]["name"] == "adopt-cert-manager")
-      assert any("object.spec.chartRef.name" in rule["expression"] and
-                 repr(hr["chartRef"]["name"]) in rule["expression"] for rule in guard["validations"])
+      objects = list(yaml.safe_load_all(pathlib.Path(sys.argv[2]).read_text()))
+      def guard(name):
+          policy = next(o["spec"] for o in objects
+                        if o["kind"] == "ValidatingAdmissionPolicy" and o["metadata"]["name"] == name)
+          assert policy["failurePolicy"] == "Fail"
+          assert any(o["kind"] == "ValidatingAdmissionPolicyBinding" and
+                     o["spec"]["policyName"] == name and o["spec"]["validationActions"] == ["Deny"]
+                     for o in objects)
+          return [rule["expression"] for rule in policy["validations"]]
+      assert any("object.spec.chartRef.name" in expr and repr(hr["chartRef"]["name"]) in expr
+                 for expr in guard("adopt-cert-manager"))
+      # Allow a reviewed second immutable tuple during a chart upgrade.
+      source = chart["spec"]
+      pins = [chart["metadata"]["name"], source["url"], source["ref"]["digest"],
+              source["layerSelector"]["mediaType"], source["layerSelector"]["operation"]]
+      assert any(all(repr(pin) in expr for pin in pins) for expr in guard("pin-cert-manager-chart"))
       assert hr["releaseName"] == hr["targetNamespace"] == hr["storageNamespace"] == "cert-manager"
       assert hr["serviceAccountName"] == "installer" and hr["values"]["crds"]["enabled"]
       assert hr["upgrade"]["remediation"] == {"retries": 0, "remediateLastFailure": False}
