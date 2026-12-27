@@ -1,10 +1,34 @@
 # Retire the k3s cert-manager writers
 
 Use only in [step 3 of the handoff](../cert-manager-handoff.md#3-retire-the-two-k3s-writers-once),
-in the staging checkout. This procedure bypasses the k3s uninstall
-finalizer. Require approval for this exact version and operation. Run
-one command at a time in Bash. Stop on any error except the specified
-admission denials. Keep k3s running.
+after selecting the staging boot entry. This procedure bypasses the k3s
+uninstall finalizer. Require approval for this exact version and operation.
+Keep k3s running.
+
+## Operator command
+
+From the reviewed repository on the workstation, run
+`./scripts/retire-cert-manager.sh` for a read-only cluster check or add
+`--apply` for the one-time retirement. SSH defaults to `root@erebonia`.
+Use `--target root@<ssh-alias>` if needed. The host must already have the
+clean staging checkout (`e28feccb`) at `/etc/nixos` or the runbook’s
+staging worktree. The command creates no checkout and switches no generation.
+
+The [launcher](../../scripts/retire-cert-manager.sh) verifies the remote
+host and selected system profile. It cannot verify firmware boot selection,
+backups or maintenance approval. It sends the [rehearsed worker](../../scripts/lib/retire-cert-manager.sh)
+over SSH, verifies its checksum and runs it with tools from staging’s
+locked nixpkgs. It uses the guard and public issuer from staging. Keep
+SSH connected. After success go directly to [activate staging](../cert-manager-handoff.md#4-activate-staging-in-place).
+
+## Inspection and interrupted retirement
+
+The remaining sections document the individual operations. **Do not repeat
+them after a successful command.** On failure or SSH interruption, check
+for an active worker, inspect live resources and [assess recovery](cert-manager-recovery.md).
+The command refuses partially retired inputs. If manual continuation is
+approved, use Bash in the staging checkout and run only the remaining
+operations, stopping on any error except the specified admission denials.
 
 ## Retire the issuer manifest
 
@@ -39,7 +63,7 @@ Stop if either input returns or if ownership is uncertain.
 
 ## Retire the k3s chart writer once
 
-Compare the original objects with the [rehearsed sequence](../../tests/modules/cert-manager-adoption/retire.sh).
+Compare the original objects with the [rehearsed sequence](../../scripts/lib/retire-cert-manager.sh).
 Stop on a competing writer, HelmChartConfig, active installer, uninstall
 Job or any unexpected inventory. Save the binding and AddOn UIDs.
 

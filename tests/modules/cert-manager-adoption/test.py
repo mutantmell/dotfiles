@@ -494,9 +494,16 @@ try:
             root_ready("stage", "nixos", 1)
             run("k -n flux-pilot rollout status deployment/git-pilot --timeout=120s")
             running = continuity()
-            stage("stage")
             machine.copy_from_host("@retire@", "/tmp/retire.sh")
-            run("bash -x /tmp/retire.sh")
+            worker = "bash /tmp/retire.sh"
+            inputs = "/etc/guard.yaml /var/lib/proof/legacy-issuer.yaml"
+            machine.fail(shell + f"{worker} --apply {inputs}")  # Legacy boot profile
+            stage("stage")
+            run(f"{worker} --check {inputs}")
+            history(1)
+            assert identity() == initial
+            run(f"{worker} --apply {inputs}")
+            machine.fail(shell + f"{worker} --apply {inputs}")
             assert identity() == initial
             activate("stage")
             retired()

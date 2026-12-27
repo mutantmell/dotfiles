@@ -88,11 +88,20 @@ even after a failed rebuild.
 
 ## 3. Retire the two k3s writers once
 
-Follow [guarded retirement](operations/cert-manager-retirement.md) **now**.
-Return here only after the issuer AddOn and HelmChart writer are gone,
-the temporary Kubernetes guard is active and the original Helm history,
-issuer and keys are intact. Never boot a legacy generation or rerun its
-tmpfiles after retirement.
+From the **operator workstation**, in the reviewed checkout containing
+[the SSH command](../scripts/retire-cert-manager.sh), run the check. After
+verifying the backup and staging boot entry, explicitly approve retirement
+with the second command. It repeats preflight before making changes.
+
+```bash
+./scripts/retire-cert-manager.sh
+./scripts/retire-cert-manager.sh --apply
+```
+
+The command stops before activating staging. Keep the temporary Kubernetes
+guard in place. On failure or disconnection **stop** and inspect
+[retirement state](operations/cert-manager-retirement.md) before resuming.
+Never boot a legacy generation or rerun its tmpfiles after retirement.
 
 ## 4. Activate staging in place
 
