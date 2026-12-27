@@ -264,18 +264,20 @@ YAML""")
                     **changes,
                 },
             }
-            return "echo " + shlex.quote(json.dumps(release)) + " | " + publisher + "create --dry-run=server -f -"
+            return "echo " + shlex.quote(json.dumps(release)) + " | " + publisher + "create --dry-run=server -f - 2>&1"
 
         machine.wait_until_succeeds(probe(), timeout=30)
         # API servers pick up new admission bindings asynchronously.
         remote = probe(kubeConfig={"secretRef": {"name": "other"}})
-        machine.wait_until_succeeds(remote + " 2>&1 | grep -F 'Use the platform installer'", timeout=30)
+        other = probe(serviceAccountName="other")
+        machine.wait_until_succeeds(f"if {other}; then exit 1; fi", timeout=30)
         for invalid in (
             remote,
-            probe(serviceAccountName="other"),
+            other,
             probe(chartRef={"kind": "OCIRepository", "name": "example", "namespace": "other"}),
         ):
-            assert "Use the platform installer" in machine.fail(invalid)
+            denial = machine.fail(invalid)
+            assert "Use the platform installer" in denial, denial
         machine.succeed(probe())
 
     with subtest("An untrusted server cannot supply the next revision"):
