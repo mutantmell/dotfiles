@@ -8,7 +8,7 @@
     inherit pkgs;
     inherit (inputs) nixpkgs;
   };
-  local = import ../../../../../../kubernetes/local-images.nix {inherit pkgs images;};
+  local = import ../../../../../../lib/common/cluster/local-images {inherit pkgs images;};
   cloneEnv = pkgs.runCommand "woodpecker-clone.env" {} ''
     ref=$(cat ${local.refs.pluginGitInternalCa})
     echo "WOODPECKER_DEFAULT_CLONE_PLUGIN=$ref" > "$out"

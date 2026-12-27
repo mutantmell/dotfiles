@@ -18,7 +18,7 @@
   in
     (preload name pin).outPath != (preload name (pin // {inherit (sample) digest;})).outPath;
   archiveChanges = pin: let
-    changed = import ../../kubernetes/archive-pin.nix (pin // {imageDigest = "sha256:${builtins.hashString "sha256" pin.imageDigest}";});
+    changed = import ../../lib/common/cluster/local-images/archive-pin.nix (pin // {imageDigest = "sha256:${builtins.hashString "sha256" pin.imageDigest}";});
   in
     (pkgs.dockerTools.pullImage pin).outPath != (pkgs.dockerTools.pullImage changed).outPath;
 

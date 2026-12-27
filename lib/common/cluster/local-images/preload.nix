@@ -4,7 +4,7 @@
   images,
 }: let
   inherit (pkgs.mmell.lib.data.cluster) woodpecker refs;
-  local = import ./local-images.nix {inherit pkgs images;};
+  local = import ./default.nix {inherit pkgs images;};
   preload = name: let
     external = woodpecker ? ${name};
     pin = woodpecker.${name};

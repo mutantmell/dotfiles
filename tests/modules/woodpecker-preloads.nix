@@ -31,10 +31,10 @@
         contents = [pkgs.busybox];
       };
     };
-  inherit (import ../../kubernetes/local-images.nix {inherit pkgs images;}) refs;
+  inherit (import ../../lib/common/cluster/local-images {inherit pkgs images;}) refs;
   preload = pkgs.writeShellScript "test-preload" ''
     set -euo pipefail
-    ${import ../../kubernetes/preload.nix {inherit pkgs images;}}
+    ${import ../../lib/common/cluster/local-images/preload.nix {inherit pkgs images;}}
   '';
 in
   pkgs.testers.runNixOSTest {

@@ -9,7 +9,7 @@
     inherit pkgs;
     inherit (inputs) nixpkgs;
   };
-  local = import ../../../kubernetes/local-images.nix {inherit pkgs images;};
+  local = import ../../../lib/common/cluster/local-images {inherit pkgs images;};
   namespace = "woodpecker-ci-workers";
   vmName = "woodpecker-ci-worker";
   cloudInitSecretName = "${vmName}-cloud-init";

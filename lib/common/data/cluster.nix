@@ -34,7 +34,7 @@
       hash = "sha256-0qUL1EoJ2DjCV2qPPfyhUkWXxzk8+Ngqs+yKRlue63k=";
     };
   };
-  woodpecker = lib.mapAttrs (_: import ../../../kubernetes/archive-pin.nix) {
+  woodpecker = lib.mapAttrs (_: import ../cluster/local-images/archive-pin.nix) {
     pluginGit = {
       imageName = "docker.io/woodpeckerci/plugin-git";
       imageDigest = "sha256:8995e4745cf57dcee659db94d43598fd181b1b370671db2c9ccf7b0b2a8f31c8";

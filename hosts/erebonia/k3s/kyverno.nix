@@ -9,7 +9,7 @@
     inherit pkgs;
     inherit (inputs) nixpkgs;
   };
-  local = import ../../../kubernetes/local-images.nix {inherit pkgs images;};
+  local = import ../../../lib/common/cluster/local-images {inherit pkgs images;};
   # Scope build admission to Woodpecker. Platform pods must be able to
   # bootstrap without these runtime and image constraints.
   buildsNamespace = "woodpecker-builds";

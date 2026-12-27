@@ -90,7 +90,7 @@ in {
       done
       k3s crictl images >/dev/null
 
-      ${import ../../../kubernetes/preload.nix {inherit pkgs images;}}
+      ${import ../../../lib/common/cluster/local-images/preload.nix {inherit pkgs images;}}
     '';
     serviceConfig = {
       Type = "oneshot";

@@ -19,8 +19,8 @@ in
     set -euo pipefail
     mkdir "$out"
     cd "$out"
-    python ${../../kubernetes/archive-ref.py} ${name}:${version} meta <${image}
-    python ${../../kubernetes/stream-oci.py} meta <${image} | tar xf -
+    python ${../../lib/common/cluster/local-images/archive-ref.py} ${name}:${version} meta <${image}
+    python ${../../lib/common/cluster/local-images/stream-oci.py} meta <${image} | tar xf -
     cp meta/ref .
     echo ${version} >version
     mkdir manifests

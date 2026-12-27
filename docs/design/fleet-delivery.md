@@ -257,7 +257,7 @@ resources. Deleting a pruning Kustomization can delete its workloads.
 
 Run `nix build -L --no-link .#flux-generation` on x86_64 Linux with KVM.
 The [VM](../../tests/modules/flux-generation.nix) boots a GRUB disk and
-uses the [shared bootstrap archives](../../kubernetes/flux-images.nix).
+uses the [shared bootstrap archives](../../lib/common/cluster/flux-images.nix).
 It serves A, B and a deliberately broken commit over anonymous HTTPS. Their manifests
 contain build-derived image digests, so the VM substitutes the fixture SHAs
 and a disposable public certificate at activation. The TLS private key

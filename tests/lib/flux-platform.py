@@ -8,6 +8,8 @@ import sys
 import yaml
 
 tree, root_ca, intermediate, git_root = map(pathlib.Path, sys.argv[1:5])
+nix_files = sorted(path.relative_to(tree) for path in tree.rglob("*.nix"))
+assert not nix_files, f"Move Nix code out of kubernetes/: {nix_files}"
 revision = sys.argv[5]
 path = tree / "clusters/erebonia"
 bootstrap = tree / "bootstrap/erebonia"

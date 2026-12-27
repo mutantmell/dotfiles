@@ -5,12 +5,12 @@
   ...
 }: let
   inherit (pkgs) lib;
-  inherit (import ../../../kubernetes/flux-images.nix {inherit pkgs;}) archives;
+  inherit (import ../../../lib/common/cluster/flux-images.nix {inherit pkgs;}) archives;
   bootstrap = ../../../kubernetes/bootstrap/erebonia;
   inherit (config.services) k3s;
   git = config.services.flux.git;
 in {
-  imports = [(import ../../../kubernetes {inherit pkgs;}).bootstrapModule];
+  imports = [(import ../../../lib/common/cluster/flux-bootstrap.nix {inherit pkgs;}).bootstrapModule];
 
   services.k3s.images = archives;
   services.flux.git = {

@@ -2,7 +2,7 @@
   inherit (pkgs.mmell.lib) oci;
   inherit (pkgs.mmell.lib.data.cluster) charts operator flux;
   moduleFor = chart: {
-    imports = [../modules/flux];
+    imports = [../../../modules/flux];
     services.flux.operator = {
       enable = true;
       inherit chart;

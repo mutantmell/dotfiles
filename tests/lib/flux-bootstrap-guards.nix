@@ -1,6 +1,6 @@
 {pkgs}: let
   inherit (pkgs) lib;
-  inherit (import ../../kubernetes {inherit pkgs;}) bootstrapModule;
+  inherit (import ../../lib/common/cluster/flux-bootstrap.nix {inherit pkgs;}) bootstrapModule;
 
   # Avoid unrelated bootloader and filesystem assertions in these evaluation-only hosts.
   evaluate = module: k3s: let
