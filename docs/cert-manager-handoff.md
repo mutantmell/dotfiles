@@ -94,6 +94,8 @@ The [issuer root](../kubernetes/clusters/erebonia/issuers) depends on
 including the webhook. The separate issuer publisher can apply only
 `ClusterIssuer/step-ca`. Check that CRDs are established, the webhook
 serves requests and the issuer is Ready before releasing consumers.
+The issuer root requires a Ready condition for the current generation.
+Generic health can pass in the gap before the first status update.
 Review public bundle rotations against Basel and update the Git issuer
 in the same commit as the public PKI inputs.
 
@@ -304,7 +306,10 @@ Check the OCI artifact digest against the chart layer above. Compare
 identities and runtime digests, run the consumer and renewal tests, then
 force fresh reconciliation and repeat. Check admission status and verify
 server dry runs of changing installer, release identity, target or storage
-fail specifically under `publish-platform`. A suspend dry run should succeed.
+fail specifically under `publish-platform`. Also test creation of an
+unenrolled release and a Pod using the privileged account. Require denial
+by `publish-platform` and `isolate-platform` respectively. A suspend dry
+run should succeed.
 
 ```sh
 k3s kubectl -n flux-system get gitrepository/nixos kustomization/platform kustomization/issuers -o yaml
@@ -312,7 +317,9 @@ k3s kubectl -n flux-platform get ocirepository,helmrelease -o yaml
 k3s kubectl get validatingadmissionpolicy publish-platform isolate-platform -o yaml
 helm history cert-manager -n cert-manager
 k3s kubectl -n cert-manager get deployment,pods
-k3s kubectl get clusterissuer/step-ca
+k3s kubectl get clusterissuer/step-ca -o json |
+  jq -e '.metadata.generation as $g | any(.status.conditions[];
+    .type == "Ready" and .status == "True" and .observedGeneration == $g)'
 ```
 
 After verifying all stale boot paths and old inputs are excluded, remove

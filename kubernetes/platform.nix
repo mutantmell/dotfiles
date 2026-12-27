@@ -155,5 +155,19 @@ in
       ];
     }
     (binding issuers null issuers.metadata.name)
-    (root "issuers" issuers {dependsOn = [{name = "platform";}];})
+    (root "issuers" issuers {
+      dependsOn = [{name = "platform";}];
+      # Generic health can pass between creation and the first status update.
+      healthCheckExprs = [
+        {
+          apiVersion = "cert-manager.io/v1";
+          kind = "ClusterIssuer";
+          current = ''
+            has(status.conditions) && status.conditions.exists(c,
+              c.type == 'Ready' && c.status == 'True' &&
+              has(c.observedGeneration) && c.observedGeneration == metadata.generation)
+          '';
+        }
+      ];
+    })
   ]

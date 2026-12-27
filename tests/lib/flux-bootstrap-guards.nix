@@ -100,6 +100,7 @@ in
   assert releaseRoot.serviceAccountName == "publish-platform" && releaseRoot.targetNamespace == "flux-platform" && !releaseRoot.prune;
   assert releaseRoot.wait && issuerRoot.wait && !issuerRoot.prune;
   assert issuerRoot.dependsOn == [{name = "platform";}] && issuerRoot.sourceRef == root.sourceRef;
+  assert map (check: check.kind) issuerRoot.healthCheckExprs == ["ClusterIssuer"];
   assert issuerRoot.path == "${root.path}/issuers" && issuerRoot.serviceAccountName == "publish-issuers";
   assert !lib.any (obj: builtins.elem obj.metadata.name ["issuers" "publish-issuers"]) withoutIssuers;
   assert (find "ClusterRole" "publish-issuers").rules
