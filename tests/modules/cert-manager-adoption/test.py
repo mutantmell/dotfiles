@@ -308,14 +308,22 @@ def broken_release() -> None:
         yq 'select(.metadata.name=="cert-manager") | .metadata.name="broken" |
           .spec.path="./broken" | .spec.timeout="45s"' /etc/roots.yaml | k create -f -
     """)
-    wait("""
+    broken_at("adopt")
+
+
+def broken_at(phase: str) -> None:
+    # A retry temporarily reports Ready=Unknown. Require the terminal result
+    # for the selected revision and verify the actual chart failure too.
+    wait(f"""
+        flux get kustomization/broken -o json |
+          jq -e --arg rev "sha1:$(cat /var/lib/proof/{phase})" '
+            .status.lastAttemptedRevision==$rev and
+            any(.status.conditions[]; .type=="Ready" and .status=="False")'
+    """)
+    run("""
         pub get helmrelease/broken -o json |
           jq -e 'any(.status.conditions[]; .status=="False" and
             (.message | contains("intentional rehearsal failure")))'
-    """)
-    wait("""
-        flux get kustomization/broken -o json |
-          jq -e 'any(.status.conditions[]; .type=="Ready" and .status=="False")'
     """)
 
 
@@ -473,11 +481,8 @@ try:
             stage("upgrade")
             boot("upgrade")
             healthy("upgrade", 3)
-            run("""
-                k get clusterissuer/step-ca -o json | jq -e '.metadata.annotations.rehearsal=="upgrade"'
-                flux get kustomization/broken -o json |
-                  jq -e 'any(.status.conditions[]; .type=="Ready" and .status=="False")'
-            """)
+            broken_at("upgrade")
+            run("""k get clusterissuer/step-ca -o json | jq -e '.metadata.annotations.rehearsal=="upgrade"'""")
             assert identity() == initial
             remove_broken()
         with subtest("Return to the first compatible generation without changing owners"):
