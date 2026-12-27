@@ -49,15 +49,20 @@ nix() {
 export -f ssh id hostname git nix
 
 export host=root@erebonia
-bash "$launcher"
+bash "$launcher" erebonia
 test "$(cat "$sandbox/invoked")" = --check
 export host=root@test-alias
-bash "$launcher" --target "$host" --apply
+bash "$launcher" "$host" --apply
 test "$(cat "$sandbox/invoked")" = --apply
 rm "$sandbox/invoked"
 export host=root@erebonia
+for bad_host in "" --apply --target; do
+  if bash "$launcher" "$bad_host" --apply; then exit 1; fi
+done
+if bash "$launcher" --apply || bash "$launcher" erebonia --check --apply; then exit 1; fi
+test ! -e "$sandbox/invoked"
 for failure in test_hostname=wrong test_uid=1000 test_dirty=changed test_revision=wrong test_selected=wrong test_truncate=yes; do
-  if env "$failure" bash "$launcher" --apply; then
+  if env "$failure" bash "$launcher" erebonia --apply; then
     echo "Launcher accepted $failure" >&2
     exit 1
   fi

@@ -3,21 +3,21 @@
 # selecting staging for boot. See docs/cert-manager-handoff.md.
 set -euo pipefail
 
-target=root@erebonia
+usage() {
+  echo "Usage: $0 <host> [--check|--apply]" >&2
+  exit 2
+}
+
+target=${1:-}
+[[ -n $target && $target != -* && $target != *[[:space:]]* ]] || usage
+[[ $target == *@* ]] || target=root@$target
+(($# <= 2)) || usage
 mode=--check
-while (($#)); do
-  case "$1" in
-  --target)
-    target=${2:?expected SSH destination}; shift 2
-    ;;
-  --apply | --check)
-    mode=$1; shift
-    ;;
-  *)
-    echo "Usage: $0 [--target root@erebonia] [--check|--apply]" >&2; exit 2
-    ;;
-  esac
-done
+if (($# == 2)); then mode=$2; fi
+case "$mode" in
+--check | --apply) ;;
+*) usage ;;
+esac
 
 worker=$(dirname "$0")/lib/retire-cert-manager.sh
 digest=$(sha256sum <"$worker")

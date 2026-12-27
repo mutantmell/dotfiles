@@ -9,9 +9,9 @@ Keep k3s running.
 ## Standalone retirement only
 
 From the reviewed repository on the workstation, run
-`./scripts/retire-cert-manager.sh` for a read-only cluster check or add
-`--apply` for the one-time retirement. SSH defaults to `root@erebonia`.
-Use `--target root@<ssh-alias>` if needed. The host must already have the
+`./scripts/retire-cert-manager.sh erebonia` for a read-only cluster check or
+append `--apply` for the one-time retirement. A bare hostname uses root
+over SSH. You can also pass `root@alias`. The host must already have the
 clean staging checkout (`e28feccb`) at `/etc/nixos` or the runbook’s
 staging worktree. The command creates no checkout and switches no generation.
 

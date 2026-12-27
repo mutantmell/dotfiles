@@ -6,7 +6,7 @@ trap 'rm -rf "$sandbox"' EXIT
 export sandbox scripts=$1
 mkdir "$sandbox"/{system,stage,adopt,run,k3s,checkout}
 ssh() {
-  [[ $5 == root@alias ]]
+  [[ $5 == "$host" ]]
   local remote=$6
   remote=${remote//\/etc\/nixos/$sandbox/checkout}
   remote=${remote//\/persist\/k3s/$sandbox/k3s}
@@ -34,12 +34,21 @@ reject() {
     exit 1
   fi
 }
+export host=root@erebonia
 for mode in --check --apply --verify; do
-  bash "$scripts/migrate-cert-manager.sh" --target root@alias "$mode"
+  bash "$scripts/migrate-cert-manager.sh" erebonia "$mode"
   test "$(cat "$sandbox/invoked")" = "$mode"
   unlink "$sandbox/invoked"
 done
-reject env truncate=yes bash "$scripts/migrate-cert-manager.sh" --target root@alias --apply
+export host=root@alias
+bash "$scripts/migrate-cert-manager.sh" "$host" --check
+test "$(cat "$sandbox/invoked")" = --check
+unlink "$sandbox/invoked"
+reject env truncate=yes bash "$scripts/migrate-cert-manager.sh" "$host" --apply
+reject bash "$scripts/migrate-cert-manager.sh" --apply
+reject bash "$scripts/migrate-cert-manager.sh" "" --apply
+reject bash "$scripts/migrate-cert-manager.sh" "$host" --check --apply
+reject bash "$scripts/migrate-cert-manager.sh" "$host"
 reject bash "$scripts/migrate-cert-manager.sh" --check --apply
 test ! -e "$sandbox/invoked"
 

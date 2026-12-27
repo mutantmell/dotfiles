@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
 # One-shot SSH handoff for #387. Only --apply can change the cluster.
 set -euo pipefail
-target=root@erebonia
-if [[ ${1:-} == --target ]]; then
-  target=${2:?expected SSH destination}
-  shift 2
-fi
-case "${1:-}:$#" in
---check:1 | --apply:1 | --verify:1) ;;
-*)
-  echo "Usage: $0 [--target root@erebonia] --check|--apply|--verify" >&2; exit 2
-  ;;
+usage() {
+  echo "Usage: $0 <host> --check|--apply|--verify" >&2
+  exit 2
+}
+
+target=${1:-}
+[[ -n $target && $target != -* && $target != *[[:space:]]* ]] || usage
+[[ $target == *@* ]] || target=root@$target
+(($# == 2)) || usage
+mode=$2
+case "$mode" in
+--check | --apply | --verify) ;;
+*) usage ;;
 esac
 
 bundle=$(mktemp)
@@ -19,7 +22,7 @@ tar -C "$(dirname "$0")/lib" -cf "$bundle" migrate-cert-manager.sh retire-cert-m
 digest=$(sha256sum <"$bundle")
 # Verify the complete input before running any script. Fixed mode and digest
 # are the only interpolated remote arguments. Never forward workstation keys.
-ssh -T -o ForwardAgent=no -- "$target" "set -- ${digest%% *} $1
+ssh -T -o ForwardAgent=no -- "$target" "set -- ${digest%% *} $mode
 "'
   set -eu
   test "$(id -u)" = 0 && test "$(hostname -s)" = erebonia || exit 1

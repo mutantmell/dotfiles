@@ -2,8 +2,8 @@
 
 Use the [operator command](../scripts/migrate-cert-manager.sh) once for
 the existing legacy installation. Run it from a reviewed workstation
-checkout, targeting `root@erebonia` by default. For another SSH alias
-place `--target root@alias` before the mode. Keep the connection open.
+checkout. Pass the host first, then the mode. A bare hostname uses
+root over SSH. You can also pass `root@alias`. Keep the connection open.
 
 The command leaves `/etc/nixos` on clean, updated `main`. After merging,
 fast-forward that checkout without activating it. **Do not run a normal
@@ -13,7 +13,7 @@ are required.
 ## Check
 
 ```bash
-./scripts/migrate-cert-manager.sh --check
+./scripts/migrate-cert-manager.sh erebonia --check
 ```
 
 This builds both pinned commits directly from the host Git repository,
@@ -31,7 +31,7 @@ firmware overrides. Keep an independent console and this guide off-host.
 ## Apply
 
 ```bash
-./scripts/migrate-cert-manager.sh --apply
+./scripts/migrate-cert-manager.sh erebonia --apply
 ```
 
 Use only with approval for both transitions and the [one-time finalizer
@@ -56,7 +56,7 @@ or boot a legacy generation after transfer.
 ## Verify
 
 ```bash
-./scripts/migrate-cert-manager.sh --verify
+./scripts/migrate-cert-manager.sh erebonia --verify
 ```
 
 Repeat this read-only cluster check before reboot and before moving to
