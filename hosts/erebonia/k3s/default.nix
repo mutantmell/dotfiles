@@ -95,8 +95,9 @@ in {
   # clusterInit (that flips to embedded etcd / HA — deferred, see the plan's
   # "Deferred — multi-node & HA").
   services.k3s = {
-    # Stage the native boundary before publishing either reconciliation root.
+    # First activation requires the reviewed staging generation and admission checks.
     manifests.flux-platform.source = ../../../kubernetes/bootstrap/erebonia/platform.yaml;
+    manifests.flux-platform-roots.source = ../../../kubernetes/bootstrap/erebonia/roots.yaml;
     inherit (activeCharts) autoDeployCharts charts;
     enable = true;
     role = "server";
