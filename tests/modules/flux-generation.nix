@@ -168,5 +168,5 @@ in
         };
       };
     };
-    testScript = builtins.readFile ./flux-generation.py;
+    testScript = builtins.replaceStrings ["@platform@"] ["${../../kubernetes/bootstrap/erebonia/platform.yaml}"] (builtins.readFile ./flux-generation.py);
   }

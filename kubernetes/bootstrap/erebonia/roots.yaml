@@ -1,0 +1,41 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: platform
+  namespace: flux-system
+spec:
+  sourceRef:
+    kind: GitRepository
+    name: nixos
+  path: ./kubernetes/clusters/erebonia/platform
+  serviceAccountName: publish-platform
+  targetNamespace: flux-platform
+  interval: 5m
+  timeout: 10m
+  wait: true
+  prune: false
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: issuers
+  namespace: flux-system
+spec:
+  sourceRef:
+    kind: GitRepository
+    name: nixos
+  path: ./kubernetes/clusters/erebonia/issuers
+  serviceAccountName: publish-issuers
+  interval: 5m
+  timeout: 10m
+  wait: true
+  prune: false
+  dependsOn:
+    - name: platform
+  healthCheckExprs:
+    - apiVersion: cert-manager.io/v1
+      kind: ClusterIssuer
+      current: |
+        has(status.conditions) && status.conditions.exists(c,
+          c.type == 'Ready' && c.status == 'True' &&
+          has(c.observedGeneration) && c.observedGeneration == metadata.generation)

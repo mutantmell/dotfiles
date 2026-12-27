@@ -1,0 +1,187 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: flux-platform
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: isolate-platform
+spec:
+  failurePolicy: Fail
+  matchConditions:
+    - expression: request.namespace == 'flux-platform'
+      name: delivery
+  matchConstraints:
+    resourceRules:
+      - apiGroups:
+          - ""
+        apiVersions:
+          - "*"
+        operations:
+          - CREATE
+          - UPDATE
+          - DELETE
+        resources:
+          - pods
+  validations:
+    - expression: request.operation == 'DELETE'
+      message: No workloads in the privileged delivery namespace.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: isolate-platform
+spec:
+  policyName: isolate-platform
+  validationActions:
+    - Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: publish-platform
+spec:
+  failurePolicy: Fail
+  matchConditions:
+    - expression: request.namespace == 'flux-platform'
+      name: delivery
+  matchConstraints:
+    resourceRules:
+      - apiGroups:
+          - helm.toolkit.fluxcd.io
+        apiVersions:
+          - "*"
+        operations:
+          - CREATE
+          - UPDATE
+          - DELETE
+        resources:
+          - helmreleases
+  validations:
+    - expression: |
+        request.operation != 'DELETE' &&
+        object.spec.serviceAccountName == 'install-platform' &&
+        object.spec.releaseName == object.metadata.name &&
+        object.spec.targetNamespace != '' &&
+        object.spec.storageNamespace == object.spec.targetNamespace &&
+        (request.operation == 'CREATE' || object.spec.targetNamespace == oldObject.spec.targetNamespace) &&
+        !has(object.spec.kubeConfig) &&
+        object.spec.chartRef.kind == 'OCIRepository' &&
+        !has(object.spec.chartRef.namespace)
+      message: Use the platform installer, a local OCI chart and a fixed release target. Decommission separately.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: publish-platform
+spec:
+  policyName: publish-platform
+  validationActions:
+    - Deny
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: install-platform
+  namespace: flux-platform
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: install-platform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - kind: ServiceAccount
+    name: install-platform
+    namespace: flux-platform
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: publish-platform
+  namespace: flux-system
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: publish-platform
+  namespace: flux-platform
+rules:
+  - apiGroups:
+      - helm.toolkit.fluxcd.io
+    resources:
+      - helmreleases
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - patch
+  - apiGroups:
+      - source.toolkit.fluxcd.io
+    resources:
+      - ocirepositories
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - patch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: publish-platform
+  namespace: flux-platform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: publish-platform
+subjects:
+  - kind: ServiceAccount
+    name: publish-platform
+    namespace: flux-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: publish-issuers
+  namespace: flux-system
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: publish-issuers
+rules:
+  - apiGroups:
+      - cert-manager.io
+    resourceNames:
+      - step-ca
+    resources:
+      - clusterissuers
+    verbs:
+      - get
+      - create
+      - patch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: publish-issuers
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: publish-issuers
+subjects:
+  - kind: ServiceAccount
+    name: publish-issuers
+    namespace: flux-system

@@ -8,7 +8,11 @@ NixOS owns the minimum bootstrap needed to recover independently. Keep k3s, host
 
 Flux owns the complete declared lifecycle of everything that can safely wait for reconciliation. This includes platform software, its configuration and custom resources, workloads and their policies. Put reviewed artifact pins, Helm values, installation, upgrades, dependencies and health checks together in Git. Use the same declarations for fresh installation and adoption. Plan retirement explicitly, with safeguards for persistent resources. Keep migration procedures out of steady-state permissions and manifests.
 
-For single-host Kubernetes clusters the operator selects both sets of inputs by activating a NixOS generation. Nix validates the selected Git declarations without maintaining a second set of deployed artifact references. Keep each cluster independent.
+For single-host Kubernetes clusters the operator selects both sets of inputs by activating a NixOS generation. The pin selects a revision. Verify its review, publication and artifact provenance separately. Keep each cluster independent.
+
+Keep the GitOps tree renderable with Kustomize alone. NixOS may deliver native bootstrap YAML as opaque files. Keep chart selection, reconciliation dependencies and admission rules in Kubernetes declarations. Use rendered inventory checks in CI to detect unintended changes, including disappearance of protected resources. Keep offline recovery inputs independently available.
+
+Classify privileges separately from recovery needs. Use scoped reconciliation identities for workloads and explicitly authorize administrative platform delivery. Deliver roots and their baseline permissions outside the inventories they control. Creating child Flux reconciliations delegates authority over source and identity selection and requires separate review and authorization tests.
 
 ### Current deployment
 
@@ -93,7 +97,7 @@ In the [proposed game service](https://forgejo.internal/mutantmell-net/dotfiles/
 
 For workload TLS, Basel retains step-ca and its private signing keys under NixOS. k3s keeps its independent control-plane CA. Today Erebonia supplies both cert-manager and its step-ca ClusterIssuer through k3s. The [one-way handoff](../cert-manager-handoff.md) transfers both to Flux. The platform HelmRelease installs the CRDs and waits for the webhook and startup API check. A dependent Kustomization applies the issuer with public CA trust. cert-manager registers the account, issues and renews certificates and maintains account and serving Secrets. Back up that runtime state privately.
 
-Treat reviewed platform releases as cluster administration. NixOS derives allowed release names, targets and issuer names from the same Git manifests Flux applies. It enforces those grants at runtime and provides a shared privileged installer in an isolated namespace. Review additions to the platform and issuer resource lists as grants of authority. Git defines dependencies and health checks. NixOS installs the scoped reconciliation roots directly so their publishers cannot alter their own privileges. Restrict publishing to the dedicated platform root. Anyone who controls its sources, chart content, values, release objects or credentials can control the cluster. Keep ordinary workloads, their publishers and the pilot outside that boundary.
+Treat the entire platform publisher as cluster administration. It can select arbitrary charts for a shared privileged installer. Admission constrains release shape and prevents retargeting and deletion. New names and initial targets are reviewed in Git. No per-release enrollment happens on the host. The dedicated issuer publisher retains its named grant. Neither publisher gets direct write access to Flux roots or RBAC. A malicious chart can still take over the cluster. Restrict writers, credentials and artifact access accordingly. Keep ordinary workloads, their publishers and the pilot outside that boundary.
 
 ### Bootstrap and recovery
 

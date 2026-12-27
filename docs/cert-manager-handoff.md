@@ -10,12 +10,13 @@ Secrets. Keep keys and backup contents out of Git, logs and the Nix store.
 
 ## Install on an empty cluster
 
-Use the same reviewed adoption generation described below, with neither
+Use the same staging and adoption generations described below, with neither
 legacy input present. Only use this path on an intentionally empty cluster.
 Stop on evidence of an earlier installation or a missing datastore. A new
 installation cannot recover prior credentials. Verify bootstrap recovery,
 the published revision, clean namespaces, available artifacts and access
-to Basel. Require the same authorization and trust review as adoption.
+to Basel. Verify admission in the staging generation before enabling the roots,
+as described under [Gate the first Flux boot](#gate-the-first-flux-boot).
 
 Flux creates the target namespace and installs revision 1, including CRDs.
 Require the Helm startup API check to pass and the platform root to become
@@ -49,7 +50,7 @@ history and verified chart/image bytes available without a new CI build.
   identical to the Jetstack chart in the Nix pin. The first layer is
   provenance. Verify signatures and trust according to deployment policy.
   Compare rendered objects, hooks and values against the installed release.
-  Check all five linux/amd64 digests in [release.json](../kubernetes/bases/cert-manager/release.json), including the solver
+  Check all five linux/amd64 digests in [release.yaml](../kubernetes/bases/cert-manager/release.yaml), including the solver
   and startup hook. Digest pins verify identity alone. Public registry access
   is required on cache loss until an approved mirror replaces it.
 - Freeze writes and unrelated deployments. Verify a consistent off-host backup
@@ -61,36 +62,35 @@ history and verified chart/image bytes available without a new CI build.
 
 ## Review the permanent boundary
 
-[The host module](../hosts/erebonia/k3s/platform.nix) is deliberately
-absent from Erebonia's imports. When enabled, [the shared publisher](../kubernetes/platform.nix)
-reads the same generation-pinned GitRepository as the pilot, applies
-HelmRelease and OCIRepository objects in `flux-platform` and waits without
-pruning. The pilot retains its Deployment-only grant. Use one publisher per
-trust boundary.
+[The optional host module](../hosts/erebonia/k3s/platform.nix) is absent
+from Erebonia's imports. k3s delivers [native permissions and admission
+policies](../kubernetes/bootstrap/erebonia/platform.yaml) and [two Flux
+roots](../kubernetes/bootstrap/erebonia/roots.yaml) as separate AddOns.
+Keep them outside all Flux inventories. Both roots use the pilot's pinned
+GitRepository and wait for health with pruning disabled. The pilot retains
+its Deployment-only grant.
 
-Treat resource list changes as permission changes. The host reads the same
-JSON files that Kustomize uses, without a second allowlist. List each local
-[base](../kubernetes/bases/cert-manager) in the
-[platform Kustomization](../kubernetes/clusters/erebonia/platform/Kustomization).
-Each base supplies one `release.json`. List local issuer JSON files in the
-[issuer Kustomization](../kubernetes/clusters/erebonia/issuers/Kustomization).
-The host derives named issuer grants from these files when issuer delivery is
-enabled. Avoid transformations that change names or targets. The guard check
-compares rendered identities with the host's grants.
+Review the full rendered inventory with Kustomize and compare it to the
+previous revision. Check every new release, target, chart digest and image
+pin. Plan explicit retirement for protected resources. Dropping a manifest
+leaves a live object behind. The automated inventory check for this first
+platform and issuer pair lives in [flux-platform.py](../tests/lib/flux-platform.py).
+Update it with any intentional inventory change.
 
-Use distinct release names across boundaries. The release and
-HelmRelease names must match. Set both target and storage to the same
-explicit namespace and keep it unchanged across upgrades.
+```sh
+kustomize build kubernetes/clusters/erebonia/platform
+kustomize build kubernetes/clusters/erebonia/issuers
+```
 
-The host enrolls the release name and target pair. Helm impersonates
-`flux-platform:install-platform`, a shared **cluster-admin** account for
-trusted platform software. This supports both initial install and ongoing
-upgrades including RBAC, CRDs and hooks. Admission blocks Pods in this
-namespace and limits HelmReleases to enrolled identities, local OCI
-references, the shared installer and fixed targets. It blocks deletion.
-Plan decommission separately. The policy cannot contain a malicious chart
-or attest its contents. Treat the publisher, selected Git inputs, artifacts
-and anyone able to change them as cluster administrators.
+The platform publisher applies HelmReleases and OCIRepositories in
+`flux-platform`. New releases and initial destinations require administrative
+review in Git. Helm impersonates `flux-platform:install-platform`, a shared
+**cluster-admin** account for trusted platform software. Admission blocks
+Pods in this namespace. HelmReleases must use the shared installer, a local
+OCI reference, matching metadata and release names and one explicit target
+and storage namespace. Admission denies retargeting and deletion. The
+publisher can still choose an arbitrary chart. Treat anyone controlling
+the publisher, Git inputs or chart contents as a cluster administrator.
 
 Audit effective permissions before activation. Keep ordinary users and
 workloads from creating workloads, minting tokens, impersonating accounts
@@ -99,15 +99,14 @@ Restrict cluster-wide Flux object creation and controller impersonation.
 Review chart values, hooks and pins in Git and verify provenance separately.
 Run `./scripts/agent-preflight.sh flux-bootstrap-guards`.
 
-NixOS installs both roots directly. It reads only `dependsOn` and
-`healthCheckExprs` from the [issuer reconciliation settings](../kubernetes/clusters/erebonia/issuers/reconciliation.json).
+Neither publisher may create subordinate reconciliations or change roots.
 The issuer root depends on `platform` at the shared revision. The publisher waits for Helm health,
 including the webhook. The separate issuer publisher can apply only
 `ClusterIssuer/step-ca`. Check that CRDs are established, the webhook
 serves requests and the issuer is Ready before releasing consumers.
 The issuer root requires a Ready condition for the current generation.
 Generic health can pass in the gap before the first status update.
-For Basel rotations, set `spec.acme.caBundle` in [step-ca.json](../kubernetes/clusters/erebonia/issuers/step-ca.json)
+For Basel rotations, set `spec.acme.caBundle` in [step-ca.yaml](../kubernetes/clusters/erebonia/issuers/step-ca.yaml)
 to the base64 encoding of the public root PEM followed by the intermediate
 PEM. Commit this with the public PKI inputs.
 
@@ -118,8 +117,15 @@ PEM. Commit this with the public PKI inputs.
    [chart and issuer module](../hosts/erebonia/k3s/cert-manager.nix)
    from the host imports. Keep the Git base, cluster paths and historical pin.
    The [pin check](../tests/lib/test-pins.nix) exercises only active
-   charts. Run the `cluster-dependencies` check at both revisions. Leave platform delivery disabled.
-2. In the adoption commit import `./platform.nix` from
+   charts. Run the `cluster-dependencies` check at both revisions. Stage
+   only the native boundary by adding this line to Erebonia's k3s module.
+   Leave the two roots disabled.
+
+   ```nix
+   services.k3s.manifests.flux-platform.source = ../../../kubernetes/bootstrap/erebonia/platform.yaml;
+   ```
+
+2. In the adoption commit replace that line with an import of `./platform.nix` from
    [Erebonia k3s](../hosts/erebonia/k3s/default.nix). Change no Git
    delivery inputs. Evaluate both systems, inspect chart sets, generated
    manifests and tmpfiles. Neither may recreate either old manifest or the archive.
@@ -277,6 +283,24 @@ binding, Jobs or chart and unchanged release history, identity and health.
 
 ## Gate the first Flux boot
 
+Before enabling either new root, compare installed policies, bindings and
+roles with the staging YAML. Confirm that the API server has picked up
+both policies. Require a successful server dry run of the proposed release
+and an explicit denial by `publish-platform` when the installer changes.
+Require `isolate-platform` to deny a Pod using the installer. Stop on
+missing bindings, CEL warnings or denials from an unexpected policy.
+Verify the pilot cannot publish HelmReleases and neither publisher can
+write roots, sources in flux-system or admission policies.
+
+```sh
+k3s kubectl get validatingadmissionpolicy,validatingadmissionpolicybinding -o yaml
+release=kubernetes/bases/cert-manager/release.yaml
+publisher=system:serviceaccount:flux-system:publish-platform
+k3s kubectl --as="$publisher" -n flux-platform create --dry-run=server -f "$release"
+sed 's/serviceAccountName: install-platform/serviceAccountName: other/' "$release" |
+  k3s kubectl --as="$publisher" -n flux-platform create --dry-run=server -f -
+```
+
 Flux can publish from the previous Git artifact before fetching the new
 SHA. In the clean adoption checkout, compare the **entire** Kubernetes
 tree against `STAGED_REV`, the clean published staging SHA. Verify the
@@ -318,9 +342,8 @@ Check the OCI artifact digest against the chart layer above. Compare
 identities and runtime digests, run the consumer and renewal tests, then
 force fresh reconciliation and repeat. Check admission status and verify
 server dry runs of changing installer, release identity, target or storage
-fail specifically under `publish-platform`. Also test creation of an
-unenrolled release and a Pod using the privileged account. Require denial
-by `publish-platform` and `isolate-platform` respectively. A suspend dry
+fail specifically under `publish-platform`. Verify a Pod using the privileged account
+is still denied by `isolate-platform`. A suspend dry
 run should succeed.
 
 ```sh
@@ -373,7 +396,7 @@ k3s kubectl -n flux-platform patch helmrelease cert-manager \
 Never delete the HelmRelease or re-enable the old chart as rollback.
 Select a compatible Flux-owned generation while all three resources stay
 suspended. Verify the running closure and set `RECOVERY_REV` to the full
-SHA of that reviewed generation. Compare live admission targets, named issuer
+SHA of that reviewed generation. Compare live admission policies, named issuer
 permissions and issuer health settings with the selected generation before
 resuming either root. Keep the Git source active. Before
 resuming the publisher, require the following check to print `true` and

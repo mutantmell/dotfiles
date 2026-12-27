@@ -230,6 +230,54 @@ YAML""")
         assert check(a, image_a) == ["a"]
         pulled("a")
         claim = uid()
+    with subtest("Platform admission and separation from the workload publisher"):
+        machine.copy_from_host("@platform@", "/tmp/platform.yaml")
+        machine.succeed(k + "apply -f /tmp/platform.yaml")
+        publisher = k + "--as=system:serviceaccount:flux-system:publish-platform "
+        workload = k + "--as=system:serviceaccount:flux-system:nixos "
+        machine.succeed(workload + "auth can-i patch deployments -n default")
+        for client in (publisher, workload):
+            for action in (
+                "patch gitrepositories.source.toolkit.fluxcd.io/nixos -n flux-system",
+                "create kustomizations.kustomize.toolkit.fluxcd.io -n flux-system",
+                "patch validatingadmissionpolicies/publish-platform",
+                "create pods -n flux-platform",
+                "create serviceaccounts/install-platform --subresource=token -n flux-platform",
+            ):
+                assert "no" in machine.fail(client + "auth can-i " + action).split()
+        for resource in ("helmreleases", "ocirepositories"):
+            assert "no" in machine.fail(workload + f"auth can-i create {resource} -n flux-platform").split()
+
+        # Probe admission with the real publisher, without persisting a release.
+        def probe(**changes: object) -> str:
+            release = {
+                "apiVersion": "helm.toolkit.fluxcd.io/v2",
+                "kind": "HelmRelease",
+                "metadata": {"name": "example", "namespace": "flux-platform"},
+                "spec": {
+                    "interval": "5m",
+                    "serviceAccountName": "install-platform",
+                    "releaseName": "example",
+                    "targetNamespace": "example",
+                    "storageNamespace": "example",
+                    "chartRef": {"kind": "OCIRepository", "name": "example"},
+                    **changes,
+                },
+            }
+            return "echo " + shlex.quote(json.dumps(release)) + " | " + publisher + "create --dry-run=server -f -"
+
+        machine.wait_until_succeeds(probe(), timeout=30)
+        # API servers pick up new admission bindings asynchronously.
+        remote = probe(kubeConfig={"secretRef": {"name": "other"}})
+        machine.wait_until_succeeds(remote + " 2>&1 | grep -F 'Use the platform installer'", timeout=30)
+        for invalid in (
+            remote,
+            probe(serviceAccountName="other"),
+            probe(chartRef={"kind": "OCIRepository", "name": "example", "namespace": "other"}),
+        ):
+            assert "Use the platform installer" in machine.fail(invalid)
+        machine.succeed(probe())
+
     with subtest("An untrusted server cannot supply the next revision"):
         machine.succeed(
             "systemctl stop nginx",
