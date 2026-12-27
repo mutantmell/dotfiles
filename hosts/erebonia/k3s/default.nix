@@ -96,6 +96,7 @@ in {
   services.k3s = {
     # Deliver native platform permissions outside the Flux inventories.
     manifests.flux-platform.source = ../../../kubernetes/bootstrap/erebonia/platform.yaml;
+    manifests.flux-platform-roots.source = ../../../kubernetes/bootstrap/erebonia/roots.yaml;
     inherit (activeCharts) autoDeployCharts charts;
     enable = true;
     role = "server";
