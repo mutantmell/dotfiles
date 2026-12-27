@@ -409,6 +409,14 @@ def recover() -> None:
         pub wait --for=condition=Ready ocirepository/cert-manager-v1-20-2 --timeout=90s
         pub patch helmrelease cert-manager --field-manager=flux-client-side-apply --type=merge -p '{"spec":{"suspend":false}}'
     """)
+    # The publisher can still report the previous stalled release after
+    # Helm recovers. Recheck health now instead of waiting a full interval.
+    wait("""
+        pub get helmrelease/cert-manager -o json |
+          jq -e '.metadata.generation as $g | any(.status.conditions[];
+            .type=="Ready" and .status=="True" and .observedGeneration==$g)'
+    """)
+    trigger("kustomization/cert-manager")
     root_ready("adopt", "cert-manager", 2)
     run("flux patch kustomization issuers --type=merge -p '{\"spec\":{\"suspend\":false}}'")
     healthy("adopt", 6)

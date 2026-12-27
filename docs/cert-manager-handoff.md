@@ -540,9 +540,20 @@ k3s kubectl -n flux-platform annotate --overwrite helmrelease/cert-manager \
 ```
 
 Wait for both `status.lastHandledResetAt` and `status.lastHandledReconcileAt`
-to equal that token. Stop on another failure. Before continuing, verify current
-Ready conditions, the publisher's applied SHA, Helm history, resource
-identities and image IDs.
+to equal that token. Stop on another failure.
+
+After Helm reports Ready for the current generation, the publisher may
+still show the previous health failure until its next interval. Ask the
+cert-manager root to recheck the recovered release. This does not reset
+Helm's failure counters.
+
+```sh
+k3s kubectl -n flux-system annotate --overwrite kustomization/cert-manager \
+  "reconcile.fluxcd.io/requestedAt=$(cat /proc/sys/kernel/random/uuid)"
+```
+
+Before continuing, verify current Ready conditions, the publisher's
+applied SHA, Helm history, resource identities and image IDs.
 
 ### Resume the issuer
 
