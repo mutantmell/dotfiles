@@ -67,12 +67,18 @@ def find(kind, name):
 
 def render(name):
     root, = [item for item in roots if item["metadata"]["name"] == name]
-    assert root["kind"] == "Kustomization" and root["metadata"]["namespace"] == "flux-system"
+    assert root["apiVersion"] == "kustomize.toolkit.fluxcd.io/v1"
+    assert root["kind"] == "Kustomization" and root["metadata"] == {"name": name, "namespace": "flux-system"}
     spec = root["spec"]
+    # The inventory below is rendered with plain Kustomize. Reject Flux-only
+    # transforms and keep emergency suspension under operator control.
+    common = {"sourceRef", "path", "serviceAccountName", "interval", "timeout", "wait", "prune"}
+    extra = {"targetNamespace"} if name == "platform" else {"dependsOn", "healthCheckExprs"}
+    assert set(spec) == common | extra, (name, set(spec) ^ (common | extra))
     assert spec["sourceRef"] == {"kind": "GitRepository", "name": "nixos"}
     assert spec["path"] == f"./kubernetes/clusters/erebonia/{name}"
     assert spec["serviceAccountName"] == f"publish-{name}"
-    assert spec["wait"] and not spec["prune"] and "kubeConfig" not in spec
+    assert spec["wait"] is True and spec["prune"] is False
     if name == "platform":
         assert spec["targetNamespace"] == "flux-platform"
     else:
@@ -167,7 +173,8 @@ hr = release["spec"]
 assert "suspend" not in hr
 assert hr["chartRef"] == {"kind": "OCIRepository", "name": chart["metadata"]["name"]}
 assert hr["releaseName"] == hr["targetNamespace"] == hr["storageNamespace"] == "cert-manager"
-assert hr["install"]["createNamespace"] and "kubeConfig" not in hr
+assert hr["install"] == {"createNamespace": True, "remediation": {"retries": 0}}
+assert hr["maxHistory"] == 10 and "kubeConfig" not in hr
 assert hr["serviceAccountName"] == "install-platform" and hr["values"]["crds"]["enabled"]
 assert hr["upgrade"]["remediation"] == {"retries": 0, "remediateLastFailure": False}
 values = hr["values"]

@@ -46,8 +46,8 @@ these with the [pilot root and permissions](../../kubernetes/bootstrap/erebonia/
 under the existing `flux-root.yaml` AddOn. The [pilot namespace and isolation
 policy](../../kubernetes/bootstrap/erebonia/pilot.yaml) stay in `flux-pilot.yaml`.
 Preserve these names and inventories to avoid competing k3s owners.
-The platform and issuer roots have separate AddOns from the pilot and share
-its source after adoption. Check every consumer before suspending or retiring
+The platform and issuer roots share a separate `flux-platform-roots` AddOn
+and use the pilot’s source after adoption. Check every consumer before suspending or retiring
 the source.
 
 Build releases from a clean published commit reachable on the internal
@@ -237,21 +237,28 @@ Treat disabling Git delivery or returning to a generation that predates it
 as an ownership handoff. Removing the manifest does not remove the live
 resources. Deleting a pruning Kustomization can delete its workloads.
 
-1. While still on the enabled generation, suspend the Kustomization.
-   Suspend the source only if all its consumers are being retired. Record the inventory, running image IDs and resource
-   UIDs. Agree on the next owner of each workload and preserve its data.
-2. If other consumers use the source, keep Git enabled and deliver
-   `config.services.flux.git.source` alone under the same `flux-root` AddOn
-   after explicitly handing off the pilot. Otherwise switch to the generation
-   without the root. Check for a stale
+1. While still on the enabled generation, suspend the pilot Kustomization.
+   Suspend the source only if all its consumers are being retired. Record
+   the inventory, running image IDs and resource UIDs. Agree on the next
+   owner of each workload and preserve its data.
+2. To retain workloads, set [`spec.deletionPolicy: Orphan`](https://fluxcd.io/flux/components/kustomize/kustomizations/#deletion-policy)
+   on the pilot Kustomization **before changing the AddOn inventory**.
+   Verify both suspension and orphaning on the live root. Keep the
+   `flux-pilot` namespace and isolation policy in place while it has users.
+3. If other consumers use the source, keep Git enabled and deliver
+   `config.services.flux.git.source` alone under the same `flux-root` AddOn.
+   Verify that the shared GitRepository and CA Secret remain available.
+   Otherwise switch to the generation without the root. Check for a stale
    `/var/lib/rancher/k3s/server/manifests/flux-root.yaml` link and remove it
-   only after confirming that NixOS no longer supplies it. Verify that
-   the live root remains suspended and k3s no longer reapplies it.
-3. To retain workloads, explicitly set `spec.deletionPolicy: Orphan` on
-   the live Kustomization and verify the setting before removing the root.
-   Confirm workload UIDs and health before handing over reconciliation.
-   Remove the unused GitRepository, CA Secret and scoped RBAC after
-   checking for remaining consumers. Recheck ownership after reboot.
+   only after confirming that NixOS no longer supplies it.
+   Disabling Git also stops supplying `flux-pilot.yaml`. Transfer the namespace
+   and NetworkPolicy to their next owner first if workloads remain. Check that
+   link separately for stale inputs. Never delete a namespace to retire a root.
+4. Verify k3s no longer reapplies the pilot root. If it still exists, recheck
+   suspension and the intended deletion policy before removing it. Confirm
+   retained workload UIDs and health before handing over reconciliation.
+   Remove unused scoped RBAC, GitRepository and CA Secret only after checking
+   for remaining consumers. Recheck ownership after reboot.
 
 ## Disposable Git proof
 

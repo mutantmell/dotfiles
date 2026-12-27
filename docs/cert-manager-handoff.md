@@ -371,7 +371,7 @@ reintroducing the old writer.
 ## Recovery
 
 Treat the first accepted Flux generation as the oldest routine rollback
-target. Keep generation 96, staging and all older inputs offline for
+target. Keep staging and all pre-adoption generations offline for
 disaster recovery only. Never use blind `--rollback`. Raise the boot limit
 only as compatible generations accumulate. Check every staged menu, even
 after profile cleanup. Retain old OCI names and chart and image bytes.
@@ -380,32 +380,42 @@ Budget ten history entries including failed attempts. Pruning is disabled.
 Audit obsolete sources separately.
 
 Stop on overlap, failed history, unexpected identity drift or failed
-probes. Freeze writes. Suspend the issuer root, then platform publishing and the HelmRelease
-if present. Suspension does not cancel work in progress. Wait for active
-operations to finish and verify all suspension flags after every AddOn
-or host change.
-
-Use [Flux's field manager](https://fluxcd.io/flux/components/kustomize/kustomizations/)
-for the HelmRelease patch. The Git manifest must omit `spec.suspend`.
-In rehearsal, reapplying Git removed the default kubectl patch and
-started an upgrade before the operator could verify the release.
+probes. Freeze writes. Suspend the issuer root and then platform publishing.
+If a root is missing or ownership is uncertain, stop and use the independent
+restore procedure below.
 
 ```sh
 k3s kubectl -n flux-system patch kustomization issuers --type=merge -p '{"spec":{"suspend":true}}'
 k3s kubectl -n flux-system patch kustomization platform --type=merge -p '{"spec":{"suspend":true}}'
+k3s kubectl -n flux-platform get helmrelease/cert-manager
+```
+
+If the HelmRelease exists, suspend it immediately. Use
+[Flux's field manager](https://fluxcd.io/flux/components/kustomize/kustomizations/)
+for this patch. The Git manifest must omit `spec.suspend`. In rehearsal,
+reapplying Git removed the default kubectl patch and started an upgrade
+before the operator could verify the release.
+
+```sh
 k3s kubectl -n flux-platform patch helmrelease cert-manager \
   --field-manager=flux-client-side-apply --type=merge -p '{"spec":{"suspend":true}}'
 ```
 
-Never delete the HelmRelease or re-enable the old chart as rollback.
-Select a compatible Flux-owned generation while all three resources stay
-suspended. Verify the running closure and set `RECOVERY_REV` to the full
-SHA of that reviewed generation. Compare live admission policies, named issuer
-permissions and issuer health settings with the selected generation before
-resuming either root. Keep the Git source active. Before
-resuming the publisher, require the following check to print `true` and
-exit zero. Stop on a stale artifact, a failed check or any other change
-to the shared platform inventory that has not been reviewed.
+Only an explicit `NotFound` for the named HelmRelease during first publication
+allows the missing-release path below. Verify the namespace and CRD exist.
+An authorization error, timeout or disappearance of a previously published
+release requires investigation. Never delete a release or restore the k3s
+writer as routine rollback.
+
+Suspension does not cancel active operations. Wait for them to finish and
+recheck release existence. If it appeared in flight, suspend it and follow
+the existing-release path. Select a compatible Flux-owned generation.
+Verify all suspension flags or confirmed absence after every AddOn or host
+change. Verify the running closure and set `RECOVERY_REV` to the full SHA
+of that reviewed generation. Compare live admission policies, named issuer
+permissions and issuer health settings with that generation. Keep the Git
+source active. Require these common checks to print `true` and exit zero.
+Stop on any unreviewed change to the shared platform inventory.
 
 ```bash
 (
@@ -419,8 +429,37 @@ to the shared platform inventory that has not been reviewed.
         .type == "Ready" and .status == "True" and .observedGeneration == $g))'
   k3s kubectl -n flux-system get kustomization/issuers -o json | jq -e '.spec.suspend == true'
   k3s kubectl -n flux-system get kustomization/platform -o json | jq -e '.spec.suspend == true'
-  k3s kubectl -n flux-platform get helmrelease/cert-manager -o json | jq -e '.spec.suspend == true'
 )
+```
+
+### First publication failed before creating the HelmRelease
+
+Confirm the publisher never created the release. Verify unchanged Helm
+history, storage and identities for adoption, or no previous installation
+for a fresh cluster. Confirm no old writer, active Job or pending Helm
+operation. Repeat the [admission checks](#gate-the-first-flux-boot) and
+verify the selected chart, images and rendered release. Recheck that
+both roots remain suspended and the HelmRelease is still absent. If any
+evidence is missing, stop for independent restore.
+
+Resuming publication can start installation or upgrade immediately. With
+operator approval, resume only the platform root using the command below.
+Verify the platform root is Ready at the recovery SHA, the chart digest
+and image IDs match, and Helm history shows the expected install or upgrade.
+If any check fails, freeze again and reassess the now-existing release.
+On success proceed directly to [issuer recovery](#resume-the-issuer).
+
+```sh
+k3s kubectl -n flux-system patch kustomization platform --type=merge -p '{"spec":{"suspend":false}}'
+```
+
+### Existing HelmRelease
+
+Require the suspension check to print `true` and exit zero.
+
+```bash
+set -o pipefail
+k3s kubectl -n flux-platform get helmrelease/cert-manager -o json | jq -e '.spec.suspend == true'
 ```
 
 Resume only the publisher. Require a fresh reconciliation attempt at
@@ -435,22 +474,47 @@ k3s kubectl -n flux-system get kustomization/platform -o yaml
 k3s kubectl -n flux-platform get helmrelease,ocirepository -o yaml
 ```
 
-Only after those checks, resume Helm. Verify current Ready conditions,
-the publisher's applied SHA, Helm history, resource identities and renewal.
+Only after those checks, resume Helm. For a failed install or upgrade,
+inspect conditions, events and Helm history first. Resolve the cause and
+obtain approval before attempting the action again. Stop on a pending
+operation or uncertain release ownership.
 
 ```sh
 k3s kubectl -n flux-platform patch helmrelease cert-manager \
   --field-manager=flux-client-side-apply --type=merge -p '{"spec":{"suspend":false}}'
 ```
 
+Install and upgrade both allow zero automatic remediation retries.
+Resuming alone may leave an unchanged release at `RetriesExceeded`.
+If a retry is still needed and the unchanged action is safe and approved,
+[reset the failure counts](https://fluxcd.io/flux/components/helm/helmreleases/#resetting-remediation-retries)
+once with a new, matching token. Do not force an upgrade or reinstall.
+
+```sh
+token=$(cat /proc/sys/kernel/random/uuid)
+k3s kubectl -n flux-platform annotate --overwrite helmrelease/cert-manager \
+  --field-manager=flux-client-side-apply \
+  "reconcile.fluxcd.io/requestedAt=$token" "reconcile.fluxcd.io/resetAt=$token"
+```
+
+Wait for both `status.lastHandledResetAt` and `status.lastHandledReconcileAt`
+to equal that token. Stop on another failure. Before continuing, verify current
+Ready conditions, the publisher's applied SHA, Helm history, resource
+identities and image IDs.
+
+### Resume the issuer
+
 After the platform root is healthy at the recovery SHA, verify the
-issuer declaration and account key before resuming the dependent root.
+issuer declaration before resuming the dependent root. For adoption, also
+check that the original account key and issuer identity are intact.
 
 ```sh
 k3s kubectl -n flux-system patch kustomization issuers --type=merge -p '{"spec":{"suspend":false}}'
 ```
 
 Require it to reach the recovery SHA. Repeat issuer, identity and consumer checks.
+
+### Independent restore
 
 If ownership is uncertain, isolate the cluster and stop both writers. Use an approved
 independent restore. A pre-transfer restore loses subsequent cluster-wide
