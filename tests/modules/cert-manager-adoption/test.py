@@ -90,24 +90,34 @@ def source_ready(phase: str) -> None:
     """)
 
 
-def identity() -> str:
+def issuer_marker(upgraded: bool = False) -> None:
+    marker = run("k get clusterissuer/step-ca -o jsonpath='{.metadata.annotations.rehearsal}'")
+    assert marker == ("upgrade" if upgraded else ""), marker
+
+
+def identity(*, capture: bool = False) -> str:
     # Return only public identities. Keep all key comparisons inside the guest.
-    return run("""
+    run("""
         k wait --for=condition=Ready clusterissuer/step-ca --timeout=90s
         cm wait --for=condition=Ready certificate/test --timeout=90s
         cm wait --for=condition=Available deploy --all --timeout=120s
         cmctl check api --wait=1m
+        cm get secret step-ca-acme-account-key test -o json |
+          jq -er '.items[]|.data["tls.key"] // error("no private key")' | sha256sum >/tmp/check
+    """)
+    if capture:
+        run("test ! -e /var/lib/key-check; install -m 600 /tmp/check /var/lib/key-check")
+    else:
+        run("cmp /var/lib/key-check /tmp/check")
+    return run("""
         cm get deploy,certificate,secret -o json |
           jq -r '.items[]|select(.type!="helm.sh/release.v1" or .metadata.name=="sh.helm.release.v1.cert-manager.v1")|
             [.kind,.metadata.name,.metadata.uid]|@tsv' | sort
-        k get clusterissuer/step-ca -o json | jq -er '[.metadata.uid,.status.acme.uri]|@tsv'
+        k get clusterissuer/step-ca -o json | jq -ecS '[.metadata.uid,.status.acme.uri,.spec.acme]'
         k get crds -o json | jq -er '[.items[]|select(.metadata.name|endswith("cert-manager.io"))|.metadata.uid] |
           select(length==6) | sort[]'
         k get pvc sentinel -o json | jq -er 'select(.status.phase=="Bound")|.metadata.uid'
         test "$(cat /var/lib/sentinel/token)" = persistent
-        cm get secret step-ca-acme-account-key test -o json |
-          jq -er '.items[]|.data["tls.key"] // error("no private key")' | sha256sum >/tmp/check
-        if test -f /var/lib/key-check; then cmp /var/lib/key-check /tmp/check; else cp /tmp/check /var/lib/key-check; fi
         cm get secret test -o jsonpath='{.data.tls\\.crt}' | base64 -d >/tmp/chain
         openssl verify -CAfile /var/lib/test-ca/certs/root_ca.crt -untrusted /tmp/chain -verify_hostname test.example /tmp/chain
     """)
@@ -126,10 +136,12 @@ def retired() -> None:
           test ! -L "$file" && test ! -e "$file" || exit 1
         done
         if grep -E '/(stepca-clusterissuer.yaml|cert-manager.(yaml|tgz))' /etc/tmpfiles.d/*.conf; then exit 1; fi
-        test -z "$(ks get addon/stepca-clusterissuer addon/cert-manager helmcharts.helm.cattle.io/cert-manager \
+        remaining=$(ks get addon/stepca-clusterissuer addon/cert-manager helmcharts.helm.cattle.io/cert-manager \
           job/helm-install-cert-manager job/helm-delete-cert-manager sa/helm-cert-manager \
-          secret/chart-values-cert-manager configmap/chart-content-cert-manager --ignore-not-found -o name)"
-        test -z "$(k get clusterrolebinding/helm-kube-system-cert-manager --ignore-not-found -o name)"
+          secret/chart-values-cert-manager configmap/chart-content-cert-manager --ignore-not-found -o name)
+        test -z "$remaining"
+        remaining=$(k get clusterrolebinding/helm-kube-system-cert-manager --ignore-not-found -o name)
+        test -z "$remaining"
     """)
 
 
@@ -196,11 +208,15 @@ def restore() -> None:
         ks get helmcharts.helm.cattle.io cert-manager -o json |
           jq -e '.metadata.annotations["helmcharts.helm.cattle.io/unmanaged"]==null'
         ks get addon/stepca-clusterissuer addon/cert-manager
-        test -z "$(pub get helmrelease --ignore-not-found -o name)"
-        test -z "$(flux get kustomization/cert-manager kustomization/issuers --ignore-not-found -o name)"
-        test -z "$(k get configmap/post-backup --ignore-not-found -o name)"
+        remaining=$(pub get helmrelease --ignore-not-found -o name)
+        test -z "$remaining"
+        remaining=$(flux get kustomization/cert-manager kustomization/issuers --ignore-not-found -o name)
+        test -z "$remaining"
+        remaining=$(k get configmap/post-backup --ignore-not-found -o name)
+        test -z "$remaining"
     """)
     history(1)
+    issuer_marker()
     # Restored readiness conditions can predate the current webhook endpoint.
     run("cmctl check api --wait=3m")
     renew()
@@ -215,7 +231,8 @@ def admission() -> None:
     """)
     run("""
         k get validatingadmissionpolicybinding publish-platform isolate-platform
-        test -z "$(flux get kustomization/cert-manager kustomization/issuers --ignore-not-found -o name)"
+        remaining=$(flux get kustomization/cert-manager kustomization/issuers --ignore-not-found -o name)
+        test -z "$remaining"
         for id in nixos publish-platform publish-issuers; do
           denied() {
             response=$(k --as="system:serviceaccount:flux-system:$id" auth can-i "$@" || true)
@@ -283,6 +300,7 @@ def healthy(phase: str, revision: int) -> None:
     root_ready(phase, "issuers", 1)
     retired()
     history(revision)
+    issuer_marker(phase == "upgrade")
     run(r"""
         pub get ocirepository/cert-manager-v1-20-2 -o json |
           jq -e --arg digest "sha256:$(sha256sum /etc/chart.tgz | cut -d' ' -f1)" '.status.artifact.digest==$digest'
@@ -439,7 +457,8 @@ try:
             """)
             history(1)
             issuance()
-            initial = identity()
+            issuer_marker()
+            initial = identity(capture=True)
             renew()
             assert identity() == initial
         with subtest("Freeze writes and verify recovery inputs on independent media"):
@@ -470,7 +489,7 @@ try:
         protected()
         if not legacy:
             issuance()
-            initial = identity()
+            initial = identity(capture=True)
         renew()
         assert identity() == initial
     if legacy:
@@ -492,7 +511,6 @@ try:
             boot("upgrade")
             healthy("upgrade", 3)
             broken_at("upgrade")
-            run("""k get clusterissuer/step-ca -o json | jq -e '.metadata.annotations.rehearsal=="upgrade"'""")
             assert identity() == initial
             remove_broken()
         with subtest("Return to the first compatible generation without changing owners"):

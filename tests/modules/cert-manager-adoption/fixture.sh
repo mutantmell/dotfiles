@@ -51,6 +51,10 @@ if [[ ! -e proof.git ]]; then
     git rev-parse HEAD >"$version"
   done
   test "$(git rev-parse HEAD~:kubernetes)" = "$(git rev-parse HEAD~2:kubernetes)"
+  # The working tree now contains the upgrade marker. Freeze the original
+  # issuer independently for both legacy boot and offline restore.
+  git show "$(cat stage):$issuer" >legacy-issuer.yaml
+  chmod 0444 legacy-issuer.yaml
   mv .git proof.git
 fi
 

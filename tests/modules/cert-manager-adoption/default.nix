@@ -74,7 +74,7 @@ in
           autoDeployCharts.cert-manager = lib.mkIf legacy (old.services.k3s.autoDeployCharts.cert-manager // chart);
           manifests = {
             flux-root.source = lib.mkForce "/run/root-${selection}.json";
-            stepca-clusterissuer = lib.mkIf legacy {source = "/var/lib/proof/kubernetes/clusters/erebonia/issuers/step-ca.yaml";};
+            stepca-clusterissuer = lib.mkIf legacy {source = "/var/lib/proof/legacy-issuer.yaml";};
             flux-platform = lib.mkIf (phase == "stage" || adopting) {source = bootstrap + "/platform.yaml";};
             flux-platform-roots = lib.mkIf adopting {source = bootstrap + "/roots.yaml";};
             coredns-custom.content = [

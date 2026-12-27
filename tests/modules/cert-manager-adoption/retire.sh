@@ -17,7 +17,7 @@ verify_addon() {
     select(.spec.source==$source and .metadata.deletionTimestamp==null and
       (.metadata.finalizers|length)==0) | .metadata.uid'
 }
-test "$issuer" -ef /var/lib/proof/kubernetes/clusters/erebonia/issuers/step-ca.yaml
+test "$issuer" -ef /var/lib/proof/legacy-issuer.yaml
 issuer_uid=$(verify_addon stepca-clusterissuer "$issuer")
 k get clusterissuer/step-ca -o json | jq -e --argjson intended "$(yq -o=json '.spec' "$issuer")" '
   .metadata.deletionTimestamp==null and (.metadata.finalizers|length)==0 and
@@ -38,7 +38,8 @@ binding_uid=$(k get "$binding" -o jsonpath='{.metadata.uid}')
 CHART_UID=$(ks get "$hc" cert-manager -o json | jq -er '
   select(.metadata.deletionTimestamp==null and
     .metadata.finalizers==["wrangler.cattle.io/on-helm-chart-remove"]) | .metadata.uid')
-test -z "$(ks get job/helm-delete-cert-manager helmchartconfigs.helm.cattle.io/cert-manager --ignore-not-found -o name)"
+remaining=$(ks get job/helm-delete-cert-manager helmchartconfigs.helm.cattle.io/cert-manager --ignore-not-found -o name)
+test -z "$remaining"
 ks get job/helm-install-cert-manager -o json | jq -e '.status.succeeded==1 and (.status.active // 0)==0'
 unlink "$manifest"
 ks patch "$hc" cert-manager --type=merge \
