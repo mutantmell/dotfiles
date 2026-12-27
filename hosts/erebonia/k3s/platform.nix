@@ -13,7 +13,6 @@
   services.k3s.manifests.flux-platform.content = import ../../../kubernetes/platform.nix {
     inherit lib;
     inherit (config.services.flux-git) path;
-    issuerNames = ["step-ca"];
-    targets.cert-manager = "cert-manager";
+    enableIssuers = true;
   };
 }

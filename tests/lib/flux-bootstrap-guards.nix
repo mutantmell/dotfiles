@@ -68,8 +68,7 @@
   issuerRoot = (find "Kustomization" "issuers").spec;
   withoutIssuers = import ../../kubernetes/platform.nix {
     inherit lib;
-    path = "./kubernetes/clusters/example";
-    targets.example = "example";
+    inherit (root) path;
   };
   installer = find "ClusterRoleBinding" "install-platform";
   source = (clean.resource "GitRepository").spec;
@@ -101,6 +100,8 @@ in
   assert releaseRoot.wait && issuerRoot.wait && !issuerRoot.prune;
   assert issuerRoot.dependsOn == [{name = "platform";}] && issuerRoot.sourceRef == root.sourceRef;
   assert map (check: check.kind) issuerRoot.healthCheckExprs == ["ClusterIssuer"];
+  assert lib.hasInfix "has(status.conditions)" (builtins.head issuerRoot.healthCheckExprs).current;
+  assert lib.hasInfix "c.observedGeneration == metadata.generation" (builtins.head issuerRoot.healthCheckExprs).current;
   assert issuerRoot.path == "${root.path}/issuers" && issuerRoot.serviceAccountName == "publish-issuers";
   assert !lib.any (obj: builtins.elem obj.metadata.name ["issuers" "publish-issuers"]) withoutIssuers;
   assert (find "ClusterRole" "publish-issuers").rules
@@ -176,7 +177,9 @@ in
       kustomize build "${../../kubernetes}/clusters/erebonia/platform" > platform.yaml
       kustomize build "${../../kubernetes}/clusters/erebonia/issuers" > issuers.yaml
       python - "${../.. + "/${root.path}"}" <<'PY'
-      import base64, pathlib, re, sys, yaml
+      import base64, json, pathlib, re, sys, yaml
+      admission = ${builtins.toJSON (builtins.head (find "ValidatingAdmissionPolicy" "publish-platform").spec.validations).expression}
+      issuer_names = ${builtins.toJSON (builtins.head (find "ClusterRole" "publish-issuers").rules).resourceNames}
       path = pathlib.Path(sys.argv[1])
       assert yaml.safe_load((path / "kustomization.yaml").read_text()) == {
           "apiVersion": "kustomize.config.k8s.io/v1beta1",
@@ -193,6 +196,7 @@ in
 
       issuer, = yaml.safe_load_all(pathlib.Path("issuers.yaml").read_text())
       assert issuer["kind"] == "ClusterIssuer" and issuer["metadata"]["name"] == "step-ca"
+      assert issuer_names == [issuer["metadata"]["name"]]
       acme = issuer["spec"]["acme"]
       assert acme["privateKeySecretRef"] == {"name": "step-ca-acme-account-key"}
       assert acme["server"] == "https://basel.internal.mutantmell.net/acme/acme/directory"
@@ -210,6 +214,8 @@ in
       assert chart["spec"]["layerSelector"] == {"operation": "copy", "mediaType": "application/vnd.cncf.helm.chart.content.v1.tar+gzip"}
       assert set(chart["spec"]) == {"interval", "url", "ref", "layerSelector"}
       hr = release["spec"]
+      enrollment = json.dumps({release["metadata"]["name"]: hr["targetNamespace"]}, separators=(",", ":"))
+      assert enrollment + "[object.metadata.name] == object.spec.targetNamespace" in admission
       # Leave emergency suspension under operator control during recovery.
       assert "suspend" not in hr
       assert hr["chartRef"] == {"kind": "OCIRepository", "name": chart["metadata"]["name"]}

@@ -49,7 +49,7 @@ history and verified chart/image bytes available without a new CI build.
   identical to the Jetstack chart in the Nix pin. The first layer is
   provenance. Verify signatures and trust according to deployment policy.
   Compare rendered objects, hooks and values against the installed release.
-  Check all five linux/amd64 digests in `release.yaml`, including the solver
+  Check all five linux/amd64 digests in [release.json](../kubernetes/bases/cert-manager/release.json), including the solver
   and startup hook. Digest pins verify identity alone. Public registry access
   is required on cache loss until an approved mirror replaces it.
 - Freeze writes and unrelated deployments. Verify a consistent off-host backup
@@ -66,9 +66,19 @@ absent from Erebonia's imports. When enabled, [the shared publisher](../kubernet
 reads the same generation-pinned GitRepository as the pilot, applies
 HelmRelease and OCIRepository objects in `flux-platform` and waits without
 pruning. The pilot retains its Deployment-only grant. Use one publisher per
-trust boundary. Add a [Git base](../kubernetes/bases/cert-manager) and
-reference it from the cluster's platform directory for each reviewed
-release. Use distinct release names across boundaries. The release and
+trust boundary.
+
+Treat resource list changes as permission changes. The host reads the same
+JSON files that Kustomize uses, without a second allowlist. List each local
+[base](../kubernetes/bases/cert-manager) in the
+[platform Kustomization](../kubernetes/clusters/erebonia/platform/Kustomization).
+Each base supplies one `release.json`. List local issuer JSON files in the
+[issuer Kustomization](../kubernetes/clusters/erebonia/issuers/Kustomization).
+The host derives named issuer grants from these files when issuer delivery is
+enabled. Avoid transformations that change names or targets. The guard check
+compares rendered identities with the host's grants.
+
+Use distinct release names across boundaries. The release and
 HelmRelease names must match. Set both target and storage to the same
 explicit namespace and keep it unchanged across upgrades.
 
@@ -89,15 +99,17 @@ Restrict cluster-wide Flux object creation and controller impersonation.
 Review chart values, hooks and pins in Git and verify provenance separately.
 Run `./scripts/agent-preflight.sh flux-bootstrap-guards`.
 
-The [issuer root](../kubernetes/clusters/erebonia/issuers) depends on
-`platform` at the shared revision. The publisher waits for Helm health,
+NixOS installs both roots directly. It reads only `dependsOn` and
+`healthCheckExprs` from the [issuer reconciliation settings](../kubernetes/clusters/erebonia/issuers/reconciliation.json).
+The issuer root depends on `platform` at the shared revision. The publisher waits for Helm health,
 including the webhook. The separate issuer publisher can apply only
 `ClusterIssuer/step-ca`. Check that CRDs are established, the webhook
 serves requests and the issuer is Ready before releasing consumers.
 The issuer root requires a Ready condition for the current generation.
 Generic health can pass in the gap before the first status update.
-Review public bundle rotations against Basel and update the Git issuer
-in the same commit as the public PKI inputs.
+For Basel rotations, set `spec.acme.caBundle` in [step-ca.json](../kubernetes/clusters/erebonia/issuers/step-ca.json)
+to the base64 encoding of the public root PEM followed by the intermediate
+PEM. Commit this with the public PKI inputs.
 
 ## Prepare two reviewed commits
 
@@ -361,7 +373,9 @@ k3s kubectl -n flux-platform patch helmrelease cert-manager \
 Never delete the HelmRelease or re-enable the old chart as rollback.
 Select a compatible Flux-owned generation while all three resources stay
 suspended. Verify the running closure and set `RECOVERY_REV` to the full
-SHA of that reviewed generation. Keep the Git source active. Before
+SHA of that reviewed generation. Compare live admission targets, named issuer
+permissions and issuer health settings with the selected generation before
+resuming either root. Keep the Git source active. Before
 resuming the publisher, require the following check to print `true` and
 exit zero. Stop on a stale artifact, a failed check or any other change
 to the shared platform inventory that has not been reviewed.

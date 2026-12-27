@@ -2,9 +2,19 @@
 {
   lib,
   path,
-  targets,
-  issuerNames ? [],
+  enableIssuers ? false,
 }: let
+  # Read the same local resources as Kustomize. No YAML parser or build during evaluation.
+  cluster = ../. + "/${path}";
+  resources = dir: (lib.importJSON (dir + "/Kustomization")).resources;
+  targets = builtins.listToAttrs (map (base: let
+      release = lib.importJSON (cluster + "/platform/${base}/release.json");
+    in
+      lib.nameValuePair release.metadata.name release.spec.targetNamespace)
+    (resources (cluster + "/platform")));
+  issuerDir = cluster + "/issuers";
+  issuerNames = map (file: (lib.importJSON (issuerDir + "/${file}")).metadata.name) (resources issuerDir);
+
   namespace = "flux-platform";
   rbac = "rbac.authorization.k8s.io";
   account = namespace: name: {
@@ -138,7 +148,7 @@ in
     (binding publisher namespace publisher.metadata.name)
     (root "platform" publisher {targetNamespace = namespace;})
   ]
-  ++ lib.optionals (issuerNames != []) [
+  ++ lib.optionals enableIssuers [
     issuers
     {
       apiVersion = "${rbac}/v1";
@@ -149,25 +159,14 @@ in
           apiGroups = ["cert-manager.io"];
           resources = ["clusterissuers"];
           # Server-side apply authorizes create at the named PATCH URL on first install.
-          resourceNames = issuerNames;
+          # An empty list would grant access to all issuers.
+          resourceNames = assert issuerNames != []; issuerNames;
           verbs = ["get" "create" "patch"];
         }
       ];
     }
     (binding issuers null issuers.metadata.name)
     (root "issuers" issuers {
-      dependsOn = [{name = "platform";}];
-      # Generic health can pass between creation and the first status update.
-      healthCheckExprs = [
-        {
-          apiVersion = "cert-manager.io/v1";
-          kind = "ClusterIssuer";
-          current = ''
-            has(status.conditions) && status.conditions.exists(c,
-              c.type == 'Ready' && c.status == 'True' &&
-              has(c.observedGeneration) && c.observedGeneration == metadata.generation)
-          '';
-        }
-      ];
+      inherit (lib.importJSON (issuerDir + "/reconciliation.json")) dependsOn healthCheckExprs;
     })
   ]
