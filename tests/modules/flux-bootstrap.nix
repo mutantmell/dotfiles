@@ -3,6 +3,19 @@
   images,
 }: let
   refs = pkgs.lib.mapAttrs (_: pkgs.mmell.lib.oci.imageRef) images;
+  # Only import images for enabled components. Keep the original OCI descriptors
+  # and blobs so the Helm job still runs by the release bundle's digest.
+  bootstrapImages = bundle:
+    pkgs.runCommand "flux-bootstrap-images.tar" {nativeBuildInputs = [pkgs.zstd pkgs.jq];} ''
+      tar --zstd -xf ${bundle}
+      jq -e '
+        .manifests |= map(select(.annotations["io.containerd.image.name"] |
+          test("^docker.io/rancher/(klipper-helm|mirrored-coredns-coredns|mirrored-pause):")))
+        | select(.manifests | length == 3)
+      ' index.json > filtered.json
+      mv filtered.json index.json
+      tar --sort=name --mtime=@1 --owner=0 --group=0 -cf "$out" oci-layout index.json blobs
+    '';
   # Derive the expected Helm job image ID from the pinned k3s release bundle.
   helmImage = bundle:
     pkgs.runCommand "helm-image" {nativeBuildInputs = [pkgs.zstd pkgs.jq];} ''
@@ -26,10 +39,12 @@ in
       environment.etc."helm-image".source = helmImage config.services.k3s.package.airgap-images;
       networking.firewall.trustedInterfaces = ["cni0" "flannel.1"];
       networking.dhcpcd.denyInterfaces = ["cni0" "flannel.*" "veth*"];
+      # Skip unchanged image archives on the recovery restart.
+      systemd.tmpfiles.rules = ["f /var/lib/rancher/k3s/agent/images/.cache.json 0600 root root -"];
       services.k3s = {
         enable = true;
         package = pkgs.mmell.k3s;
-        images = [config.services.k3s.package.airgap-images];
+        images = [(bootstrapImages config.services.k3s.package.airgap-images)];
         disable = ["traefik" "servicelb" "metrics-server" "local-storage"];
       };
     };
@@ -91,6 +106,12 @@ in
 
       machine.start()
       try:
+          # Cold image imports delay node registration on nested VM runners.
+          # Give Flux its own readiness window once Kubernetes can schedule pods.
+          machine.wait_until_succeeds(
+              "k3s kubectl wait --for=condition=Ready node/machine --timeout=10s",
+              timeout=timedelta(minutes=10),
+          )
           uid = healthy()
           machine.succeed("k3s kubectl -n kube-system wait --for=condition=Complete job/helm-install-flux-operator --timeout=30s")
           completed = json.loads(machine.succeed(
