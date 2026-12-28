@@ -30,6 +30,8 @@ def platform() -> None:
 
 
 def guest() -> None:
+    if worker_only:
+        return  # CI uses the pod network, independent of the macvtap peer.
     run("k create -f /etc/guest.yaml")
     wait("k -n dev-machines get vmi/traffic -o json | jq -e '.status.phase==\"Running\"'")
     wait("ip netns exec peer ping -c1 -W1 192.0.2.10")
@@ -172,15 +174,17 @@ try:
             assert original == run("k -n kubevirt get kubevirts.kubevirt.io/kubevirt -o jsonpath='{.metadata.uid}'")
             owners()
             guest()
-        with subtest("Transfer a running worker, then replace the instance"):
-            worker_handoff()
-        with subtest("Boot the first compatible system and recheck guest traffic"):
+        if worker_only:
+            with subtest("Transfer a running worker, then replace the instance"):
+                worker_handoff()
+        with subtest("Boot the first compatible system and recheck the guest"):
             machine.shutdown()
             machine.start()
             machine.wait_for_unit("k3s.service")
             platform()
             owners()
-            wait("k -n woodpecker-ci-workers wait --for=condition=Ready vmi/woodpecker-ci-worker --timeout=10s")
+            if worker_only:
+                wait("k -n woodpecker-ci-workers wait --for=condition=Ready vmi/woodpecker-ci-worker --timeout=10s")
             guest()
 except Exception:
     print(machine.execute(shell.replace("set -eo pipefail", "") + """

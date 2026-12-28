@@ -1,6 +1,7 @@
 {
   pkgs,
   networkOnly ? false,
+  workerOnly ? false,
 }: let
   inherit (pkgs) lib;
   legacy = builtins.fromJSON (builtins.readFile ./legacy.json);
@@ -41,6 +42,8 @@ in
     name =
       if networkOnly
       then "virtualization-network-adoption"
+      else if workerOnly
+      then "woodpecker-worker-adoption"
       else "virtualization-adoption";
     nodes.machine = {config, ...}: let
       adopted = config.virtualizationAdopted;
@@ -129,6 +132,11 @@ in
     testScript =
       "network_only = ${
         if networkOnly
+        then "True"
+        else "False"
+      }\n"
+      + "worker_only = ${
+        if workerOnly
         then "True"
         else "False"
       }\n"
