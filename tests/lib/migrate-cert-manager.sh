@@ -31,7 +31,7 @@ tar() {
     if [[ -e $2/scripts/lib/migrate-virtualization.sh ]]; then
       for path in scripts/lib/{migrate-virtualization,retire-helmchart}.sh docs/operations/retire-multus.yaml \
         kubernetes/bootstrap/erebonia/{platform,virtualization,network-roots,compute-roots}.yaml kubernetes/clusters/erebonia/multus/release.yaml \
-        scripts/lib/kubevirt-current.jq kubernetes/bases/kubevirt-operator/{images,kubevirt-operator,kustomization}.yaml \
+        scripts/lib/{kubevirt-current,device-allocatable}.jq kubernetes/bases/kubevirt-operator/{images,kubevirt-operator,kustomization}.yaml \
         kubernetes/clusters/erebonia/{kubevirt-operator,kubevirt}/kustomization.yaml kubernetes/clusters/erebonia/kubevirt/kubevirt.yaml; do
         cmp "$2/$path" "$repo/$path"
       done
@@ -133,4 +133,14 @@ reject bash "$launcher" "$host" --network
 reject bash "$launcher" "$host" --apply
 for group in network compute; do
   test -f "$manifests/flux-$group-roots.yaml.skip"
+done
+
+# Both KVM and macvtap report Kubernetes device quantities.
+for count in 1 1000 1k 2Ki 0 -1 null invalid; do
+  result=$(jq -n --arg count "$count" '{items:[{}, {status:{allocatable:{kvm:$count}}}]}' |
+    jq --arg resource kvm -f "$repo/scripts/lib/device-allocatable.jq")
+  case "$count" in
+  1 | 1000 | 1k | 2Ki) test "$result" = true ;;
+  *) test "$result" = false ;;
+  esac
 done

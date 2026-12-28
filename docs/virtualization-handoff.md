@@ -100,6 +100,10 @@ both writers and [restore independently](operations/cert-manager-recovery.md#ind
   as the normal pod network. `uplink.51` bypasses the host bridge firewall
   path. The resource name `vlan51` is short enough for macvtap's generated
   Linux interface names. DHCP reservations and the guest MAC are independent.
+- The compute bootstrap creates the privileged `kubevirt` namespace and
+  binds `flux-kubevirt-health` to `flux-system:publish-kubevirt`. Flux needs
+  to list ReplicaSets and Pods in this namespace to check the operator
+  Deployment. Leave any matching manual grant in place for adoption.
 - The operator root applies the pinned upstream operator and its CRD,
   then the dependent root publishes only the singleton KubeVirt CR.
   KubeVirt retains generated controllers and VM instances. Dev-machine

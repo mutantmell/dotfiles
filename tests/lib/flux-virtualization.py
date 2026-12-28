@@ -27,7 +27,15 @@ def identity(obj):
 
 boundary = load("virtualization.yaml")
 network = load("network-roots.yaml")
-compute = load("compute-roots.yaml")
+namespace, health_role, health_binding, *compute = load("compute-roots.yaml")
+assert identity(health_role) == ("Role", "kubevirt", "flux-kubevirt-health")
+assert health_role["rules"] == [
+    {"apiGroups": ["apps"], "resources": ["replicasets"], "verbs": ["list"]},
+    {"apiGroups": [""], "resources": ["pods"], "verbs": ["list"]},
+]
+assert identity(health_binding) == ("RoleBinding", "kubevirt", "flux-kubevirt-health")
+assert health_binding["roleRef"] == {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "flux-kubevirt-health"}
+assert health_binding["subjects"] == [{"kind": "ServiceAccount", "name": "publish-kubevirt", "namespace": "flux-system"}]
 assert [len(x) for x in (boundary, network, compute)] == [9, 3, 2]
 roots = [boundary.pop(), *network, *compute]
 names = ["multus-chart", "multus", "macvtap", "guest-network", "kubevirt-operator", "kubevirt"]
@@ -55,7 +63,6 @@ rights = {
         "network-attachment-definitions": ["cluster-vlan51"],
     },
     "publish-kubevirt": {
-        "namespaces": ["kubevirt"],
         "clusterroles": ["kubevirt-operator", "kubevirt.io:operator"],
         "clusterrolebindings": ["kubevirt-operator"],
         "roles": ["kubevirt-operator"],
@@ -120,7 +127,9 @@ assert inventory["guest-network"] == legacy["dev-machines-namespace"] + legacy["
 assert inventory["kubevirt"] == legacy["kubevirt-cr"]
 upstream = tree / "bases/kubevirt-operator/kubevirt-operator.yaml"
 assert hashlib.sha256(upstream.read_bytes()).hexdigest() == "1281a4c500db8818c92da6e917411816ea795833f28de618f481d3ce3bfef7a9"
-assert sorted(map(identity, inventory["kubevirt-operator"])) == sorted(map(identity, yaml.safe_load_all(upstream.read_text())))
+upstream_namespace, *upstream_operator = yaml.safe_load_all(upstream.read_text())
+assert identity(namespace) == ("Namespace", None, "kubevirt") and namespace == upstream_namespace
+assert sorted(map(identity, inventory["kubevirt-operator"])) == sorted(map(identity, upstream_operator))
 operator, = [o for o in inventory["kubevirt-operator"] if o["kind"] == "Deployment"]
 container, = operator["spec"]["template"]["spec"]["containers"]
 assert container["image"] == pin("virt-operator")

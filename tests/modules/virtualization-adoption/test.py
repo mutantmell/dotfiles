@@ -25,7 +25,7 @@ def wait(cmd: str) -> None:
 
 def platform() -> None:
     wait("k -n kubevirt get kubevirts.kubevirt.io/kubevirt -o json | jq -e '.status.phase==\"Deployed\"'")
-    wait("k get node machine -o json | jq -e '(.status.allocatable[\"devices.kubevirt.io/kvm\"]|tonumber)>0'")
+    wait("k get nodes -o json | jq -e --arg resource devices.kubevirt.io/kvm -f /etc/handoff/scripts/lib/device-allocatable.jq")
     run("k -n kubevirt rollout status daemonset/virt-handler --timeout=120s")
 
 
@@ -60,6 +60,7 @@ try:
     with subtest("Legacy networking and KubeVirt API"):
         machine.wait_for_unit("k3s.service")
         run("test -c /dev/kvm")
+        run("cp -rL /etc/handoff/* .")
         wait("flux wait --for=condition=Ready gitrepository/nixos --timeout=10s")
         wait("ks rollout status daemonset/multus --timeout=10s")
         wait("k -n kubevirt get kubevirts.kubevirt.io/kubevirt")
@@ -67,7 +68,6 @@ try:
             platform()
             guest()
         original = run("k -n kubevirt get kubevirts.kubevirt.io/kubevirt -o jsonpath='{.metadata.uid}'")
-        run("cp -rL /etc/handoff/* .")
         run(worker + "--prepare")
         machine.fail(shell + worker + "--prepare")
         machine.fail(shell + worker + "--apply")
@@ -113,7 +113,21 @@ try:
                     -k kubernetes/clusters/erebonia/$dir
             done
         """)
-        if not network_only:
+        if network_only:
+            with subtest("Adopt the live health grant and restrict list access to kubevirt"):
+                run("""
+                    sa=system:serviceaccount:flux-system:publish-kubevirt
+                    k -n kubevirt create role flux-kubevirt-health --verb=list --resource=replicasets.apps,pods
+                    k -n kubevirt create rolebinding flux-kubevirt-health --role=flux-kubevirt-health --serviceaccount=flux-system:publish-kubevirt
+                    yq 'select(.kind == "Role" or .kind == "RoleBinding")' kubernetes/bootstrap/erebonia/compute-roots.yaml |
+                      k apply --server-side --force-conflicts -f -
+                    for resource in replicasets.apps pods; do
+                      k --as="$sa" -n kubevirt get "$resource" -o name
+                      test "$(k --as="$sa" auth can-i list "$resource" -n default || true)" = no
+                    done
+                    test "$(k --as="$sa" auth can-i list secrets -n kubevirt || true)" = no
+                """)
+        else:
             guest()
     if not network_only:
         with subtest("Operator and CR in order, new guest on Flux networking"):

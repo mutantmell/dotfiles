@@ -109,7 +109,7 @@ network_health() {
   k -n dev-machines get network-attachment-definitions.k8s.cni.cncf.io/cluster-vlan51 -o json |
     jq -e '.metadata.annotations["k8s.v1.cni.cncf.io/resourceName"]=="macvtap.network.kubevirt.io/vlan51" and
       (.spec.config|fromjson|.type=="macvtap")' >/dev/null
-  k get nodes -o json | jq -e 'any(.items[]; (.status.allocatable["macvtap.network.kubevirt.io/vlan51"]|tonumber)>0)' >/dev/null
+  k get nodes -o json | jq -e --arg resource macvtap.network.kubevirt.io/vlan51 -f scripts/lib/device-allocatable.jq >/dev/null
 }
 if [[ $1 == --prepare ]]; then
   prepare; exit
@@ -174,7 +174,7 @@ case "$1" in
   for workload in deployment/virt-api deployment/virt-controller daemonset/virt-handler; do
     k -n kubevirt rollout status "$workload" --timeout=5m
   done
-  k get nodes -o json | jq -e 'any(.items[]; (.status.allocatable["devices.kubevirt.io/kvm"]|tonumber)>0)' >/dev/null
+  k get nodes -o json | jq -e --arg resource devices.kubevirt.io/kvm -f scripts/lib/device-allocatable.jq >/dev/null
   k get virtualmachineinstances.kubevirt.io -A
   echo "KubeVirt adopted. Verify guest traffic and hardware acceleration."
   ;;

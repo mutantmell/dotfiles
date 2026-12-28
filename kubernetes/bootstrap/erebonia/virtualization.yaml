@@ -99,16 +99,6 @@ rules:
   - apiGroups:
       - ""
     resources:
-      - namespaces
-    resourceNames:
-      - kubevirt
-    verbs:
-      - get
-      - create
-      - patch
-  - apiGroups:
-      - ""
-    resources:
       - serviceaccounts
     resourceNames:
       - kubevirt-operator

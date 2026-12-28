@@ -15,7 +15,7 @@ cert-manager)
   ;;
 virtualization)
   inputs=(docs/operations/retire-multus.yaml kubernetes/bootstrap/erebonia/{platform,virtualization,network-roots,compute-roots}.yaml
-    kubernetes/clusters/erebonia/multus/release.yaml scripts/lib/kubevirt-current.jq
+    kubernetes/clusters/erebonia/multus/release.yaml scripts/lib/{kubevirt-current,device-allocatable}.jq
     kubernetes/bases/kubevirt-operator/{images,kubevirt-operator,kustomization}.yaml
     kubernetes/clusters/erebonia/{kubevirt-operator,kubevirt}/kustomization.yaml kubernetes/clusters/erebonia/kubevirt/kubevirt.yaml)
   ;;
