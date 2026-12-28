@@ -1,9 +1,7 @@
 # Erebonia cert-manager checks
 
 Use these checks at the indicated steps of the [handoff](../cert-manager-handoff.md).
-For manual inspection, use Bash on Erebonia. With the combined command,
-`STAGED_SYSTEM` and `ADOPTION_SYSTEM` are the resolved `stage` and `adopt`
-links under `/persist/cert-manager-rollout`. Require successful API queries,
+For manual inspection, use Bash on Erebonia. Require successful API queries,
 including when checking absence. Stop if state or ownership is uncertain.
 
 ## Before cutover
@@ -30,24 +28,13 @@ including when checking absence. Stop if state or ownership is uncertain.
   The chart **content layer** digest is `sha256:d2a50bd44a09d838c2576a8f3dfca1524597c7393cf8d82ab3ec8a465b9eeb79`.
   The OCI manifest digest is different. Its first layer is provenance.
 - Check the new root, namespace, policy and RBAC names are unused.
-  Only adoption may include `flux-platform-roots`. Neither closure may
-  reinstall the old chart, archive or issuer. For in-place activation
-  require identical kernel and k3s unit, unchanged restart triggers,
-  runtime, KubeVirt and networking inputs. Inspect both tmpfiles diffs.
+  Review the switch for changes to k3s, KubeVirt, kernel and networking
+  that could interrupt guests. Keep the previous generation available.
 
 ```bash
 helm history cert-manager -n cert-manager
 k3s kubectl get certificates -A
 k3s kubectl get clusterissuer/step-ca -o yaml
-(
-  set -euo pipefail
-  for target in "${STAGED_SYSTEM:?}" "${ADOPTION_SYSTEM:?}"; do
-    test /run/current-system/kernel -ef "$target/kernel"
-    test /run/current-system/etc/systemd/system/k3s.service -ef "$target/etc/systemd/system/k3s.service"
-    diff -u /run/current-system/etc/tmpfiles.d/10-k3s.conf "$target/etc/tmpfiles.d/10-k3s.conf" ||
-      test "$?" -eq 1
-  done
-)
 ```
 
 ## Guest continuity
@@ -67,19 +54,18 @@ k3s kubectl -n dev-machines get vmi "${VMI:?}" -o json |
     | [.metadata.uid,.status.nodeName,.status.activePods]'
 ```
 
-## Staging checks
+## Checks while publication is held
 
-Flux can reconcile the previous artifact before the next fetch. Require
-the identical Kubernetes trees and source filters checked during preflight, only
-reviewed local resources, no symlinks, substitutions or remote bases, and
-the staged Git artifact below. Freeze the source until adoption.
+Apply checks the prepared Git revision and admission before retirement.
+For manual inspection while the skip marker is present, check the source
+and absence of both roots. Keep the checkout frozen until adoption.
 
 ```bash
 (
   set -euo pipefail
-  test /run/current-system -ef "${STAGED_SYSTEM:?}"
+  test -f /var/lib/rancher/k3s/server/manifests/flux-platform-roots.yaml.skip
   k3s kubectl -n flux-system get gitrepository/nixos -o json |
-    jq -e --arg rev "${STAGED_REV:?}" '
+    jq -e --arg rev "$(cat /persist/cert-manager-rollout/baseline/commit)" '
       .spec.url == "https://forgejo.internal/mutantmell-net/dotfiles.git" and
       .spec.ref == {commit: $rev} and (.spec.suspend != true) and
       .status.artifact.revision == ("sha1:" + $rev) and
@@ -160,7 +146,7 @@ Return to [reboot verification](../cert-manager-handoff.md#deferred-reboot).
 **Empty cluster.** Stop on any earlier installation or missing datastore.
 Verify bootstrap recovery, namespaces, artifact access and Basel reachability.
 Use step 1 of the [manual procedure](https://forgejo.internal/mutantmell-net/dotfiles/src/commit/ea0d253704146281d918749e7d59419fa821eb74/docs/cert-manager-handoff.md) and boot staging directly. Skip legacy retirement, temporary guard
-and previous identity comparisons. Complete the staging checks before step 5.
+and previous identity comparisons. Follow the linked manual staging checks before step 5.
 Expect Helm revision 1. Verify registration, issuance, renewal and trust.
 
 **Disposable rehearsal.** Run the [isolated fixtures](../../tests/modules/cert-manager-adoption)

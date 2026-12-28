@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs on Erebonia inside the pinned tool shell. The SSH launcher supplies
-# the reviewed stage revision. Nothing here gets installed on the host.
+# the host checkout revision. Nothing here gets installed on the host.
 set -Eeuo pipefail
 shopt -s inherit_errexit
 export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
@@ -9,7 +9,7 @@ profile=/nix/var/nix/profiles/system
 state=/persist/cert-manager-rollout
 tmp=$(dirname "$0")
 phase=preflight
-trap 'echo "Stopped during $phase at line $LINENO. Inspect the profile, boot entry and live writers before continuing." >&2' ERR
+trap 'echo "Stopped during $phase at line $LINENO. Inspect the skip marker and live writers before continuing." >&2' ERR
 
 k() { k3s kubectl --request-timeout=30s "$@"; }
 flux() { k -n flux-system "$@"; }
@@ -20,74 +20,20 @@ stop() {
   echo "STOP  $*" >&2; exit 1
 }
 
-prepare() {
-  # Pin local Git objects without changing the checkout used by later rebuilds.
-  test "$(git symbolic-ref --short HEAD)" = main
-  local dirty rev name ref
-  dirty=$(git status --porcelain)
-  [[ -z $dirty ]] || stop "Use a clean /etc/nixos on updated main"
-  git merge-base --is-ancestor "$stage_rev" "$adopt_rev"
-  git merge-base --is-ancestor "$adopt_rev" HEAD
-  git diff --exit-code "$stage_rev" "$adopt_rev" -- kubernetes ':(glob)**/.sourceignore' ':(glob)**/.gitattributes'
-  for name in stage adopt; do
-    if [[ $name == stage ]]; then rev=$stage_rev; else rev=$adopt_rev; fi
-    ref="git+file:///etc/nixos?rev=$rev"
-    nix flake metadata --json "$ref" | jq -e --arg rev "$rev" '.revision==$rev' >/dev/null
-    if [[ $mode != --verify ]]; then
-      nix build "$ref#nixosConfigurations.erebonia.config.system.build.toplevel" --out-link "$state/$name"
-    fi
-    test "$state/$name" -ef "$(nix path-info "$ref#nixosConfigurations.erebonia.config.system.build.toplevel")"
-  done
-  git show "$stage_rev:docs/operations/retire-cert-manager.yaml" >"$tmp/guard"
-  git show "$stage_rev:kubernetes/clusters/erebonia/issuers/step-ca.yaml" >"$tmp/issuer"
-  git show "$stage_rev:kubernetes/bases/cert-manager/release.yaml" >"$tmp/release"
+manifests=/var/lib/rancher/k3s/server/manifests
+roots=$manifests/flux-platform-roots.yaml
+marker=$roots.skip
+
+unpublished() {
+  local found
+  found=$(k -n kube-system get addon/flux-platform-roots --ignore-not-found -o name)
+  test -z "$found" || stop "Platform roots already published"
 }
 
-preview() {
-  local plan
-  test /run/current-system/kernel -ef "$1/kernel"
-  test /run/current-system/etc/systemd/system/k3s.service -ef "$1/etc/systemd/system/k3s.service"
-  plan=$(LC_ALL=C SYSTEMD_COLORS=0 "$1/bin/switch-to-configuration" dry-activate 2>&1)
-  printf '%s\n' "$plan"
-  # Only the observed tmpfiles actions and D-Bus reload are expected.
-  awk '
-    /^would activate the configuration\.\.\.$/ {seen=1;next}
-    /^would (stop|start|restart) the following units: systemd-tmpfiles-resetup\.service$/ {next}
-    /^would reload the following units: dbus(-broker)?\.service$/ {next}
-    /would / {bad=1}
-    END {exit (!seen || bad)}
-  ' <<<"$plan" || stop "Unexpected activation plan"
-}
-
-boot_default() {
-  test "$profile" -ef "$1"
-  local entry_file
-  for entry_file in /sys/firmware/efi/efivars/LoaderEntryOneShot-*; do
-    [[ ! -e $entry_file ]] || stop "Conflicting one-shot boot entry"
-  done
-  bootctl list --json=short | jq -e --arg init "init=$1/init" '
-    [.[]|select(.isDefault)] | length==1 and
-    (.[0].cmdline | split(" ") | map(select(startswith("init="))))==[$init]' >/dev/null
-}
-arm() {
-  (
-    umask 022
-    nix-env --profile "$profile" --set "$1"
-    "$1/bin/switch-to-configuration" boot
-  )
-  boot_default "$1"
-  pass "Selected boot entry $1"
-}
-activate() {
-  boot_default "$1"
-  preview "$1"
-  (
-    umask 022
-    "$1/bin/switch-to-configuration" test
-  )
-  test /run/current-system -ef "$1"
-  boot_default "$1"
-  compare_continuity
+held() {
+  [[ -f $marker && ! -L $marker ]] || stop "Missing skip marker"
+  cmp "$tmp/roots" "$roots"
+  unpublished
 }
 
 # Record only public identities and a one-way digest of the ACME Secret.
@@ -259,8 +205,7 @@ retired() {
 }
 verify() {
   phase="verification"
-  test /run/current-system -ef "$adopt"
-  boot_default "$adopt"
+  [[ ! -e $marker && ! -L $marker ]]
   retired
   await_ready source_ready "$adopt_rev"
   await_ready root_ready nixos "$adopt_rev" 1
@@ -277,71 +222,77 @@ verify() {
   compare_continuity
   echo "In-place checks passed. Verify guest access, scratch, issuance and renewal. Reboot verification pending."
 }
-rollout() {
-  if [[ $mode != --check && ! -d $state/baseline ]]; then stop "No baseline. Run --check first"; fi
-  if [[ $mode == --verify ]]; then
-    verify; return
-  fi
+prepare() {
+  [[ ! -e $marker && ! -L $marker && ! -e $roots && ! -L $roots ]] ||
+    stop "Roots or marker already present. Inspect before continuing"
+  unpublished
+  bash "$tmp/retire-cert-manager.sh" --check "$tmp/guard" "$tmp/issuer"
+  local next
+  next=$(mktemp -d "$state/evidence.XXXXXXXX")
+  readlink -e /run/current-system >"$next/original"
+  echo "$adopt_rev" >"$next/commit"
+  continuity >"$next/continuity"
+  identity >"$next/identity"
+  history >"$next/revision"
+  history_uid "$(<"$next/revision")" >"$next/history-uid"
+  cmctl check api --wait=90s
+  ln -sfnT "$next" "$state/baseline"
+  (
+    set -C
+    : >"$marker"
+  )
+  pass "Prepared for nixos-rebuild switch at $adopt_rev"
+}
 
-  test /run/current-system -ef "$profile"
-  preview "$stage"
-  preview "$adopt"
-  if [[ $mode == --apply ]]; then
-    test "$profile" -ef "$(<"$state/baseline/original")"
-  fi
-  local worker=(bash "$tmp/retire-cert-manager.sh")
-  "${worker[@]}" --check "$tmp/guard" "$tmp/issuer" "$stage"
-  if [[ $mode == --check ]]; then
-    # Publish a complete baseline only after all checks pass.
-    local next
-    next=$(mktemp -d "$state/evidence.XXXXXXXX")
-    readlink -e /run/current-system >"$next/original"
-    continuity >"$next/continuity"
-    identity >"$next/identity"
-    history >"$next/revision"
-    history_uid "$(<"$next/revision")" >"$next/history-uid"
-    cmctl check api --wait=90s
-    ln -sfnT "$next" "$state/baseline"
-    pass "Baseline recorded. No activation or retirement performed"
-    return
-  fi
-  [[ $mode == --apply ]] || stop "Unknown operation"
-  compare_continuity
-  compare_identity
-  compare_history unchanged
-  phase="arming staging"
-  arm "$stage"
-  phase="guarded retirement"
-  "${worker[@]}" --apply "$tmp/guard" "$tmp/issuer"
-  retired
-  phase="activating staging"
-  activate "$stage"
-  retired
-  await_ready source_ready "$stage_rev"
-  await_ready root_ready nixos "$stage_rev" 1
+apply() {
+  local original
+  original=$(<"$state/baseline/original")
+  [[ ! /run/current-system -ef $original ]] || stop "Switch first"
+  held
+  await_ready source_ready "$adopt_rev"
+  await_ready root_ready nixos "$adopt_rev" 1
   admission stage
+  compare_continuity
   compare_identity
   compare_history unchanged
+  phase="guarded retirement"
+  held
+  bash "$tmp/retire-cert-manager.sh" --apply "$tmp/guard" "$tmp/issuer" "$original"
   retired
+  compare_identity
+  compare_history unchanged
   compare_continuity
-  phase="arming adoption"
-  arm "$adopt"
-  phase="activating adoption"
-  activate "$adopt"
+  phase="publishing platform roots"
+  held
+  unlink "$marker"
   verify
 }
 
 main() {
-  mode=$1
-  stage_rev=$2
-  adopt_rev=9414ddc5f2d3e13134d4baa4457bfc9dfcd84b19
+  local mode=$1
+  adopt_rev=$2
   mkdir -p "$state"
   test "$(stat -c %u:%a "$state")" = 0:700
   exec 8<"$state"
   flock -n 8 || stop "Another rollout is running"
-  prepare
-  stage=$(readlink -e "$state/stage")
-  adopt=$(readlink -e "$state/adopt")
-  rollout
+  test /run/current-system -ef "$profile"
+  test "$(git symbolic-ref --short HEAD)" = main
+  local dirty
+  dirty=$(git status --porcelain)
+  [[ -z $dirty && $(git rev-parse HEAD) == "$adopt_rev" ]] || stop "Use clean, unchanged main"
+  git show "$adopt_rev:docs/operations/retire-cert-manager.yaml" >"$tmp/guard"
+  git show "$adopt_rev:kubernetes/clusters/erebonia/issuers/step-ca.yaml" >"$tmp/issuer"
+  git show "$adopt_rev:kubernetes/bases/cert-manager/release.yaml" >"$tmp/release"
+  git show "$adopt_rev:kubernetes/bootstrap/erebonia/roots.yaml" >"$tmp/roots"
+  if [[ $mode == --prepare ]]; then
+    prepare
+    return
+  fi
+  test "$adopt_rev" = "$(<"$state/baseline/commit")" || stop "Use the prepared commit"
+  case "$mode" in
+  --apply) apply ;;
+  --verify) verify ;;
+  *) stop "Unknown operation" ;;
+  esac
 }
 main "$@"

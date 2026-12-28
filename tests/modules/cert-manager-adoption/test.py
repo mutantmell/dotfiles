@@ -57,20 +57,6 @@ def continuity() -> str:
     """)
 
 
-def activate(phase: str) -> None:
-    if in_place:
-        run(f"{profile}/bin/switch-to-configuration dry-activate")
-        assert continuity() == running
-        run(f"""
-            {profile}/bin/switch-to-configuration test
-            test /run/current-system -ef {profile}
-            test $(cat /etc/phase) = {phase}
-        """)
-        assert continuity() == running
-    else:
-        boot(phase)
-
-
 def boot(phase: str) -> None:
     machine.shutdown()
     machine.start()
@@ -498,7 +484,22 @@ try:
             worker = "bash /tmp/retire.sh"
             inputs = "/etc/guard.yaml /var/lib/proof/legacy-issuer.yaml"
             machine.fail(shell + f"{worker} --apply {inputs}")  # Legacy boot profile
-            stage("stage")
+            run(f"{worker} --check {inputs}")
+            marker = "/var/lib/rancher/k3s/server/manifests/flux-platform-roots.yaml.skip"
+            if in_place:
+                run(f"""
+                    touch {marker}
+                    nix-env -p {profile} --set $(readlink -e {baseline}/specialisation/adopt)
+                    {profile}/bin/switch-to-configuration switch
+                    cmp /etc/roots.yaml /var/lib/rancher/k3s/server/manifests/flux-platform-roots.yaml
+                """)
+                assert continuity() == running
+                source_ready("adopt")
+                root_ready("adopt", "nixos", 1)
+                admission()
+                inputs += " " + baseline
+            else:
+                stage("stage")
             run(f"{worker} --check {inputs}")
             # Change only the checker's view of live API responses. Never
             # publish a real chart override or tamper with the actual Job.
@@ -524,20 +525,26 @@ try:
             run(f"{worker} --apply {inputs}")
             machine.fail(shell + f"{worker} --apply {inputs}")
             assert identity() == initial
-            activate("stage")
+            if not in_place:
+                boot("stage")
             retired()
             history(1)
             assert identity() == initial
-    with subtest("Staging accepts the real release and rejects privilege escalation"):
-        retired()
-        source_ready("stage")
-        root_ready("stage", "nixos", 1)
-        admission()
+    if not in_place:
+        with subtest("Staging accepts the real release and rejects privilege escalation"):
+            retired()
+            source_ready("stage")
+            root_ready("stage", "nixos", 1)
+            admission()
     with subtest("Publish the dedicated cert-manager and issuer roots"):
         if legacy:
             run("touch /var/lib/proof/interrupt")
-        stage("adopt")
-        activate("adopt")
+        if in_place and legacy:
+            run(f"unlink {marker}")
+            wait("ks get addon/flux-platform-roots", seconds=75)
+        else:
+            stage("adopt")
+            boot("adopt")
         if legacy:
             interrupted_adoption()
         revision = 2 if legacy else 1

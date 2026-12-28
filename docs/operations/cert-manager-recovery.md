@@ -5,7 +5,8 @@ boot entry, active writers, Helm history and failed resource. **Do not
 delete the release or boot a generation that recreates the k3s writers.**
 
 - **Before Flux publishes** inspect legacy manifests, AddOns, Jobs and the
-  temporary guard. If retirement was interrupted, verify the exact state
+  temporary guard. Keep the roots skip marker in place until both old
+  writers are gone. If retirement was interrupted, verify the exact state
   before resuming the [retirement procedure](cert-manager-retirement.md).
   Do not replay destructive steps.
 - **Under Flux** fix the cause in Git, review the diff, publish a compatible

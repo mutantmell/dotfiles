@@ -103,8 +103,6 @@ in
       nativeBuildInputs = [pkgs.jq pkgs.kustomize (pkgs.python3.withPackages (p: [p.pyyaml]))];
     } ''
       bash ${./migrate-cert-manager.sh} ${../../scripts}
-      bash ${./retire-cert-manager-ssh.sh} ${../../scripts}/retire-cert-manager.sh \
-        ${../../scripts}/lib/retire-cert-manager.sh
       python ${./flux-platform.py} ${../../kubernetes} \
         ${pkgs.mmell.lib.data.pki.root} ${pkgs.mmell.lib.data.pki.intermediate} \
         ${clean.manifests.flux-root.source} ${rev}

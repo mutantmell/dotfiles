@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Shared with the disposable cert-manager adoption test. Invoke through
-# scripts/retire-cert-manager.sh, which verifies the production target.
+# scripts/migrate-cert-manager.sh, which verifies the production target.
 set -euo pipefail
 shopt -s inherit_errexit
 export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
@@ -26,10 +26,10 @@ hc=helmcharts.helm.cattle.io
 binding=clusterrolebinding/helm-kube-system-cert-manager
 job=job/helm-install-cert-manager
 
-# Match the actual symlink against the running generation's tmpfiles input.
+# Match the actual symlink against the legacy generation's tmpfiles input.
 original_link() {
   local expected
-  expected=$(awk -v path="'$1'" '$2==path {print $7}' /run/current-system/etc/tmpfiles.d/10-k3s.conf)
+  expected=$(awk -v path="'$1'" '$2==path {print $7}' "$legacy/etc/tmpfiles.d/10-k3s.conf")
   test -L "$1" && test "$1" -ef "$expected" && readlink -e "$1"
 }
 addon_uid() {
@@ -115,19 +115,27 @@ deny() {
   grep -F 'cert-manager migration guard' <<<"$answer"
 }
 
-echo "Checking running inputs, staged profile, legacy writers and release health"
+echo "Checking legacy inputs, writers and release health"
 test -r "$guard"
 profile=/nix/var/nix/profiles/system
-# The combined preflight can inspect an unarmed candidate. Applying always
-# requires the selected profile, even if a caller supplies another closure.
-if (($# > 3)); then
-  [[ $mode == --check && $# == 4 ]]
-  profile=$4
+legacy=${4:-/run/current-system}
+roots=$server/manifests/flux-platform-roots.yaml
+absent -n kube-system addon/flux-platform-roots
+if [[ $mode == --apply || $# == 4 ]]; then
+  config=$profile/etc/tmpfiles.d/10-k3s.conf
+  grep -Fq '/manifests/flux-platform.yaml' "$config"
+  awk '/(stepca-clusterissuer|cert-manager)\.yaml|cert-manager\.tgz/ {exit 1}' "$config"
+  test "$profile/etc/systemd/system/k3s.service" -ef "$legacy/etc/systemd/system/k3s.service"
+  if [[ $# == 4 ]]; then
+    test "$profile" -ef /run/current-system
+    grep -Fq '/manifests/flux-platform-roots.yaml' "$config"
+    [[ -f $roots && -f $roots.skip && ! -L $roots.skip ]]
+  else
+    # The offline recovery fixture boots a policy-only generation.
+    awk '/flux-platform-roots/ {exit 1}' "$config"
+    [[ ! -e $roots && ! -L $roots ]]
+  fi
 fi
-staged=$profile/etc/tmpfiles.d/10-k3s.conf
-grep -Fq '/manifests/flux-platform.yaml' "$staged"
-awk '/(stepca-clusterissuer|cert-manager|flux-platform-roots)\.yaml|cert-manager\.tgz/ {exit 1}' "$staged"
-test "$profile/etc/systemd/system/k3s.service" -ef /run/current-system/etc/systemd/system/k3s.service
 original_issuer=$(original_link "$issuer")
 original=$(original_link "$manifest")
 original_archive=$(original_link "$archive")
@@ -242,4 +250,4 @@ absent "$binding"
 verify_release
 test "$(original_link "$archive")" = "$original_archive"
 unlink "$archive"
-echo "Legacy writers retired. The release, ACME identity and history are intact. Leave the guard in place and activate staging."
+echo "Legacy writers retired. The release, ACME identity and history are intact. Leave the guard in place."

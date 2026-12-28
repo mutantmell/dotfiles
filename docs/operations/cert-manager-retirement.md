@@ -1,19 +1,9 @@
 # Retire the k3s cert-manager writers
 
 The [combined command](../cert-manager-handoff.md#apply) already performs this step.
-Use the standalone command only during [manual retirement](https://forgejo.internal/mutantmell-net/dotfiles/src/commit/ea0d253704146281d918749e7d59419fa821eb74/docs/cert-manager-handoff.md#3-retire-the-two-k3s-writers-once),
-after selecting the staging boot entry. This procedure bypasses the k3s
+The [worker](../../scripts/lib/retire-cert-manager.sh) bypasses the k3s
 uninstall finalizer. Require approval for this exact version and operation.
-Keep k3s running.
-
-## Standalone retirement only
-
-From the reviewed repository on the workstation, run
-`./scripts/retire-cert-manager.sh erebonia` for a read-only cluster check or
-append `--apply` for the one-time retirement. A bare hostname uses root
-over SSH. You can also pass `root@alias`. The host must already have the
-clean staging checkout (`e28feccb`) at `/etc/nixos` or the runbook’s
-staging worktree. The command creates no checkout and switches no generation.
+Keep k3s running and leave the roots skip marker in place during retirement.
 
 Before applying, confirm no other controllers or custom resources depend
 on the legacy AddOns. Preflight checks both manifest checksums and the
@@ -24,25 +14,18 @@ must match the original spec with only the observed k3s defaults
 The worker verifies the completed installer Job against the HelmChart UID
 and rechecks the Job UID immediately before deleting it under the guard.
 
-The [launcher](../../scripts/retire-cert-manager.sh) verifies the remote
-host and selected system profile. It cannot verify firmware boot selection,
-backups or maintenance approval. It sends the [rehearsed worker](../../scripts/lib/retire-cert-manager.sh)
-over SSH, verifies its checksum and runs it with tools from staging’s
-locked nixpkgs. It uses the guard and public issuer from staging. Keep
-SSH connected. After success go directly to [activate staging](https://forgejo.internal/mutantmell-net/dotfiles/src/commit/ea0d253704146281d918749e7d59419fa821eb74/docs/cert-manager-handoff.md#4-activate-staging-in-place).
-
 ## Inspection and interrupted retirement
 
 The remaining sections document the individual operations. **Do not repeat
 them after a successful command.** On failure or SSH interruption, check
 for an active worker, inspect live resources and [assess recovery](cert-manager-recovery.md).
 The command refuses partially retired inputs. If manual continuation is
-approved, use Bash in the staging checkout and run only the remaining
+approved, use Bash in the prepared checkout and run only the remaining
 operations, stopping on any error except the specified admission denials.
 
 ## Retire the issuer manifest
 
-During the freeze, after verifying backups and the staged boot menu,
+During the freeze, after verifying backups and the switched profile,
 record the issuer and AddOn UIDs, compare the live ACME specification
 with the Git declaration, and verify the account Secret name and UID.
 Use a private in-place comparison to confirm the same key bytes throughout.
@@ -166,4 +149,4 @@ target has changed.
 test -L "$archive" && test "$(readlink -f "$archive")" = "${ORIGINAL_ARCHIVE:?}" && unlink "$archive"
 ```
 
-Leave the guard installed. Return to [activate staging](https://forgejo.internal/mutantmell-net/dotfiles/src/commit/ea0d253704146281d918749e7d59419fa821eb74/docs/cert-manager-handoff.md#4-activate-staging-in-place).
+Leave the guard installed. Confirm both writers are retired before releasing the skip marker as part of the [handoff](../cert-manager-handoff.md#apply).

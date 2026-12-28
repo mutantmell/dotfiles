@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# One-shot SSH handoff for #387. Only --apply can change the cluster.
+# One-shot SSH handoff for #387. Prepare before switching. Apply after switching.
 set -euo pipefail
 usage() {
-  echo "Usage: $0 <host> --check|--apply|--verify" >&2
+  echo "Usage: $0 <host> --prepare|--apply|--verify" >&2
   exit 2
 }
 
@@ -12,7 +12,7 @@ target=${1:-}
 (($# == 2)) || usage
 mode=$2
 case "$mode" in
---check | --apply | --verify) ;;
+--prepare | --apply | --verify) ;;
 *) usage ;;
 esac
 
@@ -34,6 +34,8 @@ ssh -T -o ForwardAgent=no -- "$target" "set -- ${digest%% *} $mode
   echo "$1  $tmp/bundle" | sha256sum -c -
   tar -C "$tmp" -xf "$tmp/bundle"
   cd /etc/nixos
-  stage=e28feccbb24a70830e95c1c4a75d4f8f501bbdbd
-  nix shell --inputs-from "git+file:///etc/nixos?rev=$stage"     nixpkgs#jq nixpkgs#kubernetes-helm nixpkgs#yq-go nixpkgs#cmctl     -c bash "$tmp/migrate-cert-manager.sh" "$2" "$stage"
+  rev=$(git rev-parse HEAD)
+  nix shell --inputs-from "git+file:///etc/nixos?rev=$rev" \
+    nixpkgs#jq nixpkgs#kubernetes-helm nixpkgs#yq-go nixpkgs#cmctl \
+    -c bash "$tmp/migrate-cert-manager.sh" "$2" "$rev"
 ' <"$bundle"
