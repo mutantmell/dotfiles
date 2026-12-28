@@ -27,6 +27,7 @@ in {
         erebonia = nixosConfigurations.erebonia.config.services.k3s;
       };
       flux-bootstrap = (import ./tests/lib/cluster-dependencies.nix {inherit pkgs;}).bootstrapTest;
+      woodpecker-integration = import ./tests/modules/woodpecker-integration.nix {inherit pkgs;};
       woodpecker-admission = import ./tests/lib/woodpecker-admission.nix {
         inherit pkgs;
         inherit (import ./tests/lib/woodpecker-fixture.nix {

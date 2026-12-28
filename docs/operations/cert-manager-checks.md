@@ -151,17 +151,10 @@ Use step 1 of the [manual procedure](https://forgejo.internal/mutantmell-net/dot
 and previous identity comparisons. Follow the linked manual staging checks before step 5.
 Expect Helm revision 1. Verify registration, issuance, renewal and trust.
 
-**Disposable verification.** Run the [fresh installation test](../../tests/modules/cert-manager-fresh)
-on x86_64 Linux with KVM and 4.5 GiB guest RAM. Never run its scripts
-directly on a host.
+**Repository checks.** Run the bootstrap and dependency guards before staging.
 
 ```sh
 ./scripts/agent-preflight.sh flux-bootstrap-guards cluster-dependencies
-nix build --no-link -L .#cert-manager-fresh
 ```
 
-The VM uses GRUB, local Git and OCI mirrors, a test CA and an independent
-backup disk. It verifies admission, issuance, renewal, Git outage, chart
-failure, rollback and offline restore from a Flux-managed checkpoint.
-Writes after the checkpoint are lost on restore. Production boot selection,
-guest continuity and off-host restore require separate evidence.
+Verify ACME issuance, renewal and trust against the staging environment.

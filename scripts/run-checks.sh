@@ -318,6 +318,12 @@ else
   }
 
   for check in "${CHECKS[@]}"; do
+    # Reserve the worker for the 5 GiB k3s VM, including its host-side builds.
+    if [[ $check == woodpecker-integration ]]; then
+      while [[ $RUNNING -gt 0 ]]; do
+        reap_one
+      done
+    fi
     while [[ $RUNNING -ge $MAX_PARALLEL ]]; do
       reap_one
     done
@@ -326,6 +332,9 @@ else
     PID_TO_NAME[$!]="$check"
     PID_TO_LOG[$!]="$log"
     RUNNING=$((RUNNING + 1))
+    if [[ $check == woodpecker-integration ]]; then
+      reap_one
+    fi
   done
 
   # Wait for remaining

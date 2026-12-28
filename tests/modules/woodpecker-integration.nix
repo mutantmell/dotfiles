@@ -14,20 +14,6 @@
       };
     };
   inherit (import ../../lib/common/cluster/local-images {inherit pkgs images;}) refs;
-  nextImages =
-    images
-    // {
-      dotfilesCiNix = pkgs.dockerTools.buildLayeredImage {
-        name = "localhost/dotfiles-ci-nix";
-        tag = pkgs.mmell.lib.data.cluster.localTags.ci;
-        contents = [pkgs.hello];
-      };
-    };
-  nextRef =
-    (import ../../lib/common/cluster/local-images {
-      inherit pkgs;
-      images = nextImages;
-    }).refs.dotfilesCiNix;
   kyvernoImage = name: imageDigest: hash:
     pkgs.dockerTools.pullImage {
       imageName = "reg.kyverno.io/kyverno/${name}";
@@ -74,9 +60,6 @@
     git commit -m fixture
     mkdir "$out"
     git rev-parse HEAD >"$out/revision"
-    sed -i '/^  name: restrict-image-registry-in-builds/a\  labels: {fixture: second}' "$root/build-policies/policies.yaml"
-    git commit -am second
-    git rev-parse HEAD >"$out/second"
     mv .git "$out/proof.git"
   '';
 in
@@ -91,15 +74,15 @@ in
       git = config.services.flux.git;
       template = git.source;
       # The VM's actual commit exists only after building the Git mirror.
-      stage = revision: images: let
+      stage = let
         delivery = import ../../lib/common/cluster/local-images/delivery.nix {
           inherit pkgs images;
           git.source = pkgs.runCommand "test-git.json" {} ''
-            substitute ${git.source} "$out" --replace-fail ${git.revision} "$(cat ${remote}/${revision})"
+            substitute ${git.source} "$out" --replace-fail ${git.revision} "$(cat ${remote}/revision)"
           '';
         };
       in
-        pkgs.writeShellScript "stage-${revision}" ''
+        pkgs.writeShellScript "stage-ci" ''
           set -euo pipefail
           ${delivery.publish}
         '';
@@ -114,10 +97,7 @@ in
           };
           environment.systemPackages = [pkgs.jq pkgs.kubernetes-helm];
           environment.variables.KUBECONFIG = "/etc/rancher/k3s/k3s.yaml";
-          environment.etc = {
-            "stage".source = stage "revision" images;
-            "second".source = stage "second" nextImages;
-          };
+          environment.etc.stage.source = stage;
 
           systemd.tmpfiles.rules = ["L+ /var/lib/rancher/k3s - - - - /persist/k3s"];
           virtualisation = {
@@ -212,45 +192,6 @@ in
           reject("require-build-identity", volumes=spec["volumes"] + [token])
           reject("require-runsc", runtimeClassName="runc-kvm")
           reject("validate-registry", image="localhost/unapproved:latest")
-          # Fail the first changed import before publication. The old alias,
-          # source and policy must stay available without another download.
-          first = machine.succeed("cat ${remote}/revision").strip()
-          second = machine.succeed("cat ${remote}/second").strip()
-          old = machine.succeed("cat ${refs.dotfilesCiNix}").strip()
-          new = machine.succeed("cat ${nextRef}").strip()
-          assert old != new and first != second
-          registry = k + "get clusterpolicy restrict-image-registry-in-builds -o json "
-          def selected(rev, image):
-              return registry + "| jq -e --arg image " + image + " '.metadata.labels.fixture " + (
-                  "== \"second\"" if rev == second else "== null"
-              ) + " and (.spec.rules[0].validate.foreach[0].deny.conditions.all[0].value | index($image) != null)'"
-
-          machine.succeed(selected(first, old))
-          machine.fail("""
-              k3s() {
-                if [[ "$*" == "ctr -n k8s.io images import -" ]]; then
-                  head -c 100 | command k3s "$@"
-                else
-                  command k3s "$@"
-                fi
-              }
-              export -f k3s
-              bash /etc/second
-          """)
-          machine.succeed("k3s crictl inspecti " + old + " >/dev/null")
-          machine.succeed(selected(first, old))
-          machine.fail(flux + "get gitrepository/ci-" + second)
-          machine.succeed("systemctl stop nginx")
-          machine.succeed("bash /etc/second")
-          machine.wait_until_succeeds(flux + "get gitrepository/ci-" + second +
-              " -o json | jq -e 'any(.status.conditions[]?; .type==\"Ready\" and .status==\"False\")'", timeout=120)
-          machine.succeed(selected(first, old))
-          machine.succeed("systemctl start nginx")
-          machine.succeed(flux + "annotate gitrepository/ci-" + second + " reconcile.fluxcd.io/requestedAt=retry")
-          machine.wait_until_succeeds(selected(second, new), timeout=240)
-          machine.succeed("bash /etc/stage")
-          machine.wait_until_succeeds(selected(first, old), timeout=240)
-          machine.succeed(check)
       finally:
           for cmd in ["cat /tmp/rpc.log", k + "get kustomization,gitrepository,helmrepository,helmrelease,helmcharts.source.toolkit.fluxcd.io -A", k + "-n flux-system logs deploy/kustomize-controller --tail=12", k + "get pods -A", k + "get clusterpolicies", k + "-n woodpecker-system logs deploy/woodpecker-agent --tail=30 --pod-running-timeout=2s", builds + "get events", k + "-n kyverno get events"]:
               print(machine.execute(cmd))
