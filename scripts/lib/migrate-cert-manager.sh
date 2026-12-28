@@ -5,7 +5,7 @@ export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 server=/var/lib/rancher/k3s/server
 roots=$server/manifests/flux-platform-roots.yaml
 marker=$roots.skip
-bootstrap=kubernetes/bootstrap/erebonia
+bootstrap=kubernetes/infrastructure/erebonia
 release=kubernetes/bases/cert-manager/release.yaml
 
 k() { k3s kubectl "$@"; }

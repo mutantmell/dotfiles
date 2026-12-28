@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-: "${tree:?}" "${registry:?}" "${template:?}"
+: "${pilot:?}" "${tree:?}" "${registry:?}" "${template:?}"
 export STEPPATH=/var/lib/test-ca
 if [[ ! -f $STEPPATH/config/ca.json ]]; then
   install -m 700 -d "$STEPPATH"
@@ -20,6 +20,7 @@ if [[ ! -e proof.git ]]; then
   git config user.email test@example.org
   git config http.receivepack false
   cp -r "$tree" kubernetes
+  cp "$pilot"/*.yaml kubernetes/clusters/erebonia/
   chmod -R u+w kubernetes
   # The disposable cluster has no Internet route. Use k3s's bundled pause
   # image for the unrelated pilot while keeping its security context.

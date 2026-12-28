@@ -78,7 +78,7 @@ selected by the wrapper flake. Keep the deployment frozen until adoption.
 ```
 
 For the remaining examples make the reviewed release manifest available
-at the indicated relative path. Compare live roles, bindings and policies to [platform.yaml](../../kubernetes/bootstrap/erebonia/platform.yaml).
+at the indicated relative path. Compare live roles, bindings and policies to [platform.yaml](../../kubernetes/infrastructure/erebonia/platform.yaml).
 Require observed generations and no CEL warnings. Treat publication, chart
 selection and `install-platform` as administrative access. The pilot cannot
 publish releases. Neither publisher may modify roots, Git sources or admission.

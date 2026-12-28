@@ -1,18 +1,12 @@
 # Deployment from a NixOS generation
 
 Erebonia runs the [NixOS-managed Flux Operator bootstrap](cluster-ownership.md).
-Erebonia enables the [Git root](../../kubernetes/bootstrap/erebonia/pilot-root.yaml) for one
-stateless pilot. [Erebonia integration](https://forgejo.internal/mutantmell-net/dotfiles/issues/366),
-[Calvard bootstrap](https://forgejo.internal/mutantmell-net/dotfiles/issues/256)
-and individual [workload transfers](https://forgejo.internal/mutantmell-net/dotfiles/issues/207)
-still need separate qualification. Existing host owners stay in place.
-
-Follow the [ownership rule](cluster-ownership.md#ownership-rule) when adding a
-platform dependency. The generation selects one Git commit. Flux installs and
-upgrades adopted add-ons from pins in that commit. Keep privileged platform
-delivery separate from the pilot and review changes to both inventories
-before activating a shared source update. See the [cert-manager procedure](../cert-manager-handoff.md)
-for the first handoff, its recovery floor and artifact checks.
+The [infrastructure root](../../kubernetes/bootstrap/erebonia/infrastructure.yaml)
+enrolls the [privileged inventory](../../kubernetes/infrastructure/erebonia/)
+at the selected commit. The inventory defines child Kustomizations and their
+permissions. Follow the [one-time transfer](#transfer-the-existing-erebonia-cluster)
+before the first switch from the earlier AddOn layout. Calvard has its own
+[bootstrap qualification](https://forgejo.internal/mutantmell-net/dotfiles/issues/256).
 
 ## Deployment authority
 
@@ -32,23 +26,25 @@ shared module can still affect an enrolled guest at its next poll.
 
 The [Erebonia configuration](../../hosts/erebonia/k3s/flux.nix) takes the
 full dotfiles `self.rev` from the flake that builds the system. NixOS
-supplies a k3s manifest with a GitRepository and Kustomization, both
-named `nixos` in `flux-system`. The source selects only `spec.ref.commit`.
-The root points to `./kubernetes/clusters/erebonia` at that commit. Use a
-distinct path on Calvard. Leave FluxInstance sync unset.
-Keep the roots, bootstrap, CA certificate and authorization outside the
-pruning inventory they enable. k3s installs the manifest as Flux CRDs become
-available. Flux polls independently of host activation.
+supplies the public CA Secret and the commit-pinned GitRepository
+`flux-system/nixos` directly from the [Git module](../../modules/flux/git.nix)
+under the `flux-root` AddOn. The separate `flux-infrastructure` AddOn
+points Flux at `./kubernetes/infrastructure/erebonia`. Leave FluxInstance
+sync unset. k3s retries these manifests as the CRDs become available.
 
-The [shared Git module](../../modules/flux/git.nix) produces a List with
-the GitRepository and public CA Secret. The host [bundles](../../hosts/erebonia/k3s/flux-root.nix)
-these with the [pilot root and permissions](../../kubernetes/bootstrap/erebonia/pilot-root.yaml)
-under the existing `flux-root.yaml` AddOn. The [pilot namespace and isolation
-policy](../../kubernetes/bootstrap/erebonia/pilot.yaml) stay in `flux-pilot.yaml`.
-Preserve these names and inventories to avoid competing k3s owners.
-The cert-manager and issuer roots share a separate `flux-platform-roots` AddOn
-and use the pilot’s source after adoption. Check every consumer before suspending or retiring
-the source.
+The infrastructure root uses the existing `kustomize-controller` account.
+This is administrative access. Treat changes under `kubernetes/bootstrap/`,
+`kubernetes/infrastructure/`, and all privileged workload paths and bases
+as cluster administration. Require operator review on protected main before
+selecting a commit. Check the complete rendered diff, including any referenced
+paths, substitutions and grants. Keep ordinary workload publishers unable to
+write Kustomizations, impersonate installers or change their own permissions.
+
+The root applies namespaces, publisher accounts, admission controls and
+child Kustomizations. Each chain starts after its parent's apply succeeds.
+The parents disable pruning and do not wait on their children. A failed or
+missing CI image input therefore leaves the other chains free to reconcile.
+Check the children individually. Root readiness only confirms publication.
 
 Build releases from a clean published commit reachable on the internal
 Forgejo remote. The enabled configuration rejects missing, dirty and malformed
@@ -86,12 +82,8 @@ Unrelated dotfiles changes can advance the selected SHA on the next host rebuild
   access fails, check repository visibility, DNS and CA trust before rollout.
 - Prepare an isolated workload namespace with appropriate admission and
   runtime restrictions. Review the root's target namespace, inventory and
-  role bindings before enabling `services.flux.git.enable` on the host. The
-  `flux-system:nixos` service account can manage Deployments and inspect
-  ReplicaSets and Pods for health in that namespace. Deployments allow
-  running code and mounting namespace resources.
-  Keep sensitive Secrets and privileged accounts out of reach. Future
-  resource types need a separate least-privilege ownership review.
+  role bindings. Deployments allow running code and mounting namespace
+  resources. Keep sensitive Secrets and privileged accounts out of reach.
 - Pin every workload image by approved digest. Verify image availability
   before selecting a commit. Keep host-built images and their consumers
   under the current owner until their exact runtime references and recovery
@@ -99,101 +91,63 @@ Unrelated dotfiles changes can advance the selected SHA on the next host rebuild
   Reject unresolved substitutions. A Git pin alone cannot constrain mutable
   dependencies or guarantee image availability.
 
-## Erebonia pilot
+## Adding a workload
 
-**Before the first activation**, review the [pilot directory](../../kubernetes/clusters/erebonia)
-at the published SHA. The same generation creates the restricted
-`flux-pilot` namespace, ingress and egress default-deny policy, scoped
-permissions and Git root. Reconciliation can start as soon as the
-dependencies are ready. Check for collisions on Erebonia before switching.
-Both commands must succeed and print nothing. Investigate any existing
-objects before proceeding.
+1. Add a Kustomize package under `kubernetes/clusters/erebonia/<name>`.
+   Pin its images and charts and review [workload ownership](cluster-ownership.md#workload-review).
+2. Add the namespace boundary and narrowly scoped publisher grants to the
+   infrastructure inventory. Add a child Kustomization with that account,
+   the pinned `nixos` source and the exact workload path. Depend on
+   `infrastructure` or an existing chain that already does. Declare health,
+   deletion and pruning behavior explicitly. Include both in the parent
+   kustomization. Update the privileged inventory checks when adding grants.
+3. Review and merge. Select the reviewed commit through the normal NixOS
+   generation. No component-specific Nix change or k3s AddOn is needed.
+   Verify the child's inventory, scoped permissions, health and image IDs.
 
-```sh
-k3s kubectl get namespace flux-pilot --ignore-not-found -o name
-k3s kubectl -n flux-system get serviceaccount/nixos secret/nixos-git-ca \
-  gitrepository/nixos kustomization/nixos --ignore-not-found -o name
+## Transfer the existing Erebonia cluster
+
+Use this only after the three legacy workload handoffs. A new cluster skips
+the retirement command. Keep independent admin access and a current backup.
+Deploy the ownership change alone, with the same workload pins and credentials.
+No CI drain or VM replacement is planned for this change.
+
+From the reviewed checkout on the operator workstation, before activating the
+new generation, run the retirement command.
+
+```bash
+./scripts/retire-flux-bootstrap.sh erebonia.internal
 ```
 
-With operator approval, run this temporary probe from the reviewed clean
-checkout on Erebonia after the publication checks above. It asks the actual
-source controller to fetch the selected commit. No Kustomization consumes
-the probe. Use a fresh name and clean up only objects created by this run.
+The command stops publication of the old pilot bundle, checks that only
+`Deployment/flux-pilot/git-pilot` is marked for pruning and deletes its
+Kustomization while the delete grant is still live. It retires the pilot
+account and grants, orphans the other AddOns and removes the old writer
+links. It removes the isolated pilot namespace only if no other consumers
+remain. Inspect any reported leftovers before removing their isolation.
+The shared GitRepository, CA, CI inputs and active workloads remain live.
 
-```sh
-(
-  set -eu
-  probe="git-probe-$$"
-  pilot_kubectl() { k3s kubectl -n flux-system "$@"; }
-  pilot_kubectl create secret generic "$probe" --from-file=ca.crt=lib/common/data/pki/root_ca.crt
-  trap 'pilot_kubectl delete secret "$probe"' EXIT
-  pilot_kubectl create -f - <<EOF
-apiVersion: source.toolkit.fluxcd.io/v1
-kind: GitRepository
-metadata:
-  name: $probe
-spec:
-  interval: 1m
-  url: https://forgejo.internal/mutantmell-net/dotfiles.git
-  ref:
-    commit: ${rev:?run the publication checks first}
-  secretRef:
-    name: $probe
-EOF
-  trap 'pilot_kubectl delete gitrepository "$probe" && pilot_kubectl delete secret "$probe"' EXIT
-  pilot_kubectl wait --for=condition=Ready "gitrepository/$probe" --timeout=3m
-  pilot_kubectl get "gitrepository/$probe" -o json | jq -e --arg rev "$rev" \
-    '.status.artifact.revision | endswith($rev)'
-)
+On Erebonia, select the reviewed revision in the usual wrapper flake and run
+`nixos-rebuild switch`. If interrupted before the switch, repair and repeat
+the retirement command. Once switched, roll forward. Re-activating an older
+generation could restore competing writers.
+
+```bash
+k3s kubectl -n flux-system get gitrepository,kustomization
+k3s kubectl -n kube-system get addon | grep flux
+k3s kubectl -n kubevirt get role/flux-kubevirt-health --show-labels
+k3s kubectl -n flux-platform get helmrelease
+k3s kubectl get clusterpolicies
+k3s kubectl get vmi -A
 ```
 
-Verify the runtime image from the same checkout. The pilot uses the
-Linux amd64 manifest of `registry.k8s.io/pause` 3.10.1. This is a public
-registry dependency. Confirm the operator accepts its provenance and
-availability for each retained generation. A digest alone checks identity.
-Use HTTPS to check fresh bytes independently of the runtime cache.
-Check the node runtime and approved image policy separately. A successful
-CRI pull may reuse cached bytes. Never evict shared sandbox images on a
-live node.
-
-```sh
-image=$(awk '$1 == "image:" {print $2}' kubernetes/clusters/erebonia/pilot.yaml)
-(
-  set -eu
-  tmp=$(mktemp -d)
-  trap 'rm -rf "$tmp"' EXIT
-  cd "$tmp"
-  fetch_pilot_object() {
-    curl -qfsSL --proto '=https' "https://registry.k8s.io/v2/pause/$1/$2" -o "$1"
-    echo "${2#sha256:}  $1" | sha256sum -c -
-  }
-  fetch_pilot_object manifests "${image##*@}"
-  jq -er '.config.digest, .layers[].digest' manifests >digests
-  while read -r digest; do fetch_pilot_object blobs "$digest"; done <digests
-)
-k3s crictl pull "$image"
-```
-
-**Activate only after operator approval and successful checks.** Switch
-to the exact reviewed generation. Verify the source and root as described
-below. Check the restricted namespace label, network policy, grants and
-workload after reconciliation. The root inventory should contain only
-`flux-pilot_git-pilot_apps_Deployment`. Compare the running image ID with
-the reviewed digest. Investigate unexpected resources or grants before
-continuing.
-
-```sh
-k3s kubectl get namespace flux-pilot --show-labels
-k3s kubectl -n flux-pilot get networkpolicy/default-deny -o yaml
-k3s kubectl -n flux-pilot get all,secret,serviceaccount,rolebinding,pvc
-k3s kubectl -n flux-pilot rollout status deployment/git-pilot --timeout=3m
-k3s kubectl -n flux-pilot get pods -l app=git-pilot \
-  -o 'custom-columns=NAME:.metadata.name,IMAGE:.status.containerStatuses[0].imageID'
-```
-
-Keep the first enabled generation for a rollback rehearsal from another
-enabled generation. Returning to a generation that predates Git
-requires the root retirement procedure below. Existing add-ons retain their owners.
+Expect both sources and all children Ready at the selected commit,
+including `infrastructure` and `ci-workloads`. The old `nixos`
+Kustomization is gone. The KubeVirt health role carries
+`kustomize.toolkit.fluxcd.io/name=infrastructure`. Compare running VMI
+UIDs with their pre-switch values. Verify a normal pipeline and recheck at
+the next planned boot. Among Flux AddOns only the Operator, source,
+infrastructure and CI inputs should remain.
 
 ## Reconciliation and recovery
 
@@ -214,7 +168,7 @@ manual reconcile or service restart. Use the following commands to inspect the e
 systemctl status k3s
 k3s kubectl -n flux-system get fluxinstance,gitrepository,kustomization
 k3s kubectl -n flux-system get gitrepository/nixos -o yaml
-k3s kubectl -n flux-system get kustomization/nixos -o yaml
+k3s kubectl -n flux-system get kustomization/infrastructure -o yaml
 ```
 
 Compare the selected SHA with `spec.ref.commit`, `status.artifact.revision`
@@ -237,35 +191,23 @@ Treat disabling Git delivery or returning to a generation that predates it
 as an ownership handoff. Removing the manifest does not remove the live
 resources. Deleting a pruning Kustomization can delete its workloads.
 
-1. While still on the enabled generation, suspend the pilot Kustomization.
-   Suspend the source only if all its consumers are being retired. Record
-   the inventory, running image IDs and resource UIDs. Agree on the next
-   owner of each workload and preserve its data.
-2. To retain workloads, set [`spec.deletionPolicy: Orphan`](https://fluxcd.io/flux/components/kustomize/kustomizations/#deletion-policy)
-   on the pilot Kustomization **before changing the AddOn inventory**.
-   Verify both suspension and orphaning on the live root. Keep the
-   `flux-pilot` namespace and isolation policy in place while it has users.
-3. If other consumers use the source, keep Git enabled and deliver
-   `config.services.flux.git.source` alone under the same `flux-root` AddOn.
-   Verify that the shared GitRepository and CA Secret remain available.
-   Otherwise switch to the generation without the root. Check for a stale
-   `/var/lib/rancher/k3s/server/manifests/flux-root.yaml` link and remove it
-   only after confirming that NixOS no longer supplies it.
-   Disabling Git also stops supplying `flux-pilot.yaml`. Transfer the namespace
-   and NetworkPolicy to their next owner first if workloads remain. Check that
-   link separately for stale inputs. Never delete a namespace to retire a root.
-4. Verify k3s no longer reapplies the pilot root. If it still exists, recheck
-   suspension and the intended deletion policy before removing it. Confirm
-   retained workload UIDs and health before handing over reconciliation.
-   Remove unused scoped RBAC, GitRepository and CA Secret only after checking
-   for remaining consumers. Recheck ownership after reboot.
+1. Review the inventory, consumers, running identities and data. Suspend
+   the specific child. Keep shared sources and parent roots available.
+2. For retained objects, set and verify `spec.deletionPolicy: Orphan` before
+   removing a root. For intentional pruning, confirm the exact inventory
+   and keep the delete grant until finalization completes.
+3. Remove the desired child from its Git parent. After observing the parent
+   at that revision, remove the surviving child explicitly when parent
+   pruning is disabled. Check workload disposition and clean up unused
+   permissions separately. Keep isolation until the last consumer is gone.
 
 ## Disposable Git proof
 
 Run `nix build -L --no-link .#flux-generation` on x86_64 Linux with KVM.
 The [VM](../../tests/modules/flux-generation.nix) boots a GRUB disk and
 uses the [shared bootstrap archives](../../lib/common/cluster/flux-images.nix).
-It serves A, B and a deliberately broken commit over anonymous HTTPS. Their manifests
+It enrolls a restricted test workload from Git without any additional
+k3s AddOn. It serves A, B and a deliberately broken commit over anonymous HTTPS. Their manifests
 contain build-derived image digests, so the VM substitutes the fixture SHAs
 and a disposable public certificate at activation. The TLS private key
 stays in the VM. The [evaluation check](../../tests/lib/flux-bootstrap-guards.nix)

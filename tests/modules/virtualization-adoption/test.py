@@ -48,10 +48,13 @@ def worker_handoff() -> None:
         image=$(yq '.spec.volumes[0].containerDisk.image' /etc/guest.yaml)
         rev=$(flux get gitrepository/nixos -o jsonpath='{.spec.ref.commit}')
         flux create configmap "ci-$rev" --from-literal=ciWorker="$image"
+        flux create configmap ci-selection --from-literal=ciSource="ci-$rev"
+        flux get gitrepository/nixos -o json |
+          jq --arg name "ci-$rev" '{apiVersion,kind,metadata:{name:$name},spec}' | flux create -f -
         k create namespace "$ns"
         k -n "$ns" create secret generic "$vm-cloud-init" --from-literal=userdata='#cloud-config'
         touch "$path/flux-woodpecker-worker-root.yaml.skip"
-        sed "s/ci-REVISION/ci-$rev/g" kubernetes/bootstrap/erebonia/woodpecker-worker-root.yaml |
+        sed 's/${ciSource}/ci-'"$rev"'/g' kubernetes/infrastructure/erebonia/ci/woodpecker-worker-root.yaml |
           yq '(select(.kind=="Kustomization") | .spec.sourceRef.name) = "nixos" |
               (select(.kind=="Kustomization") | .spec.dependsOn) = [{"name":"kubevirt"}]' \
           >"$path/flux-woodpecker-worker-root.yaml"
@@ -66,6 +69,18 @@ def worker_handoff() -> None:
         uid=$(k -n "$ns" get "vmi/$vm" -o jsonpath='{.metadata.uid}')
         source scripts/lib/migrate-ci.sh
         adopt_worker "$image"
+        test "$uid" = "$(k -n "$ns" get "vmi/$vm" -o jsonpath='{.metadata.uid}')"
+        # Transfer the infrastructure using a normal NixOS switch. Check
+        # both publisher grants and the same VMI before testing replacement.
+        bash scripts/lib/retire-flux-bootstrap.sh
+        nix-env -p /nix/var/nix/profiles/system --set "$(cat /tmp/infra-system)"
+        /nix/var/nix/profiles/system/bin/switch-to-configuration switch
+        flux wait --for=create kustomization/ci-workloads --timeout=3m
+        flux wait --for=condition=Ready kustomization/infrastructure kustomization/ci-workloads --timeout=5m
+        flux get kustomization/woodpecker-worker -o json |
+          jq -e '.metadata.labels["kustomize.toolkit.fluxcd.io/name"] == "ci-workloads"'
+        k -n kubevirt get role/flux-kubevirt-health -o json |
+          jq -e '.metadata.labels["kustomize.toolkit.fluxcd.io/name"] == "infrastructure"'
         test "$uid" = "$(k -n "$ns" get "vmi/$vm" -o jsonpath='{.metadata.uid}')"
         k -n "$ns" delete "vmi/$vm" --timeout=120s
         k -n "$ns" wait --for=create "vmi/$vm" --timeout=180s
@@ -98,6 +113,8 @@ try:
         machine.wait_for_unit("k3s.service")
         run("test -c /dev/kvm")
         run("cp -rL /etc/handoff/* .")
+        if worker_only:
+            run("readlink -e /run/current-system/specialisation/infrastructure >/tmp/infra-system")
         wait("flux wait --for=condition=Ready gitrepository/nixos --timeout=10s")
         wait("ks rollout status daemonset/multus --timeout=10s")
         wait("k -n kubevirt get kubevirts.kubevirt.io/kubevirt")
@@ -156,7 +173,7 @@ try:
                     sa=system:serviceaccount:flux-system:publish-kubevirt
                     k -n kubevirt create role flux-kubevirt-health --verb=list --resource=replicasets.apps,pods
                     k -n kubevirt create rolebinding flux-kubevirt-health --role=flux-kubevirt-health --serviceaccount=flux-system:publish-kubevirt
-                    yq 'select(.kind == "Role" or .kind == "RoleBinding")' kubernetes/bootstrap/erebonia/compute-roots.yaml |
+                    yq 'select(.kind == "Role" or .kind == "RoleBinding")' kubernetes/infrastructure/erebonia/compute-roots.yaml |
                       k apply --server-side --force-conflicts -f -
                     for resource in replicasets.apps pods; do
                       k --as="$sa" -n kubevirt get "$resource" -o name
@@ -184,6 +201,16 @@ try:
             platform()
             owners()
             if worker_only:
+                wait("flux wait --for=condition=Ready kustomization/infrastructure kustomization/ci-workloads kustomization/woodpecker-worker --timeout=10s")
+                run("""
+                    for name in flux-platform flux-virtualization flux-network-roots flux-compute-roots flux-woodpecker-worker-root; do
+                        test ! -L "/var/lib/rancher/k3s/server/manifests/$name.yaml"
+                        test -z "$(ks get addon/$name --ignore-not-found -o name)"
+                    done
+                    sa=system:serviceaccount:flux-system:publish-kubevirt
+                    k --as="$sa" -n kubevirt get pods -o name
+                    test "$(k --as="$sa" auth can-i list pods -n default || true)" = no
+                """)
                 wait("k -n woodpecker-ci-workers wait --for=condition=Ready vmi/woodpecker-ci-worker --timeout=10s")
             guest()
 except Exception:

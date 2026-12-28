@@ -1,5 +1,9 @@
 # Hand Erebonia CI to Flux
 
+> This one-time procedure targets the former k3s AddOn layout. For the
+> [infrastructure transfer](design/fleet-delivery.md#transfer-the-existing-erebonia-cluster)
+> or a new cluster, skip these migration commands.
+
 Use one maintenance window for both Woodpecker backends. These steps are
 for the existing installation. A fresh host uses the regular bootstrap.
 

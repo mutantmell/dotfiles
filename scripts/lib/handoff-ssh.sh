@@ -13,11 +13,11 @@ ci)
   inputs=(docs/operations/retire-kyverno.yaml scripts/check-woodpecker-admission.sh)
   ;;
 cert-manager)
-  inputs=(docs/operations/retire-cert-manager.yaml kubernetes/bootstrap/erebonia/{platform,roots}.yaml
+  inputs=(docs/operations/retire-cert-manager.yaml kubernetes/infrastructure/erebonia/{platform,roots}.yaml
     kubernetes/bases/cert-manager/release.yaml kubernetes/clusters/erebonia/issuers/step-ca.yaml)
   ;;
 virtualization)
-  inputs=(docs/operations/retire-multus.yaml kubernetes/bootstrap/erebonia/{platform,virtualization,network-roots,compute-roots}.yaml
+  inputs=(docs/operations/retire-multus.yaml kubernetes/infrastructure/erebonia/{platform,virtualization,network-roots,compute-roots}.yaml
     kubernetes/clusters/erebonia/multus/release.yaml scripts/lib/{kubevirt-current,device-allocatable}.jq
     kubernetes/bases/kubevirt-operator/{images,kubevirt-operator,kustomization}.yaml
     kubernetes/clusters/erebonia/{kubevirt-operator,kubevirt}/kustomization.yaml kubernetes/clusters/erebonia/kubevirt/kubevirt.yaml)

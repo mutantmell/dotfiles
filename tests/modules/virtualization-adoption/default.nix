@@ -7,7 +7,7 @@
   legacy = builtins.fromJSON (builtins.readFile ./legacy.json);
   images = import ./images.nix {inherit pkgs networkOnly;};
   tree = ../../../kubernetes;
-  bootstrap = tree + "/bootstrap/erebonia";
+  bootstrap = tree + "/infrastructure/erebonia";
   chart = import ./multus-chart.nix {inherit pkgs;};
   chartRepo = pkgs.runCommand "multus-helm-repository" {nativeBuildInputs = [pkgs.kubernetes-helm];} ''
     mkdir -p "$out"
@@ -22,8 +22,6 @@
     git config user.email test@example.org
     cp -r ${tree} kubernetes
     chmod -R u+w kubernetes
-    # The unrelated pilot uses k3s' bundled pause image without Internet access.
-    yq -i '.spec.template.spec.containers[0].image = "docker.io/rancher/mirrored-pause@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4"' kubernetes/clusters/erebonia/pilot.yaml
     # Mirror Rancher on the same isolated HTTPS endpoint as the fixture Git server.
     yq -i '.spec.url = "https://10.42.0.1/charts" | .spec.certSecretRef.name = "nixos-git-ca"' kubernetes/clusters/erebonia/multus-chart/repository.yaml
     # Use a smaller guest in the same Flux VM declaration for the worker transfer.
@@ -31,6 +29,12 @@
       .spec.template.spec.domain.resources.requests.memory = "256Mi" |
       .spec.template.spec.volumes[1].emptyDisk.capacity = "256Mi"' \
       kubernetes/clusters/erebonia/woodpecker-worker/worker.yaml
+    # This guest uses the real infrastructure entry point, limited to
+    # networking, KubeVirt and the worker. CI admission runs separately.
+    infra=kubernetes/infrastructure/erebonia
+    yq -i '.resources = ["platform.yaml", "virtualization.yaml", "network-roots.yaml", "compute-roots.yaml", "ci-workloads.yaml", "publisher-bindings.yaml"]' "$infra/kustomization.yaml"
+    yq -i '.resources = ["woodpecker-worker-root.yaml"] | del(.patches)' "$infra/ci/kustomization.yaml"
+    yq -i '(select(.kind=="Kustomization") | .spec.dependsOn) = [{"name":"ci-workloads"},{"name":"kubevirt"}]' "$infra/ci/woodpecker-worker-root.yaml"
     git add kubernetes
     git commit -m fixture
     mkdir "$out"
@@ -47,18 +51,23 @@ in
       else "virtualization-adoption";
     nodes.machine = {config, ...}: let
       adopted = config.virtualizationAdopted;
-      template = import ../../../hosts/erebonia/k3s/flux-root.nix {
-        inherit pkgs;
-        inherit (config.services.flux.git) source;
-      };
+      infrastructure = config.infrastructureAdopted;
+      template = config.services.flux.git.source;
     in {
       imports = [../../lib/test-minimal-base.nix ../../../hosts/erebonia/k3s/flux.nix];
+      options.infrastructureAdopted = lib.mkEnableOption "Git infrastructure";
       options.virtualizationAdopted = lib.mkEnableOption "native virtualization roots";
       config = lib.mkMerge [
         (import ../flux-git-server.nix {inherit pkgs remote chartRepo template;})
         {
           _module.args.self = {};
           specialisation.adopt.configuration.virtualizationAdopted = true;
+          specialisation.infrastructure = lib.mkIf workerOnly {
+            configuration = {
+              virtualizationAdopted = true;
+              infrastructureAdopted = true;
+            };
+          };
           virtualisation = {
             memorySize = 5504;
             cores = 4;
@@ -88,11 +97,12 @@ in
               });
             manifests =
               {
+                flux-infrastructure.enable = infrastructure;
                 flux-root.source = lib.mkForce "/run/proof/root.json";
-                flux-platform.source = bootstrap + "/platform.yaml";
-                flux-virtualization = lib.mkIf adopted {source = bootstrap + "/virtualization.yaml";};
-                flux-network-roots = lib.mkIf adopted {source = bootstrap + "/network-roots.yaml";};
-                flux-compute-roots = lib.mkIf adopted {source = bootstrap + "/compute-roots.yaml";};
+                flux-platform = lib.mkIf (!infrastructure) {source = bootstrap + "/platform.yaml";};
+                flux-virtualization = lib.mkIf (adopted && !infrastructure) {source = bootstrap + "/virtualization.yaml";};
+                flux-network-roots = lib.mkIf (adopted && !infrastructure) {source = bootstrap + "/network-roots.yaml";};
+                flux-compute-roots = lib.mkIf (adopted && !infrastructure) {source = bootstrap + "/compute-roots.yaml";};
                 kubevirt-operator = lib.mkIf (!adopted) {source = tree + "/bases/kubevirt-operator/kubevirt-operator.yaml";};
               }
               // lib.mapAttrs (_: content: lib.mkIf (!adopted) {inherit content;}) (removeAttrs legacy ["multus"]);

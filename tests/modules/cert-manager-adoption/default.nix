@@ -16,7 +16,7 @@
     inherit (chart) hash;
   };
   registry = import ./registry.nix {inherit pkgs package;};
-  bootstrap = ../../../kubernetes/bootstrap/erebonia;
+  bootstrap = ../../../kubernetes/infrastructure/erebonia;
 in
   pkgs.testers.runNixOSTest {
     name =
@@ -33,7 +33,7 @@ in
         if adopting
         then phase
         else "stage";
-      template = import ../../../hosts/erebonia/k3s/flux-root.nix {
+      template = import ../flux-pilot/legacy.nix {
         inherit pkgs;
         inherit (config.services.flux.git) source;
       };
@@ -86,6 +86,8 @@ in
               };
             });
           manifests = {
+            flux-infrastructure.enable = false;
+            flux-pilot.source = ../flux-pilot/pilot.yaml;
             flux-root.source = lib.mkForce "/run/root-${selection}.json";
             stepca-clusterissuer = lib.mkIf legacy {source = "/var/lib/proof/legacy-issuer.yaml";};
             flux-platform = lib.mkIf (phase == "stage" || adopting) {source = bootstrap + "/platform.yaml";};
@@ -136,6 +138,7 @@ in
           script = ''
             (
               export PATH=${lib.makeBinPath [pkgs.gitMinimal pkgs.step-cli pkgs.openssl pkgs.yq-go pkgs.jq]}:$PATH
+              export pilot=${../flux-pilot/workload}
               export tree=${../../../kubernetes} registry=${registry} template=${template}
               ${pkgs.bash}/bin/bash ${./fixture.sh}
             )

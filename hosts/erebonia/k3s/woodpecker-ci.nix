@@ -18,7 +18,6 @@
     inherit (config.services.flux) git;
   };
 in {
-  services.k3s.manifests = delivery.manifests;
   # k3s imports these Woodpecker platform image archives from the Nix store
   # before the agent starts. The manifests use the same image names, so
   # steady-state CI does not depend on registry pull credentials for these

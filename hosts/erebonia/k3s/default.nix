@@ -78,12 +78,6 @@ in {
   # clusterInit (that flips to embedded etcd / HA — deferred, see the plan's
   # "Deferred — multi-node & HA").
   services.k3s = {
-    # Deliver native platform permissions outside the Flux inventories.
-    manifests.flux-platform.source = ../../../kubernetes/bootstrap/erebonia/platform.yaml;
-    manifests.flux-platform-roots.source = ../../../kubernetes/bootstrap/erebonia/roots.yaml;
-    manifests.flux-virtualization.source = ../../../kubernetes/bootstrap/erebonia/virtualization.yaml;
-    manifests.flux-network-roots.source = ../../../kubernetes/bootstrap/erebonia/network-roots.yaml;
-    manifests.flux-compute-roots.source = ../../../kubernetes/bootstrap/erebonia/compute-roots.yaml;
     enable = true;
     role = "server";
     package = pkgs.mmell.k3s;

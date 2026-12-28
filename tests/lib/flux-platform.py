@@ -12,7 +12,7 @@ nix_files = sorted(path.relative_to(tree) for path in tree.rglob("*.nix"))
 assert not nix_files, f"Move Nix code out of kubernetes/: {nix_files}"
 revision = sys.argv[5]
 path = tree / "clusters/erebonia"
-bootstrap = tree / "bootstrap/erebonia"
+bootstrap = tree / "infrastructure/erebonia"
 boundary = list(yaml.safe_load_all((bootstrap / "platform.yaml").read_text()))
 roots = list(yaml.safe_load_all((bootstrap / "roots.yaml").read_text()))
 
@@ -20,7 +20,7 @@ roots = list(yaml.safe_load_all((bootstrap / "roots.yaml").read_text()))
 # Check the actual flux-root AddOn, including its host-selected source.
 bundle = yaml.safe_load(git_root.read_text())
 assert bundle["apiVersion"] == "v1" and bundle["kind"] == "List"
-trust, source, *pilot = bundle["items"]
+trust, source = bundle["items"]
 assert trust["kind"] == "Secret" and trust["metadata"] == {"namespace": "flux-system", "name": "nixos-git-ca"}
 assert trust["stringData"] == {"ca.crt": root_ca.read_text()} and "data" not in trust
 identity = {"namespace": "flux-system", "name": "nixos"}
@@ -31,35 +31,6 @@ assert source["spec"] == {
     "ref": {"commit": revision},
     "secretRef": {"name": trust["metadata"]["name"]},
 }
-assert pilot == list(yaml.safe_load_all((bootstrap / "pilot-root.yaml").read_text()))
-account, role, binding, root = pilot
-assert account["kind"] == "ServiceAccount" and account["metadata"] == identity
-assert role["kind"] == "Role" and role["metadata"] == {"name": "flux-nixos", "namespace": "flux-pilot"}
-assert role["rules"] == [
-    {"apiGroups": ["apps"], "resources": ["deployments"], "verbs": ["get", "list", "watch", "create", "patch", "update", "delete"]},
-    {"apiGroups": ["apps"], "resources": ["replicasets"], "verbs": ["get", "list", "watch"]},
-    {"apiGroups": [""], "resources": ["pods"], "verbs": ["get", "list", "watch"]},
-]
-assert binding["kind"] == "RoleBinding" and binding["metadata"] == role["metadata"]
-assert binding["subjects"] == [{"kind": "ServiceAccount", **identity}]
-assert binding["roleRef"] == {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "flux-nixos"}
-assert root["kind"] == "Kustomization" and root["metadata"] == identity
-assert root["spec"] == {
-    "sourceRef": {"kind": "GitRepository", "name": "nixos"},
-    "serviceAccountName": "nixos",
-    "path": "./kubernetes/clusters/erebonia",
-    "targetNamespace": "flux-pilot",
-    "prune": True,
-    "wait": True,
-    "interval": "1m",
-}
-namespace, policy = yaml.safe_load_all((bootstrap / "pilot.yaml").read_text())
-assert namespace["kind"] == "Namespace" and namespace["metadata"]["name"] == "flux-pilot"
-assert namespace["metadata"]["labels"]["pod-security.kubernetes.io/enforce"] == "restricted"
-assert policy["kind"] == "NetworkPolicy" and policy["metadata"] == {"name": "default-deny", "namespace": "flux-pilot"}
-assert policy["spec"] == {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]}
-
-
 def find(kind, name):
     obj, = [item for item in boundary if item["kind"] == kind and item["metadata"]["name"] == name]
     return obj
@@ -136,18 +107,7 @@ for name in ("publish-platform", "isolate-platform"):
     assert find("ValidatingAdmissionPolicy", name)["spec"]["failurePolicy"] == "Fail"
     assert find("ValidatingAdmissionPolicyBinding", name)["spec"] == {"policyName": name, "validationActions": ["Deny"]}
 
-assert yaml.safe_load((path / "kustomization.yaml").read_text()) == {
-    "apiVersion": "kustomize.config.k8s.io/v1beta1",
-    "kind": "Kustomization",
-    "resources": ["pilot.yaml"],
-}
-deployment = yaml.safe_load((path / "pilot.yaml").read_text())
-assert deployment["kind"] == "Deployment" and deployment["metadata"]["name"] == "git-pilot"
-pod = deployment["spec"]["template"]["spec"]
-assert not pod["automountServiceAccountToken"]
-assert not pod.get("initContainers") and not pod.get("volumes")
-container, = pod["containers"]
-assert re.fullmatch(r"registry[.]k8s[.]io/pause@sha256:[0-9a-f]{64}", container["image"])
+assert not (path / "pilot.yaml").exists()
 
 issuer, = render("issuers")
 assert issuer["kind"] == "ClusterIssuer" and issuer["metadata"]["name"] == "step-ca"
@@ -160,7 +120,6 @@ assert base64.b64decode(acme["caBundle"], validate=True) == (
     + intermediate.read_bytes())
 assert acme["solvers"] == [{"http01": {"ingress": {"ingressClassName": "traefik"}}}]
 
-# This path is deliberately absent from the pilot inventory.
 objects = render("cert-manager")
 chart, = [obj for obj in objects if obj["kind"] == "OCIRepository"]
 release, = [obj for obj in objects if obj["kind"] == "HelmRelease"]

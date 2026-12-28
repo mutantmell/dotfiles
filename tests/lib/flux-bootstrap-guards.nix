@@ -53,14 +53,6 @@
   rev = builtins.hashString "sha1" "git-test";
   clean = git {inherit rev;};
   bootstrap = ../../kubernetes/bootstrap/erebonia;
-  adoption = {
-    flux-platform.source = bootstrap + "/platform.yaml";
-    flux-platform-roots.source = bootstrap + "/roots.yaml";
-  };
-  adopted = withK3s {manifests = adoption;} {inherit rev;};
-  missingBoundary = withK3s {
-    manifests = lib.mkForce {inherit (adoption) flux-platform-roots;};
-  } {inherit rev;};
   bare = evaluate ../../modules/flux {};
   enabled = evaluate bootstrapModule;
   server = enabled {enable = true;};
@@ -70,18 +62,12 @@
     systemPolicy = "system-policy.json";
   };
 in
-  assert clean.valid && adopted.valid;
-  assert clean.manifests.flux-pilot.source == bootstrap + "/pilot.yaml";
-  assert clean.manifests.flux-pilot.target == "flux-pilot.yaml";
+  assert clean.valid;
+  assert clean.manifests.flux-infrastructure.source == bootstrap + "/infrastructure.yaml";
   assert clean.manifests.flux-root.target == "flux-root.yaml";
-  assert missingBoundary.failures == ["Platform roots require the pinned Flux source and platform boundary."];
   # Check the real host inventory here instead of teaching the host about individual releases.
   assert builtins.attrNames erebonia.autoDeployCharts == ["flux-operator"];
-  assert lib.all (name: !(builtins.hasAttr name erebonia.manifests)) ["kyverno-builds-policies" "woodpecker-ci" "woodpecker-ci-worker-vm"];
-  assert !(erebonia.manifests ? stepca-clusterissuer);
-  assert !(erebonia.autoDeployCharts ? multus);
-  assert lib.all (name: !(builtins.hasAttr name erebonia.manifests)) ["dev-machines-namespace" "macvtap-cni" "cluster-vlan51-nad" "kubevirt-operator" "kubevirt-cr"];
-  assert lib.all (name: erebonia.manifests."flux-${name}".source == bootstrap + "/${name}.yaml") ["virtualization" "network-roots" "compute-roots"];
+  assert builtins.attrNames erebonia.manifests == ["flux-infrastructure" "flux-root" "oidc-admin-rbac" "runtimeclasses"];
   assert !(git {}).valid
   && !(git {rev = "main";}).valid
   && !(git {rev = "0000000000000000000000000000000000000000";}).valid
@@ -116,6 +102,7 @@ in
       cp -r ${../../scripts} workstation/scripts
       cp ${../../docs/operations/retire-cert-manager.yaml} workstation/docs/operations/retire-cert-manager.yaml
       cp ${../../docs/operations/retire-multus.yaml} workstation/docs/operations/retire-multus.yaml
+      python ${./flux-infrastructure.py} ${../../kubernetes}
       python ${./flux-ci.py} ${../../kubernetes} '${builtins.toJSON ciHosts}'
       python ${./flux-virtualization.py} ${../../kubernetes} ${../modules/virtualization-adoption} ${../../scripts/lib/kubevirt-current.jq} ${multusChart}
       bash ${./migrate-cert-manager.sh} "$PWD/workstation"

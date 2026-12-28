@@ -1,5 +1,9 @@
 # Hand Erebonia guest networking and KubeVirt to Flux
 
+> This one-time procedure targets the former k3s AddOn layout. For the
+> [infrastructure transfer](design/fleet-delivery.md#transfer-the-existing-erebonia-cluster)
+> or a new cluster, skip these migration commands.
+
 Plan for a dev-machine and CI interruption. Save scratch data outside the VM,
 drain the VM worker, and use Edith with an independent console and a verified
 off-host restore point. Confirm the operator can recover the node and Git

@@ -8,7 +8,7 @@ from pathlib import Path
 import yaml
 
 tree, fixture, current, archive = map(Path, sys.argv[1:])
-bootstrap = tree / "bootstrap/erebonia"
+bootstrap = tree / "infrastructure/erebonia"
 pins = json.loads((fixture / "images.json").read_text())
 legacy = json.loads((fixture / "legacy.json").read_text())
 

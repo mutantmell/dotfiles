@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - platform.yaml
+  - roots.yaml
+  - virtualization.yaml
+  - network-roots.yaml
+  - compute-roots.yaml
+  - ci.yaml
+  - kyverno-root.yaml
+  - ci-workloads.yaml
+  - publisher-bindings.yaml
+# Gate each dependency chain on completion of the grants and admission
+# policies in this inventory. The parent never waits on its children.
+patches:
+  - target:
+      group: kustomize.toolkit.fluxcd.io
+      kind: Kustomization
+      name: cert-manager|multus-chart|kyverno-chart|ci-workloads
+    patch: |-
+      - op: add
+        path: /spec/dependsOn
+        value: [{name: infrastructure}]

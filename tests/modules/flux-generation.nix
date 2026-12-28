@@ -11,6 +11,17 @@
     git config user.name Test
     git config user.email test@example.org
     mkdir -p kubernetes/clusters/erebonia
+    # Enrol the limited proof workload through Git alone. The host consumes
+    # the same trusted root and source-only bundle as production.
+    infra=kubernetes/infrastructure/erebonia
+    mkdir -p "$infra"
+    cp ${../../kubernetes/infrastructure/erebonia}/{platform,publisher-bindings}.yaml "$infra/"
+    cp ${./flux-pilot}/{pilot,pilot-root}.yaml "$infra/"
+    cat >"$infra/kustomization.yaml" <<'YAML'
+    apiVersion: kustomize.config.k8s.io/v1beta1
+    kind: Kustomization
+    resources: [platform.yaml, publisher-bindings.yaml, pilot.yaml, pilot-root.yaml]
+    YAML
     ${lib.concatMapStrings (v: ''
       ${
         if v == "wrong"
@@ -44,10 +55,7 @@ in
         else "b";
       # Bind the generated Git commit and the VM's ephemeral TLS certificate
       # without importing build outputs or embedding a server key in the store.
-      template = import ../../hosts/erebonia/k3s/flux-root.nix {
-        inherit pkgs;
-        inherit (config.services.flux.git) source;
-      };
+      template = config.services.flux.git.source;
       roots = "/run/proof-git/root-${version}.json";
     in {
       imports = [
@@ -166,5 +174,5 @@ in
         };
       };
     };
-    testScript = builtins.replaceStrings ["@platform@"] ["${../../kubernetes/bootstrap/erebonia/platform.yaml}"] (builtins.readFile ./flux-generation.py);
+    testScript = builtins.readFile ./flux-generation.py;
   }

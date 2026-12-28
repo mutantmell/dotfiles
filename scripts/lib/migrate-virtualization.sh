@@ -3,7 +3,7 @@
 set -euo pipefail
 export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 dir=/var/lib/rancher/k3s/server/manifests
-bootstrap=kubernetes/bootstrap/erebonia
+bootstrap=kubernetes/infrastructure/erebonia
 network=(dev-machines-namespace macvtap-cni cluster-vlan51-nad)
 compute=(kubevirt-operator kubevirt-cr)
 guard=docs/operations/retire-multus.yaml

@@ -1,5 +1,9 @@
 # Move cert-manager to Flux on Erebonia
 
+> This one-time procedure targets the former k3s AddOn layout. For the
+> [infrastructure transfer](design/fleet-delivery.md#transfer-the-existing-erebonia-cluster)
+> or a new cluster, skip these migration commands.
+
 Run the migration utility from the reviewed dotfiles checkout on the
 workstation. Both calls use the same checkout and connect over SSH as
 root. Keep SSH connected. The host can use its usual wrapper flake.

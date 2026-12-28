@@ -196,9 +196,27 @@ def restart() -> None:
 machine.start()
 try:
     ready()
-    # Match the restricted pilot's non-root workload UID on the hostPath volume.
-    machine.succeed("install -d -o 1000 /var/lib/proof")
-    machine.succeed(k + """apply -f - <<'YAML'
+    a = read("/etc/remotes/a/revision")
+    b = read("/etc/remotes/b/revision")
+    first = machine.succeed("readlink -f /run/current-system").strip()
+    second = first + "/specialisation/b"
+    with subtest("Cold bootstrap without Git and automatic recovery"):
+        machine.wait_for_unit("multi-user.target")
+        machine.fail("systemctl is-active nginx")
+        observed(a, False)
+        machine.fail(pilot + "get deploy/proof")
+        image_a = read("/etc/proof/a/ref")
+        image_b = read("/etc/proof/b/ref")
+        assert image_a != image_b
+        serve("a")
+        publish("a")
+        machine.wait_until_succeeds(
+            flux + "wait --for=condition=Ready kustomization/infrastructure --timeout=10s", timeout=limit
+        )
+        machine.fail(k + "-n kube-system get addon/flux-pilot")
+        # Match the restricted pilot's non-root workload UID on the hostPath volume.
+        machine.succeed("install -d -o 1000 /var/lib/proof")
+        machine.succeed(k + """apply -f - <<'YAML'
 apiVersion: v1
 kind: PersistentVolume
 metadata: {name: proof}
@@ -216,26 +234,10 @@ spec:
   accessModes: [ReadWriteOnce]
   resources: {requests: {storage: 1Mi}}
 YAML""")
-    a = read("/etc/remotes/a/revision")
-    b = read("/etc/remotes/b/revision")
-    first = machine.succeed("readlink -f /run/current-system").strip()
-    second = first + "/specialisation/b"
-    with subtest("Cold bootstrap without Git and automatic recovery"):
-        machine.wait_for_unit("multi-user.target")
-        machine.fail("systemctl is-active nginx")
-        observed(a, False)
-        machine.fail(pilot + "get deploy/proof")
-        image_a = read("/etc/proof/a/ref")
-        image_b = read("/etc/proof/b/ref")
-        assert image_a != image_b
-        serve("a")
-        publish("a")
         assert check(a, image_a) == ["a"]
         pulled("a")
         claim = uid()
     with subtest("Platform admission and separation from the workload publisher"):
-        machine.copy_from_host("@platform@", "/tmp/platform.yaml")
-        machine.succeed(k + "apply -f /tmp/platform.yaml")
         publisher = k + "--as=system:serviceaccount:flux-system:publish-platform "
         workload = k + "--as=system:serviceaccount:flux-system:nixos "
         machine.succeed(workload + "auth can-i patch deployments -n flux-pilot")
@@ -245,7 +247,11 @@ YAML""")
             for action in (
                 "patch gitrepositories.source.toolkit.fluxcd.io/nixos -n flux-system",
                 "create kustomizations.kustomize.toolkit.fluxcd.io -n flux-system",
-                "patch kustomizations.kustomize.toolkit.fluxcd.io/cert-manager -n flux-system",
+                "patch kustomizations.kustomize.toolkit.fluxcd.io/infrastructure -n flux-system",
+                "impersonate serviceaccounts/kustomize-controller -n flux-system",
+                "impersonate serviceaccounts/install-platform -n flux-platform",
+                "create clusterrolebindings.rbac.authorization.k8s.io",
+                "patch configmaps/ci-selection -n flux-system",
                 "patch validatingadmissionpolicies/publish-platform",
                 "create pods -n flux-platform",
                 "create serviceaccounts/install-platform --subresource=token -n flux-platform",

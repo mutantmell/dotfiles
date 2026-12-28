@@ -4,12 +4,12 @@
   images,
 }: let
   inherit (import ../../lib/common/cluster/local-images {inherit pkgs images;}) refs;
-  bootstrap = ../../kubernetes/bootstrap/erebonia;
+  bootstrap = ../../kubernetes/infrastructure/erebonia;
   render = name: filter: keys:
     pkgs.runCommand "woodpecker-${name}.json" {nativeBuildInputs = [pkgs.kustomize pkgs.yq-go];} ''
       kustomize build ${../../kubernetes/clusters/erebonia + "/${name}"} > resources.yaml
       yq eval-all -o=json '[select(${filter})] | {"apiVersion":"v1","kind":"List","items":.}' \
-        ${bootstrap}/woodpecker-agent-root.yaml resources.yaml > "$out"
+        ${bootstrap}/ci/woodpecker-agent-root.yaml resources.yaml > "$out"
       ${pkgs.lib.concatMapStrings (key: ''
           substituteInPlace "$out" --replace-fail '${"$"}{${key}}' "$(cat ${refs.${key}})"
         '')

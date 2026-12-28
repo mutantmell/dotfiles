@@ -70,7 +70,13 @@
     git config user.name Test
     git config user.email test@example.org
     cp -r ${tree} kubernetes
+    cp ${./flux-pilot/workload}/*.yaml kubernetes/clusters/erebonia/
     chmod -R u+w kubernetes
+    # This fixture supplies Kyverno and the Kubernetes agent. The worker
+    # with its KubeVirt dependency is exercised in virtualization-adoption.
+    infra=kubernetes/infrastructure/erebonia
+    yq -i '.resources = ["platform.yaml", "ci.yaml", "kyverno-root.yaml", "ci-workloads.yaml", "publisher-bindings.yaml"]' "$infra/kustomization.yaml"
+    yq -i '.resources = ["build-policies-root.yaml", "woodpecker-agent-root.yaml"]' "$infra/ci/kustomization.yaml"
     root=kubernetes/clusters/erebonia
     yq -i '.spec.template.spec.containers[0].image = "docker.io/rancher/mirrored-pause@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4"' "$root/pilot.yaml"
     # A local RPC server, Git origin and chart mirror keep the VM offline.
@@ -102,7 +108,7 @@ in
         helm repo index "$out"
       '';
       git = config.services.flux.git;
-      template = import ../../hosts/erebonia/k3s/flux-root.nix {
+      template = import ./flux-pilot/legacy.nix {
         inherit pkgs;
         inherit (git) source;
       };
@@ -118,10 +124,6 @@ in
         pkgs.writeShellScript "stage-${revision}" ''
           set -euo pipefail
           ${delivery.publish}
-          ${lib.concatStrings (lib.mapAttrsToList (name: obj: ''
-              ln -sfn ${obj.source} "$dir/${name}.yaml"
-            '')
-            delivery.manifests)}
         '';
     in {
       config = lib.mkMerge [
@@ -138,6 +140,17 @@ in
             "handoff/scripts".source = ../../scripts;
             "handoff/docs/operations/retire-kyverno.yaml".source = ../../docs/operations/retire-kyverno.yaml;
             "stage".source = stage "revision" images;
+            # Recreate #403's last direct roots only in the handoff VM.
+            "legacy-roots".source = pkgs.writeShellScript "legacy-roots" ''
+              set -eu
+              dir=/var/lib/rancher/k3s/server/manifests
+              infra=${tree}/infrastructure/erebonia
+              ln -s "$infra/ci.yaml" "$dir/flux-ci.yaml"
+              ln -s "$infra/kyverno-root.yaml" "$dir/flux-kyverno-root.yaml"
+              for file in "$infra"/ci/*-root.yaml; do
+                sed 's/${"$"}{ciSource}/ci-'"$(cat ${remote}/revision)"'/g' "$file" >"$dir/flux-$(basename "$file")"
+              done
+            '';
             "second".source = stage "second" nextImages;
           };
 
@@ -160,7 +173,9 @@ in
             ];
             autoDeployCharts.kyverno = legacy;
             manifests.flux-root.source = lib.mkForce "/run/proof/root.json";
-            manifests.flux-platform.source = tree + "/bootstrap/erebonia/platform.yaml";
+            manifests.flux-infrastructure.enable = false;
+            manifests.flux-pilot.source = ./flux-pilot/pilot.yaml;
+            manifests.flux-platform.source = tree + "/infrastructure/erebonia/platform.yaml";
             manifests.woodpecker-ci.source = fixture.builds;
             manifests.woodpecker-ci-worker-vm.content = [
               {
@@ -198,7 +213,7 @@ in
           machine.wait_until_succeeds(check, timeout=120)
           migrate = "cd /etc/handoff && bash scripts/lib/migrate-ci.sh "
           machine.succeed(migrate + "--prepare")
-          machine.succeed("bash /etc/stage")
+          machine.succeed("bash /etc/stage", "bash /etc/legacy-roots")
           machine.wait_until_succeeds(k + "-n flux-system wait --for=condition=Ready kustomization/kyverno-chart --timeout=10s", timeout=300)
           machine.succeed("rm -f /var/lib/rancher/k3s/server/manifests/kyverno.yaml")
           machine.succeed(migrate + "--agent")
@@ -207,6 +222,45 @@ in
           machine.fail(k + "get validatingadmissionpolicy/hold-kyverno")
           machine.fail(k + "get validatingadmissionpolicy/drain-woodpecker")
           machine.fail(k + "-n kube-system get helmcharts.helm.cattle.io/kyverno")
+          flux = k + "-n flux-system "
+          with subtest("Retire the live pilot, adopt CI publishers and preserve running resources"):
+              machine.wait_until_succeeds(flux + "wait --for=condition=Ready kustomization/nixos --timeout=10s")
+              def identities():
+                  return [
+                      machine.succeed(k + cmd + " -o jsonpath='{.metadata.uid}'")
+                      for cmd in [
+                          "-n flux-system get secret/nixos-git-ca",
+                          "-n flux-system get gitrepository/nixos",
+                          "-n flux-system get kustomization/woodpecker-agent",
+                          "-n flux-system get role/publish-woodpecker-agent",
+                          "-n flux-platform get helmrelease/kyverno",
+                          "-n woodpecker-system get deployment/woodpecker-agent",
+                          "get clusterpolicy/require-runsc-in-builds",
+                      ]
+                  ] + [machine.succeed(k + "-n woodpecker-system get pods -o jsonpath='{.items[*].metadata.uid}'")]
+              before = identities()
+              machine.succeed("bash /etc/handoff/scripts/lib/retire-flux-bootstrap.sh")
+              machine.fail(k + "get namespace/flux-pilot")
+              machine.fail(flux + "get serviceaccount/nixos")
+              machine.fail(flux + "get kustomization/nixos")
+              machine.succeed(check)
+              machine.succeed("""
+                  cd /var/lib/rancher/k3s/server/manifests
+                  jq '.items = .items[0:2]' /run/proof/root.json > /run/proof/source.json
+                  ln -s /run/proof/source.json flux-root.yaml
+                  ln -s ${tree}/bootstrap/erebonia/infrastructure.yaml flux-infrastructure.yaml
+              """)
+              for name in ["infrastructure", "ci-workloads", "kyverno", "build-policies", "woodpecker-agent"]:
+                  machine.wait_until_succeeds(flux + "wait --for=condition=Ready kustomization/" + name + " --timeout=10s", timeout=180)
+              machine.succeed(flux + "get kustomization/woodpecker-agent -o json | jq -e '.metadata.labels[\"kustomize.toolkit.fluxcd.io/name\"] == \"ci-workloads\"'")
+              machine.fail(k + "-n kube-system get addon/flux-woodpecker-agent-root")
+              assert before == identities()
+              machine.succeed(check)
+              attack = k + "-n woodpecker-builds --as=system:serviceaccount:flux-system:publish-woodpecker-agent patch rolebinding/woodpecker-agent --dry-run=server --type=merge -p "
+              result = machine.fail(attack + shlex.quote(json.dumps({"subjects": [
+                  {"kind": "ServiceAccount", "namespace": "flux-system", "name": "publish-woodpecker-agent"}
+              ]})) + " 2>&1")
+              assert "scope-publisher-bindings" in result, result
           machine.succeed("touch /tmp/release-workflow")
           machine.wait_until_succeeds(builds + "get pod wp-prepare -o jsonpath='{.status.phase}' | grep -x Running", timeout=180)
           pod = json.loads(machine.succeed(builds + "get pod wp-prepare -o json"))
@@ -254,7 +308,6 @@ in
           new = machine.succeed("cat ${nextRef}").strip()
           assert old != new and first != second
           registry = k + "get clusterpolicy restrict-image-registry-in-builds -o json "
-          flux = k + "-n flux-system "
           def selected(rev, image):
               return registry + "| jq -e --arg image " + image + " '.metadata.labels.fixture " + (
                   "== \"second\"" if rev == second else "== null"

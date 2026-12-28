@@ -16,7 +16,9 @@ Classify privileges separately from recovery needs. Use scoped reconciliation id
 
 ### Current deployment
 
-`hosts/erebonia/k3s/flux.nix` imports the shared bootstrap. NixOS supplies the pinned Operator HelmChart and FluxInstance. The Operator reconciles the four selected controllers and Flux CRDs. The Erebonia configuration enables a [Git root](../../kubernetes/bootstrap/erebonia/pilot-root.yaml) for a single pilot Deployment. NixOS owns its namespace, network policy, scoped permissions, trust, source and root. Follow the [pre-activation checks](fleet-delivery.md#erebonia-pilot) before deploying it. Flux also manages cert-manager, networking and KubeVirt. Follow the [CI handoff](../ci-handoff.md) before activating the Kyverno and Woodpecker roots on the existing cluster.
+`hosts/erebonia/k3s/flux.nix` imports the shared bootstrap. NixOS supplies the pinned Operator HelmChart and FluxInstance. The Operator reconciles the four selected controllers and Flux CRDs. The [trusted infrastructure root](../../kubernetes/bootstrap/erebonia/infrastructure.yaml) publishes child roots, namespaces, grants and admission boundaries from [Git](../../kubernetes/infrastructure/erebonia/). Follow the [existing-cluster transfer](fleet-delivery.md#transfer-the-existing-erebonia-cluster) before switching from direct AddOns.
+
+NixOS retains direct k3s delivery for the Operator and FluxInstance, public CA and pinned source, trusted infrastructure root, and verified host-built CI inputs. Host OIDC administration and RuntimeClasses are prerequisites for independent access and container execution. The host also retains air-gap archives, local image imports and SOPS delivery of CI credentials. No workload-specific registration is required to add a Git package.
 
 Migrate add-ons one at a time, with exactly one reconciler owning each resource. Transfer ownership without deleting persistent data. Define CRD ordering, dependency/health checks, Helm remediation, suspension, and pruning policy before migration.
 
@@ -51,7 +53,7 @@ For a persistent workstation such as [Edith](workstation-lifecycle.md#ownership)
 
 ### Woodpecker on Erebonia
 
-The [server on Saint-Arkh](../../hosts/erebonia/microvm/guests/saint-arkh/modules/woodpecker.nix) coordinates both backends. Keeping its state and credentials under NixOS lets the service start independently of cluster reconciliation. Flux owns the controller, build policies and both worker definitions after the [CI handoff](../ci-handoff.md). Host services publish secrets into bootstrap namespaces and preload verified local images. Rotate both agents explicitly during a drain. Reapplying the cloud-init Secret leaves the running instance intact.
+The [server on Saint-Arkh](../../hosts/erebonia/microvm/guests/saint-arkh/modules/woodpecker.nix) coordinates both backends. Keeping its state and credentials under NixOS lets the service start independently of cluster reconciliation. Flux owns the controller, build policies and both worker definitions after the [CI handoff](../ci-handoff.md). Host services publish secrets into Flux-managed namespaces and preload verified local images. Rotate both agents explicitly during a drain. Reapplying the cloud-init Secret leaves the running instance intact.
 
 - **Kubernetes builds.** Flux declares the [agent Deployment, service accounts, RBAC and network policies](../../kubernetes/clusters/erebonia/woodpecker-agent/). The agent creates temporary build pods and manages their cleanup. Admission policies constrain the pods even though they never appear in Git.
 - **Nested virtualization.** The [full checks](../../.woodpecker/full-checks.yml) need KVM inside the worker for NixOS VM tests. Today KubeVirt keeps a [worker VM](../../kubernetes/clusters/erebonia/woodpecker-worker/worker.yaml) running with `runStrategy: Always`. Its local agent starts job processes inside the guest. Those processes end, but worker state can cross job boundaries. Moving the VM definition to Flux leaves that risk unchanged. Test both backends separately.
@@ -102,7 +104,7 @@ For workload TLS, Basel retains step-ca and its private signing keys under NixOS
 Give each independently recoverable component its own native Kustomization
 and path under the pinned GitRepository. Keep an OCI source and its release
 together. Use `dependsOn` only where actual readiness constrains the next
-component. For example, [the issuer](../../kubernetes/bootstrap/erebonia/roots.yaml)
+component. For example, [the issuer](../../kubernetes/infrastructure/erebonia/roots.yaml)
 waits on cert-manager. An unrelated chart failure must leave the issuer
 free to reconcile the selected commit. These boundaries isolate health and
 recovery operations. They do not isolate components from a malicious shared
@@ -130,7 +132,7 @@ Before adding a path on any cluster, including a new installation:
    separate approval. HelmRelease deletion can uninstall a release. Verify
    the approved disposition before removing the remaining grants.
 
-Treat the entire platform publisher as cluster administration. It can select arbitrary charts for a shared privileged installer. Admission constrains release shape and prevents retargeting and deletion. New names and initial targets are reviewed in Git. No per-release enrollment happens on the host. The dedicated issuer publisher retains its named grant. Neither publisher gets direct write access to Flux roots or RBAC. A malicious chart can still take over the cluster. Restrict writers, credentials and artifact access accordingly. Keep ordinary workloads, their publishers and the pilot outside that boundary.
+Treat the entire platform publisher as cluster administration. It can select arbitrary charts for a shared privileged installer. Admission constrains release shape and prevents retargeting and deletion. New names and initial targets are reviewed in Git. No per-release enrollment happens on the host. The dedicated issuer publisher retains its named grant. Neither publisher gets direct write access to Flux roots or RBAC. A malicious chart can still take over the cluster. Restrict writers, credentials and artifact access accordingly. Keep ordinary workloads and their publishers outside that boundary.
 
 ### Bootstrap and recovery
 
@@ -221,7 +223,7 @@ Before switching distributions, compare each installed CRD's `status.storedVersi
 
 ### Woodpecker preloads
 
-After verifying all six images, [the host importer](../../lib/common/cluster/local-images/delivery.nix) publishes a GitRepository and an immutable ConfigMap named `ci-<dotfiles revision>` together through one k3s AddOn. Both use the same revision as the main source. A separate source prevents Flux from combining a cached Git artifact with a new disk or policy allowlist while Git is unavailable. The three consumer roots bind both names in one update. Each publisher can read the selected map. Flux substitutes its values with `postBuild.substituteFrom`. The map contains public digest references only. If import fails, the new source remains unpublished and the last applied workload remains in place. Preserve the matching Nix closure, including the original QCOW2. Rebuilding a disk from scratch can change its digest.
+After verifying all six images, [the host importer](../../lib/common/cluster/local-images/delivery.nix) publishes a GitRepository and an immutable ConfigMap named `ci-<dotfiles revision>` together through one k3s AddOn. Both use the same revision as the main source. A separate source prevents Flux from combining a cached Git artifact with a new disk or policy allowlist while Git is unavailable. The watched `ci-selection` ConfigMap carries just that revision-specific name. The [CI parent](../../kubernetes/infrastructure/erebonia/ci-workloads.yaml) uses it for the source, digest map and named read grant of each child. The three consumer roots bind both names in one update. Each publisher can read the selected map. Flux substitutes its values with `postBuild.substituteFrom`. The map contains public digest references only. If import fails, the new source remains unpublished and the last applied workload remains in place. Preserve the matching Nix closure, including the original QCOW2. Rebuilding a disk from scratch can change its digest.
 
 ```bash
 rev=$(k3s kubectl -n flux-system get gitrepository/nixos -o jsonpath='{.spec.ref.commit}')

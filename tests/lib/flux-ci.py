@@ -8,7 +8,7 @@ from pathlib import Path
 import yaml
 
 tree = Path(sys.argv[1])
-bootstrap = tree / "bootstrap/erebonia"
+bootstrap = tree / "infrastructure/erebonia"
 addresses = json.loads(sys.argv[2])
 namespaces = set()
 inventory = {}
@@ -19,12 +19,14 @@ for name, filename, dependencies in [
     ("woodpecker-agent", "woodpecker-agent-root.yaml", ["build-policies"]),
     ("woodpecker-worker", "woodpecker-worker-root.yaml", ["woodpecker-agent", "kubevirt"]),
 ]:
+    if not name.startswith("kyverno"):
+        filename = "ci/" + filename
     *boundary, root = yaml.safe_load_all((bootstrap / filename).read_text())
     spec = root["spec"]
     assert root["metadata"] == {"name": name, "namespace": "flux-system"}
     assert spec["wait"] and not spec["prune"]
     assert [item["name"] for item in spec.get("dependsOn", [])] == dependencies
-    source = "nixos" if name.startswith("kyverno") else "ci-REVISION"
+    source = "nixos" if name.startswith("kyverno") else "${ciSource}"
     assert spec["sourceRef"] == {"kind": "GitRepository", "name": source}
     assert spec["path"] == "./kubernetes/clusters/erebonia/" + name
     if source != "nixos":

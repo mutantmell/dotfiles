@@ -8,12 +8,6 @@
 }: let
   inherit (pkgs) lib;
   inherit (import ./default.nix {inherit pkgs images;}) refs;
-  bootstrap = ../../../../kubernetes/bootstrap/erebonia;
-  root = file:
-    pkgs.runCommand file {nativeBuildInputs = [pkgs.jq];} ''
-      name=$(jq -er '.items[] | select(.kind=="ConfigMap") | .metadata.name' ${inputs})
-      substitute ${bootstrap + "/${file}.yaml"} "$out" --replace-fail ci-REVISION "$name"
-    '';
   inputs = pkgs.runCommand "ci-inputs.json" {nativeBuildInputs = [pkgs.jq];} ''
     jq -e \
       ${lib.concatMapStringsSep " " (key: "--rawfile ${key} ${refs.${key}}") (builtins.attrNames refs)} '
@@ -23,19 +17,15 @@
         {apiVersion:"v1",kind:"ConfigMap",immutable:true,
          metadata:{name:$name,namespace:"flux-system"},
          data:($ARGS.named | map_values(rtrimstr("\n")))},
-        (.metadata.name=$name)
+        (.metadata.name=$name),
+        {apiVersion:"v1",kind:"ConfigMap",
+         metadata:{name:"ci-selection",namespace:"flux-system",
+                   labels:{"reconcile.fluxcd.io/watch":"Enabled"}},
+         data:{ciSource:$name}}
       ]}' ${git.source} > "$out"
   '';
 in {
-  manifests = {
-    flux-ci.source = bootstrap + "/ci.yaml";
-    flux-kyverno-root.source = bootstrap + "/kyverno-root.yaml";
-    flux-build-policies-root.source = root "build-policies-root";
-    flux-woodpecker-agent-root.source = root "woodpecker-agent-root";
-    flux-woodpecker-worker-root.source = root "woodpecker-worker-root";
-  };
-
-  # Publish both objects through one stable k3s AddOn only after all imports
+  # Publish the immutable inputs and watchable selector through one stable k3s AddOn only after all imports
   # and CRI inspections succeed. Preserve the last known inputs on failure.
   publish = ''
     ${import ./preload.nix {inherit pkgs images;}}

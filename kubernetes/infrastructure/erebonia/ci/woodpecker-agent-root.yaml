@@ -35,7 +35,7 @@ rules:
     verbs:
       - get
     resourceNames:
-      - ci-REVISION
+      - ${ciSource}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -196,7 +196,7 @@ metadata:
 spec:
   sourceRef:
     kind: GitRepository
-    name: ci-REVISION
+    name: ${ciSource}
   path: ./kubernetes/clusters/erebonia/woodpecker-agent
   serviceAccountName: publish-woodpecker-agent
   interval: 5m
@@ -208,4 +208,4 @@ spec:
   postBuild:
     substituteFrom:
       - kind: ConfigMap
-        name: ci-REVISION
+        name: ${ciSource}
