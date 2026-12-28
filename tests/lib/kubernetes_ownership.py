@@ -19,12 +19,21 @@ NAMESPACED = {
 }
 
 
+# Native kustomize build cannot see transformations on the Flux root itself.
+# Keep those in the package so the rendered inventory includes their effects.
+FLUX_TRANSFORMS = {
+    "components", "patches", "patchesStrategicMerge", "patchesJson6902",
+    "namePrefix", "nameSuffix", "images", "commonMetadata",
+}
+
+
 def claim(owners, owner, item, target=None):
     kind, meta = item["kind"], item["metadata"]
     group = item["apiVersion"].rpartition("/")[0]
     assert kind in CLUSTER | NAMESPACED, ("classify resource scope", group, kind)
     namespace = None if kind in CLUSTER else target or meta.get("namespace") or "default"
     key = group, kind, namespace, meta["name"]
+    assert not any("${" in part for part in key if part), ("dynamic resource identity", owner, key)
     assert key not in owners, ("duplicate resource", key, owners.get(key), owner)
     owners[key] = owner
 
@@ -101,6 +110,8 @@ def check_host(tree, host, bootstrap):
     visited = set()
     while roots:
         spec = roots.pop()["spec"]
+        unsupported = spec.keys() & FLUX_TRANSFORMS
+        assert not unsupported, ("unsupported Flux transformations", spec["path"], sorted(unsupported))
         assert spec["path"].startswith("./"), spec["path"]
         path = tree / spec["path"]
         assert path not in visited and ".." not in path.parts, path

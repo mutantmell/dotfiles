@@ -56,8 +56,13 @@ Review new input mechanisms and resource scopes in
 Within a host, the Operator HelmChart, FluxInstance, Git bundle, trusted root
 and directly rendered Git inventories must each have unique resource identities.
 Compare API group, kind, effective namespace and name across API versions.
-The check covers native Kustomize output before Flux substitutions. Review
-Helm-generated objects, runtime children, host services and live residue separately.
+The checker applies Flux `targetNamespace` to namespaced resources. Put
+components, patches, name prefixes and suffixes, image overrides and common
+metadata in the native package. The checker rejects those fields on Flux
+Kustomizations because a local build cannot see their effects. It compares
+objects before Flux `postBuild` substitutions and rejects placeholders in
+resource identities. Review substituted values such as CI image pins separately.
+Also review Helm-generated objects, runtime children, host services and live residue.
 The bootstrap guard evaluates the module in isolation and exercises
 [Erebonia's acceptance tests](../../hosts/erebonia/tests/) and handoff bundles.
 

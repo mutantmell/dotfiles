@@ -12,9 +12,9 @@ nix_files = sorted(path.relative_to(tree) for path in tree.rglob("*.nix"))
 assert not nix_files, f"Move Nix code out of kubernetes/: {nix_files}"
 revision = sys.argv[5]
 path = tree / "hosts/erebonia/kubernetes/workloads"
-bootstrap = tree / "hosts/erebonia/kubernetes/infrastructure"
-boundary = list(yaml.safe_load_all((bootstrap / "platform.yaml").read_text()))
-roots = list(yaml.safe_load_all((bootstrap / "roots.yaml").read_text()))
+infra = tree / "hosts/erebonia/kubernetes/infrastructure"
+boundary = list(yaml.safe_load_all((infra / "platform.yaml").read_text()))
+roots = list(yaml.safe_load_all((infra / "roots.yaml").read_text()))
 
 
 # Check the actual flux-root AddOn, including its host-selected source.

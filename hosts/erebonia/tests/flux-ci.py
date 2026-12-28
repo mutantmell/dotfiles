@@ -8,7 +8,7 @@ from pathlib import Path
 import yaml
 
 tree = Path(sys.argv[1])
-bootstrap = tree / "hosts/erebonia/kubernetes/infrastructure"
+infra = tree / "hosts/erebonia/kubernetes/infrastructure"
 addresses = json.loads(sys.argv[2])
 namespaces = set()
 inventory = {}
@@ -21,7 +21,7 @@ for name, filename, dependencies in [
 ]:
     if not name.startswith("kyverno"):
         filename = "ci/" + filename
-    *boundary, root = yaml.safe_load_all((bootstrap / filename).read_text())
+    *boundary, root = yaml.safe_load_all((infra / filename).read_text())
     spec = root["spec"]
     assert root["metadata"] == {"name": name, "namespace": "flux-system"}
     assert spec["wait"] and not spec["prune"]

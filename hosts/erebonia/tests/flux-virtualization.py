@@ -8,13 +8,13 @@ from pathlib import Path
 import yaml
 
 tree, fixture, current, archive = map(Path, sys.argv[1:])
-bootstrap = tree / "hosts/erebonia/kubernetes/infrastructure"
+infra = tree / "hosts/erebonia/kubernetes/infrastructure"
 pins = json.loads((fixture / "images.json").read_text())
 expected_inventory = json.loads((fixture / "inventory.json").read_text())
 
 
 def load(name):
-    return list(yaml.safe_load_all((bootstrap / name).read_text()))
+    return list(yaml.safe_load_all((infra / name).read_text()))
 
 
 def pin(name):
