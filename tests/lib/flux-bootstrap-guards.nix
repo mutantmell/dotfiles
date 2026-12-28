@@ -102,7 +102,11 @@ in
     pkgs.runCommand "flux-bootstrap-guards" {
       nativeBuildInputs = [pkgs.jq pkgs.kustomize (pkgs.python3.withPackages (p: [p.pyyaml]))];
     } ''
-      bash ${./migrate-cert-manager.sh} ${../../scripts}
+      mkdir -p workstation/docs/operations
+      ln -s ${../../kubernetes} workstation/kubernetes
+      cp -r ${../../scripts} workstation/scripts
+      cp ${../../docs/operations/retire-cert-manager.yaml} workstation/docs/operations/retire-cert-manager.yaml
+      bash ${./migrate-cert-manager.sh} "$PWD/workstation"
       python ${./flux-platform.py} ${../../kubernetes} \
         ${pkgs.mmell.lib.data.pki.root} ${pkgs.mmell.lib.data.pki.intermediate} \
         ${clean.manifests.flux-root.source} ${rev}

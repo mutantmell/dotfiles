@@ -20,18 +20,19 @@ The remaining sections document the individual operations. **Do not repeat
 them after a successful command.** On failure or SSH interruption, check
 for an active worker, inspect live resources and [assess recovery](cert-manager-recovery.md).
 The command refuses partially retired inputs. If manual continuation is
-approved, use Bash in the prepared checkout and run only the remaining
+approved, use Bash with the reviewed guard YAML available at the indicated
+relative path. Run only the remaining
 operations, stopping on any error except the specified admission denials.
 
 ## Retire the issuer manifest
 
-During the freeze, after verifying backups and the switched profile,
+During the freeze, after verifying backups and the held platform roots,
 record the issuer and AddOn UIDs, compare the live ACME specification
 with the Git declaration, and verify the account Secret name and UID.
 Use a private in-place comparison to confirm the same key bytes throughout.
 Stop on pending deletion, foreign ownership, unexpected finalizers or
-additional resources in the AddOn. Confirm the link points into the
-original closure and the AddOn source matches that path.
+additional resources in the AddOn. Compare the AddOn source and
+checksum with the live manifest path and contents before unlinking.
 
 ```sh
 issuer=/var/lib/rancher/k3s/server/manifests/stepca-clusterissuer.yaml

@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# Smoke-test transport, the skip gate and retirement ordering offline.
+# Exercise the actual SSH bundle from a workstation with no host Git checkout.
 set -euo pipefail
 sandbox=$(mktemp -d)
 trap 'rm -rf "$sandbox"' EXIT
-export sandbox scripts=$1
-mkdir "$sandbox"/{legacy,state,run,k3s,checkout}
+export sandbox repo=$1 host=root@erebonia.internal
+launcher=$repo/scripts/migrate-cert-manager.sh
+manifests=$sandbox/k3s/server/manifests
+marker=$manifests/flux-platform-roots.yaml.skip
+mkdir -p "$manifests" "$sandbox/run"
+
 ssh() {
   [[ $5 == "$host" ]]
   local remote=$6
-  remote=${remote//\/etc\/nixos/$sandbox/checkout}
   remote=${remote//\/persist\/k3s/$sandbox/k3s}
   remote=${remote//\/var\/lib\/rancher\/k3s/$sandbox/k3s}
   remote=${remote//\/run\/migrate-cert-manager/$sandbox/run/migrate-cert-manager}
@@ -20,14 +23,50 @@ ssh() {
 }
 id() { echo 0; }
 hostname() { echo erebonia; }
-nix() {
-  [[ $1 == shell && ${9} == bash ]]
-  cmp "${10}" "$scripts/lib/migrate-cert-manager.sh"
-  cmp "$(dirname "${10}")/retire-cert-manager.sh" "$scripts/lib/retire-cert-manager.sh"
-  echo "${11}" >"$sandbox/invoked"
+git() { exit 1; }
+# Redirect the remote worker's k3s data directory after verifying the bundle.
+tar() {
+  command tar "$@"
+  if [[ $3 == -xf ]]; then
+    cmp "$2/scripts/lib/migrate-cert-manager.sh" "$repo/scripts/lib/migrate-cert-manager.sh"
+    sed -i "s@/var/lib/rancher/k3s@$sandbox/k3s@g" "$2/scripts/lib/migrate-cert-manager.sh"
+  fi
 }
-git() { echo revision; }
-export -f ssh id hostname nix git
+nix() {
+  [[ $1 == shell && $2 == github:NixOS/nixpkgs/*#jq && $9 == --apply ]]
+  for path in scripts/lib/retire-cert-manager.sh docs/operations/retire-cert-manager.yaml \
+    kubernetes/{bases/cert-manager/release,clusters/erebonia/issuers/step-ca,bootstrap/erebonia/{roots,platform}}.yaml; do
+    cmp "$path" "$repo/$path"
+  done
+  # The destructive worker is covered in the VM. Simulate its outcomes here.
+  unlink scripts/lib/retire-cert-manager.sh
+  cat >scripts/lib/retire-cert-manager.sh <<'SH'
+set -eu
+test -f "$sandbox/k3s/server/manifests/flux-platform-roots.yaml.skip"
+test -z "${fail:-}"
+touch "$sandbox/retired"
+SH
+  "${@:7}"
+}
+k3s() {
+  case "$*" in
+  *--ignore-not-found*) echo "${published:-}" ;;
+  *"get addon/stepca-clusterissuer"*) test -z "${missing:-}" ;;
+  *"get validatingadmissionpolicy "*) echo '{"items":[{},{}]}' ;;
+  *"get gitrepository/nixos"*) echo '{"metadata":{"generation":2},"status":{"conditions":[{"type":"Ready","status":"True","observedGeneration":'"${observed:-2}"'}]}}' ;;
+  *"create --dry-run=server -f -")
+    if grep -q 'serviceAccountName: other'; then echo "publish-platform denied"; else echo "isolate-platform denied"; fi
+    return 1
+    ;;
+  *"get clusterissuer/step-ca -o json"*) echo '{"metadata":{"uid":"issuer"},"status":{"acme":{"uri":"uri"}}}' ;;
+  *"get secret/step-ca-acme-account-key"*) echo '{"metadata":{"uid":"key"},"data":{"tls.key":"test"}}' ;;
+  esac
+}
+helm() {
+  if [[ -e $sandbox/retired ]]; then echo '[{"revision":1},{"revision":2,"status":"deployed"}]'; else echo '[{"revision":1}]'; fi
+}
+cmctl() { test -f "$sandbox/retired" && test ! -e "$sandbox/k3s/server/manifests/flux-platform-roots.yaml.skip"; }
+export -f ssh id hostname git tar nix k3s helm cmctl
 
 reject() {
   if "$@"; then
@@ -35,93 +74,30 @@ reject() {
     exit 1
   fi
 }
-export host=root@erebonia.internal
-for mode in --prepare --apply --verify; do
-  bash "$scripts/migrate-cert-manager.sh" erebonia.internal "$mode"
-  test "$(cat "$sandbox/invoked")" = "$mode"
-  unlink "$sandbox/invoked"
-done
+reject bash "$launcher" --apply
+reject bash "$launcher" "" --apply
+reject bash "$launcher" "$host" --verify
+reject bash "$launcher" "$host" --prepare --apply
+reject env truncate=yes bash "$launcher" "$host" --prepare
+reject env published=yes bash "$launcher" "$host" --prepare
+reject env missing=yes bash "$launcher" "$host" --prepare
+test ! -e "$marker"
+bash "$launcher" erebonia.internal --prepare
+test -f "$marker"
+reject bash "$launcher" "$host" --prepare
+reject bash "$launcher" "$host" --apply
 export host=root@alias
-bash "$scripts/migrate-cert-manager.sh" "$host" --prepare
-test "$(cat "$sandbox/invoked")" = --prepare
-unlink "$sandbox/invoked"
-reject env truncate=yes bash "$scripts/migrate-cert-manager.sh" "$host" --apply
-reject bash "$scripts/migrate-cert-manager.sh" --apply
-reject bash "$scripts/migrate-cert-manager.sh" "" --apply
-reject bash "$scripts/migrate-cert-manager.sh" "$host" --prepare --apply
-reject bash "$scripts/migrate-cert-manager.sh" "$host"
-reject bash "$scripts/migrate-cert-manager.sh" --prepare --apply
-test ! -e "$sandbox/invoked"
-
-cd "$sandbox"
-ln -s legacy system
-sed -e '/^main "\$@"/d' -e 's@/run/current-system@./system@g' \
-  "$scripts/lib/migrate-cert-manager.sh" >worker
-cat >>worker <<'SH'
-state=$sandbox/state
-tmp=run
-roots=k3s/roots.yaml
-marker=$roots.skip
-profile=selected
-stat() { echo 0:700; }
-flock() { :; }
-git() {
-  case "$1" in
-    symbolic-ref) echo main ;;
-    status) : ;;
-    rev-parse) echo "$adopt_rev" ;;
-    show) echo roots ;;
-    *) exit 1 ;;
-  esac
-}
-k() { echo "${addon:-}"; }
-continuity() { echo guest; }
-identity() { echo issuer; }
-history() { echo 1; }
-history_uid() { echo uid; }
-cmctl() { :; }
-await_ready() { :; }
-admission() { test -f "$marker"; }
-retired() { test -f retired; }
-verify() { test -f retired && test ! -e "$marker"; }
-main "$@" "${rev:-revision}"
-SH
-cat >run/retire-cert-manager.sh <<'SH'
-set -eu
-if [[ $1 == --apply ]]; then
-  test "$4" -ef legacy
-  test -f k3s/roots.yaml.skip
-  test -z "${fail:-}"
-  touch retired
-fi
-SH
-# A pending boot generation must not change the running legacy baseline.
-mkdir selected
-reject env addon=published bash worker --prepare
-bash worker --prepare
-test "$(<state/baseline/original)" -ef legacy
-test -f k3s/roots.yaml.skip
-reject bash worker --prepare
-reject bash worker --apply
-unlink system
-mkdir switched
-ln -s switched system
-cp run/roots k3s/roots.yaml
-reject bash worker --apply
-ln -sfn selected system
-echo wrong >k3s/roots.yaml
-reject bash worker --apply
-cp run/roots k3s/roots.yaml
-reject env rev=changed bash worker --apply
-reject env addon=published bash worker --apply
-unlink k3s/roots.yaml.skip
-reject bash worker --apply
-touch k3s/roots.yaml.skip
-reject env fail=yes bash worker --apply
-test -f k3s/roots.yaml.skip
-test ! -e retired
-bash worker --apply
-test -f retired
-test ! -e k3s/roots.yaml.skip
-bash worker --verify
-reject bash worker --apply
+for name in platform roots; do
+  file=flux-platform
+  if [[ $name == roots ]]; then file=flux-platform-roots; fi
+  cp "$repo/kubernetes/bootstrap/erebonia/$name.yaml" "$manifests/$file.yaml"
+done
+reject env published=yes bash "$launcher" "$host" --apply
+reject env observed=1 bash "$launcher" "$host" --apply
+reject env fail=yes bash "$launcher" "$host" --apply
+test -f "$marker"
+test ! -e "$sandbox/retired"
+bash "$launcher" "$host" --apply
+test -f "$sandbox/retired"
+test ! -e "$marker"
+reject bash "$launcher" "$host" --apply

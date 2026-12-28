@@ -56,16 +56,17 @@ k3s kubectl -n dev-machines get vmi "${VMI:?}" -o json |
 
 ## Checks while publication is held
 
-Apply checks the prepared Git revision and admission before retirement.
+Apply checks Flux source readiness and admission before retirement.
 For manual inspection while the skip marker is present, check the source
-and absence of both roots. Keep the checkout frozen until adoption.
+and absence of both roots. Set `DOTFILES_REV` to the full dotfiles commit
+selected by the wrapper flake. Keep the deployment frozen until adoption.
 
 ```bash
 (
   set -euo pipefail
   test -f /var/lib/rancher/k3s/server/manifests/flux-platform-roots.yaml.skip
   k3s kubectl -n flux-system get gitrepository/nixos -o json |
-    jq -e --arg rev "$(cat /persist/cert-manager-rollout/baseline/commit)" '
+    jq -e --arg rev "${DOTFILES_REV:?}" '
       .spec.url == "https://forgejo.internal/mutantmell-net/dotfiles.git" and
       .spec.ref == {commit: $rev} and (.spec.suspend != true) and
       .status.artifact.revision == ("sha1:" + $rev) and
@@ -76,7 +77,8 @@ and absence of both roots. Keep the checkout frozen until adoption.
 )
 ```
 
-Compare live roles, bindings and policies to [platform.yaml](../../kubernetes/bootstrap/erebonia/platform.yaml).
+For the remaining examples make the reviewed release manifest available
+at the indicated relative path. Compare live roles, bindings and policies to [platform.yaml](../../kubernetes/bootstrap/erebonia/platform.yaml).
 Require observed generations and no CEL warnings. Treat publication, chart
 selection and `install-platform` as administrative access. The pilot cannot
 publish releases. Neither publisher may modify roots, Git sources or admission.
@@ -162,6 +164,6 @@ nix build --no-link -L .#cert-manager-in-place
 
 The tests use GRUB, local Git and OCI mirrors, a test CA and an independent
 backup disk. They exercise failure, rollback and restore, including loss of
-post-checkpoint writes. The in-place test checks k3s and a pilot Pod.
+post-checkpoint writes. The in-place test runs both remote utility modes and checks k3s and a pilot Pod.
 Production boot selection, guest continuity and off-host restore require
 separate evidence.

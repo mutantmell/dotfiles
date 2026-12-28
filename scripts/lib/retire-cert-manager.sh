@@ -26,11 +26,14 @@ hc=helmcharts.helm.cattle.io
 binding=clusterrolebinding/helm-kube-system-cert-manager
 job=job/helm-install-cert-manager
 
-# Match the actual symlink against the legacy generation's tmpfiles input.
+# Resolve only the three expected k3s links. The AddOn checksums and the
+# pinned chart digest below authenticate the bytes before any unlink.
 original_link() {
-  local expected
-  expected=$(awk -v path="'$1'" '$2==path {print $7}' "$legacy/etc/tmpfiles.d/10-k3s.conf")
-  test -L "$1" && test "$1" -ef "$expected" && readlink -e "$1"
+  [[ -L $1 && -f $1 ]] || {
+    echo "Missing legacy file link: $1" >&2
+    return 1
+  }
+  readlink -e "$1"
 }
 addon_uid() {
   local digest
@@ -117,25 +120,8 @@ deny() {
 
 echo "Checking legacy inputs, writers and release health"
 test -r "$guard"
-profile=/nix/var/nix/profiles/system
-legacy=${4:-/run/current-system}
-roots=$server/manifests/flux-platform-roots.yaml
+marker=$server/manifests/flux-platform-roots.yaml.skip
 absent -n kube-system addon/flux-platform-roots
-if [[ $mode == --apply || $# == 4 ]]; then
-  config=$profile/etc/tmpfiles.d/10-k3s.conf
-  grep -Fq '/manifests/flux-platform.yaml' "$config"
-  awk '/(stepca-clusterissuer|cert-manager)\.yaml|cert-manager\.tgz/ {exit 1}' "$config"
-  test "$profile/etc/systemd/system/k3s.service" -ef "$legacy/etc/systemd/system/k3s.service"
-  if [[ $# == 4 ]]; then
-    test "$profile" -ef /run/current-system
-    grep -Fq '/manifests/flux-platform-roots.yaml' "$config"
-    [[ -f $roots && -f $roots.skip && ! -L $roots.skip ]]
-  else
-    # The offline recovery fixture boots a policy-only generation.
-    awk '/flux-platform-roots/ {exit 1}' "$config"
-    [[ ! -e $roots && ! -L $roots ]]
-  fi
-fi
 original_issuer=$(original_link "$issuer")
 original=$(original_link "$manifest")
 original_archive=$(original_link "$archive")
@@ -180,6 +166,10 @@ verify_release
 echo "Preflight passed. HelmChart $chart_uid, deployed revision $(jq '.[-1].revision' <<<"$baseline")"
 if [[ $mode == --check ]]; then exit 0; fi
 
+[[ -f $marker && ! -L $marker ]] || {
+  echo "Refusing retirement without the k3s skip marker" >&2
+  exit 1
+}
 phase="issuer retirement"
 echo "Retiring the issuer AddOn with orphan propagation"
 test "$issuer_uid" = "$(addon_uid "${issuer_addon[@]}")"

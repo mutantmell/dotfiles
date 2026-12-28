@@ -483,12 +483,26 @@ try:
             machine.copy_from_host("@retire@", "/tmp/retire.sh")
             worker = "bash /tmp/retire.sh"
             inputs = "/etc/guard.yaml /var/lib/proof/legacy-issuer.yaml"
-            machine.fail(shell + f"{worker} --apply {inputs}")  # Legacy boot profile
-            run(f"{worker} --check {inputs}")
             marker = "/var/lib/rancher/k3s/server/manifests/flux-platform-roots.yaml.skip"
+            machine.fail(shell + f"{worker} --apply {inputs}")  # Missing skip marker
+            run(f"{worker} --check {inputs}")
+            migrate = "cd /tmp/migration && bash scripts/lib/migrate-cert-manager.sh"
             if in_place:
+                machine.copy_from_host("@migrate@", "/tmp/migrate.sh")
+                run("""
+                    mkdir -p /tmp/migration/{scripts/lib,docs/operations}
+                    cd /tmp/migration
+                    cp /tmp/migrate.sh scripts/lib/migrate-cert-manager.sh
+                    cp /tmp/retire.sh scripts/lib/retire-cert-manager.sh
+                    cp /etc/guard.yaml docs/operations/retire-cert-manager.yaml
+                    cp -r /var/lib/proof/kubernetes .
+                    cp /var/lib/proof/legacy-issuer.yaml kubernetes/clusters/erebonia/issuers/step-ca.yaml
+                    cp /etc/release.yaml kubernetes/bases/cert-manager/release.yaml
+                """)
+                run(f"{migrate} --prepare")
+                machine.fail(shell + f"{migrate} --apply")  # No new manifests yet
                 run(f"""
-                    touch {marker}
+                    test -f {marker}
                     nix-env -p {profile} --set $(readlink -e {baseline}/specialisation/adopt)
                     {profile}/bin/switch-to-configuration switch
                     cmp /etc/roots.yaml /var/lib/rancher/k3s/server/manifests/flux-platform-roots.yaml
@@ -497,8 +511,8 @@ try:
                 source_ready("adopt")
                 root_ready("adopt", "nixos", 1)
                 admission()
-                inputs += " " + baseline
             else:
+                run(f"touch {marker}")
                 stage("stage")
             run(f"{worker} --check {inputs}")
             # Change only the checker's view of live API responses. Never
@@ -522,10 +536,17 @@ try:
                 assert status != 0 and reason in output, output
             history(1)
             assert identity() == initial
-            run(f"{worker} --apply {inputs}")
-            machine.fail(shell + f"{worker} --apply {inputs}")
-            assert identity() == initial
-            if not in_place:
+            if in_place:
+                run(f"""
+                    touch /var/lib/proof/interrupt
+                    (set +e; {migrate} --apply; echo $? >/tmp/result) >/tmp/apply.log 2>&1 </dev/null &
+                """)
+                wait(f"test ! -e {marker} || test -e /tmp/result")
+                run(f"cat /tmp/apply.log; test ! -e {marker}")
+            else:
+                run(f"{worker} --apply {inputs}")
+                machine.fail(shell + f"{worker} --apply {inputs}")
+                run(f"unlink {marker}")
                 boot("stage")
             retired()
             history(1)
@@ -537,16 +558,19 @@ try:
             root_ready("stage", "nixos", 1)
             admission()
     with subtest("Publish the dedicated cert-manager and issuer roots"):
-        if legacy:
-            run("touch /var/lib/proof/interrupt")
         if in_place and legacy:
-            run(f"unlink {marker}")
             wait("ks get addon/flux-platform-roots", seconds=75)
         else:
+            if legacy:
+                run("touch /var/lib/proof/interrupt")
             stage("adopt")
             boot("adopt")
         if legacy:
             interrupted_adoption()
+            if in_place:
+                wait("test -s /tmp/result")
+                run('cat /tmp/apply.log; test "$(cat /tmp/result)" = 0')
+                machine.fail(shell + f"{migrate} --apply")
         revision = 2 if legacy else 1
         healthy("adopt", revision)
         protected()

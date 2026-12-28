@@ -1,72 +1,63 @@
 # Move cert-manager to Flux on Erebonia
 
-For the existing installation, update both the workstation checkout and
-Erebonia’s clean /etc/nixos main branch to the same merged commit. Keep
-that commit fixed throughout. **Run prepare before switching.** Without
-the marker, k3s can publish both Flux roots while the legacy writers
-still own the release.
+Run the migration utility from the reviewed dotfiles checkout on the
+workstation. Both calls use the same checkout and connect over SSH as
+root. Keep SSH connected. The host can use its usual wrapper flake.
 
-Confirm the [pre-cutover checks](operations/cert-manager-checks.md#before-cutover),
-maintenance freeze, independent backup, console access and approval for
-[one-time finalizer removal](operations/cert-manager-retirement.md).
+Confirm [recovery access and consumer checks](operations/cert-manager-checks.md#before-cutover),
+the maintenance window and approval for [one-time finalizer removal](operations/cert-manager-retirement.md).
 Save work and record a [guest scratch marker](operations/cert-manager-checks.md#guest-continuity).
-Keep SSH connected. No reboot is requested.
 
 ## Apply
 
-Run these three commands from the workstation, continuing only on success.
-
-```bash
-./scripts/migrate-cert-manager.sh erebonia.internal --prepare
-ssh root@erebonia.internal 'cd /etc/nixos && nixos-rebuild switch --flake .#erebonia'
-./scripts/migrate-cert-manager.sh erebonia.internal --apply
-```
-
-1. Prepare checks the legacy installation, records the running system,
-   VM and release identities and an ACME key fingerprint in
-   `/persist/cert-manager-rollout`, then creates the
-   [k3s skip file](https://docs.k3s.io/installation/packaged-components/#using-skip-files)
+1. **Prepare before switching.** The utility confirms that k3s still owns
+   cert-manager and the issuer, then creates the [k3s skip file](https://docs.k3s.io/installation/packaged-components/#using-skip-files)
    `/var/lib/rancher/k3s/server/manifests/flux-platform-roots.yaml.skip`.
-2. The normal switch installs policy, pins Git and supplies the roots
-   manifest. The marker holds publication. Keep the previous generation
-   available until retirement completes.
-3. Apply checks the Git revision, marker, admission and continuity, retires
-   the old writers under guard and checks the original release. It removes
-   the marker to start adoption and runs verification automatically.
+   This step needs no Git or Nix on Erebonia.
 
-On failure or disconnect stop and [inspect ownership](operations/cert-manager-recovery.md).
-Do not remove the marker by hand, replay retirement or boot the legacy
-generation after transfer.
+   ```bash
+   ./scripts/migrate-cert-manager.sh erebonia.internal --prepare
+   ```
+
+2. Deploy the reviewed dotfiles revision through the usual wrapper flake
+   and run your normal `nixos-rebuild switch`. The new configuration
+   installs the platform policy and roots manifest. The marker keeps
+   publication on hold.
+
+3. Run the handoff from the workstation. It checks the held manifests and
+   live admission policies, retires the old writers under guard, removes
+   the marker and waits for Flux. The workstation supplies the manifests.
+   Apply uses an independent pinned nixpkgs shell on Erebonia for CLI tools.
+
+   ```bash
+   ./scripts/migrate-cert-manager.sh erebonia.internal --apply
+   ```
+
+Stop on failure or disconnect and [inspect ownership](operations/cert-manager-recovery.md).
+Do not manually remove the marker, replay retirement or boot a generation
+that reintroduces the old writers.
 
 ## Verify
 
-```bash
-./scripts/migrate-cert-manager.sh erebonia.internal --verify
-```
-
-Optionally repeat this read-only cluster check before reboot and before moving to
-another commit. It checks the active profile and Git revision, inventory
-counts, chart digest, admission, Helm history, issuer and certificate
-identity, webhook, k3s process and dev-machine VMI continuity. Independently
-check guest access, scratch, real issuance, renewal and TLS client trust.
-Record [acceptance](operations/cert-manager-checks.md#acceptance) and the
-pending reboot in [#387](https://forgejo.internal/mutantmell-net/dotfiles/issues/387).
+Apply checks both Flux roots, the Helm release and history, issuer and
+ACME account identity during handoff, and the webhook. Check guest access,
+scratch, deployment revision, real issuance, renewal and client trust
+independently. Record [acceptance](operations/cert-manager-checks.md#acceptance)
+and the pending reboot in [#387](https://forgejo.internal/mutantmell-net/dotfiles/issues/387).
 
 ## Deferred reboot
 
 Keep the guard until guest interruption is acceptable. At that window save
-work off-host, repeat verification and confirm the adopted boot entry.
-With approval, from Erebonia remove the guard and reboot into the **same**
-generation. Use the guard from the prepared commit.
+work off-host and confirm the adopted boot entry. With approval remove the
+guard from the same workstation checkout, then reboot into the adopted system.
 
 ```bash
-set -o pipefail
-git -C /etc/nixos show "$(cat /persist/cert-manager-rollout/baseline/commit)":docs/operations/retire-cert-manager.yaml | k3s kubectl delete -f -
+ssh root@erebonia.internal 'k3s kubectl delete -f -' < docs/operations/retire-cert-manager.yaml
 ```
 
 After reboot verify the booted closure, absent legacy writers, reconciliation,
-identities, consumers and renewal again. The in-place process IDs and VM
-baseline no longer apply. Obtain operator acceptance before lifting the freeze.
+identities, consumers and renewal again. Obtain operator acceptance before
+lifting the freeze.
 
 ## Other paths
 
