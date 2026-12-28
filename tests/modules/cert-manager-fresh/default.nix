@@ -1,8 +1,4 @@
-{
-  pkgs,
-  fresh ? false,
-  inPlace ? false,
-}: let
+{pkgs}: let
   inherit (pkgs) lib;
   chart = pkgs.mmell.lib.data.cluster.charts.cert-manager;
   pins = assert chart.version == "v1.20.2"; builtins.fromJSON (builtins.readFile ./images.json);
@@ -12,42 +8,28 @@
   };
   package = pkgs.fetchurl {
     name = "charts.jetstack.io-cert-manager-${chart.version}.tgz";
-    url = "${chart.repo}/cert-manager-${chart.version}.tgz";
+    url = "${chart.repo}/charts/cert-manager-${chart.version}.tgz";
     inherit (chart) hash;
   };
   registry = import ./registry.nix {inherit pkgs package;};
   bootstrap = ../../../kubernetes/infrastructure/erebonia;
 in
   pkgs.testers.runNixOSTest {
-    name =
-      if fresh
-      then "cert-manager-fresh"
-      else if inPlace
-      then "cert-manager-in-place"
-      else "cert-manager-adoption";
+    name = "cert-manager-fresh";
     nodes.machine = {config, ...}: let
       phase = config.rehearsalPhase;
-      legacy = phase == "legacy";
-      adopting = builtins.elem phase ["adopt" "upgrade"];
       selection =
-        if adopting
-        then phase
-        else "stage";
-      template = import ../flux-pilot/legacy.nix {
-        inherit pkgs;
-        inherit (config.services.flux.git) source;
-      };
+        if phase == "rescue"
+        then "base"
+        else phase;
     in {
       imports = [
         ../../lib/test-minimal-base.nix
         ../../../hosts/erebonia/k3s/flux.nix
       ];
       options.rehearsalPhase = lib.mkOption {
-        type = lib.types.enum ["legacy" "stage" "adopt" "upgrade" "rescue"];
-        default =
-          if fresh
-          then "stage"
-          else "legacy";
+        type = lib.types.enum ["stage" "base" "upgrade" "rescue"];
+        default = "stage";
       };
       config = {
         _module.args.self = {};
@@ -57,10 +39,12 @@ in
           diskSize = 12000;
           useBootLoader = true;
           fileSystems."/".autoResize = true;
-          emptyDiskImages = lib.optional (!fresh) {
-            size = 6144;
-            driveConfig.deviceExtraOpts.serial = "restore";
-          };
+          emptyDiskImages = [
+            {
+              size = 6144;
+              driveConfig.deviceExtraOpts.serial = "restore";
+            }
+          ];
         };
         boot.growPartition = true;
         boot.loader.grub.enable = true;
@@ -73,25 +57,8 @@ in
           package = pkgs.mmell.k3s;
           images = [config.services.k3s.package.airgap-images] ++ images;
           disable = ["metrics-server" "local-storage"];
-          # Frozen pre-transfer chart values from generation 97.
-          autoDeployCharts.cert-manager = lib.mkIf legacy (chart
-            // {
-              targetNamespace = "cert-manager";
-              createNamespace = true;
-              values = {
-                crds.enabled = true;
-                replicaCount = 1;
-                webhook.replicaCount = 1;
-                cainjector.replicaCount = 1;
-              };
-            });
           manifests = {
-            flux-infrastructure.enable = false;
-            flux-pilot.source = ../flux-pilot/pilot.yaml;
             flux-root.source = lib.mkForce "/run/root-${selection}.json";
-            stepca-clusterissuer = lib.mkIf legacy {source = "/var/lib/proof/legacy-issuer.yaml";};
-            flux-platform = lib.mkIf (phase == "stage" || adopting) {source = bootstrap + "/platform.yaml";};
-            flux-platform-roots = lib.mkIf adopting {source = bootstrap + "/roots.yaml";};
             coredns-custom.content = [
               {
                 apiVersion = "v1";
@@ -111,7 +78,7 @@ in
           revision = builtins.hashString "sha1" "fixture";
           url = "https://10.42.0.1:8443/proof.git";
         };
-        specialisation = lib.genAttrs (["adopt"] ++ lib.optionals (!fresh) ["stage" "upgrade" "rescue"]) (name: {
+        specialisation = lib.genAttrs ["base" "upgrade" "rescue"] (name: {
           configuration.rehearsalPhase = name;
         });
         # Avoid unpacking the same pinned archives on every recovery reboot.
@@ -121,7 +88,6 @@ in
         environment.variables.KUBECONFIG = "/etc/rancher/k3s/k3s.yaml";
         environment.etc = {
           "phase".text = phase;
-          "guard.yaml".source = ../../../docs/operations/retire-cert-manager.yaml;
           "release.yaml".source = ../../../kubernetes/bases/cert-manager/release.yaml;
           "sentinel.yaml".source = ./sentinel.yaml;
           "pins.json".source = ./images.json;
@@ -138,8 +104,7 @@ in
           script = ''
             (
               export PATH=${lib.makeBinPath [pkgs.gitMinimal pkgs.step-cli pkgs.openssl pkgs.yq-go pkgs.jq]}:$PATH
-              export pilot=${../flux-pilot/workload}
-              export tree=${../../../kubernetes} registry=${registry} template=${template}
+              export tree=${../../../kubernetes} registry=${registry} template=${config.services.flux.git.source}
               ${pkgs.bash}/bin/bash ${./fixture.sh}
             )
           '';
@@ -196,9 +161,5 @@ in
         };
       };
     };
-    testScript = builtins.replaceStrings ["@retire@" "@migrate@" "@inPlace@"] [
-      "${../../../scripts/lib/retire-helmchart.sh}"
-      "${../../../scripts/lib/migrate-cert-manager.sh}"
-      (lib.optionalString inPlace "1")
-    ] (builtins.readFile ./test.py);
+    testScript = builtins.readFile ./test.py;
   }

@@ -28,10 +28,6 @@
       inherit pkgs;
       images = nextImages;
     }).refs.dotfilesCiNix;
-  preload = pkgs.writeShellScript "preload" ''
-    set -euo pipefail
-    ${import ../../lib/common/cluster/local-images/preload.nix {inherit pkgs images;}}
-  '';
   kyvernoImage = name: imageDigest: hash:
     pkgs.dockerTools.pullImage {
       imageName = "reg.kyverno.io/kyverno/${name}";
@@ -50,36 +46,24 @@
     ${python}/bin/python -m grpc_tools.protoc -I. --python_out="$out" --grpc_python_out="$out" woodpecker.proto
     cp ${./woodpecker-coordinator.py} "$out/server.py"
   '';
-  fixture = import ../lib/woodpecker-fixture.nix {inherit pkgs images;};
   tree = ../../kubernetes;
-  legacy =
-    pkgs.mmell.lib.data.cluster.charts.kyverno
-    // {
-      targetNamespace = "kyverno";
-      createNamespace = true;
-      values = {
-        admissionController.replicas = 1;
-        backgroundController.enabled = false;
-        reportsController.enabled = false;
-        cleanupController.enabled = false;
-      };
-    };
+  chart = pkgs.mmell.lib.data.cluster.charts.kyverno;
+  package = pkgs.fetchurl {
+    url = "${chart.repo}/kyverno-${chart.version}.tgz";
+    inherit (chart) hash;
+  };
   remote = pkgs.runCommand "ci-fixture" {nativeBuildInputs = [pkgs.gitMinimal pkgs.yq-go];} ''
     export HOME=$TMPDIR
     git init -b main
     git config user.name Test
     git config user.email test@example.org
     cp -r ${tree} kubernetes
-    chmod u+w kubernetes/clusters/erebonia
-    cp ${./flux-pilot/workload}/*.yaml kubernetes/clusters/erebonia/
     chmod -R u+w kubernetes
-    # This fixture supplies Kyverno and the Kubernetes agent. The worker
-    # with its KubeVirt dependency is exercised in virtualization-adoption.
+    # Exercise the Kubernetes backend without the separate KubeVirt worker.
     infra=kubernetes/infrastructure/erebonia
     yq -i '.resources = ["platform.yaml", "ci.yaml", "kyverno-root.yaml", "ci-workloads.yaml", "publisher-bindings.yaml"]' "$infra/kustomization.yaml"
     yq -i '.resources = ["build-policies-root.yaml", "woodpecker-agent-root.yaml"]' "$infra/ci/kustomization.yaml"
     root=kubernetes/clusters/erebonia
-    yq -i '.spec.template.spec.containers[0].image = "docker.io/rancher/mirrored-pause@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4"' "$root/pilot.yaml"
     # A local RPC server, Git origin and chart mirror keep the VM offline.
     sed -i 's/saint-arkh.internal/192.0.2.1/' "$root/woodpecker-agent/agent.yaml"
     yq -i '.spec.url = "https://10.42.0.1/charts" | .spec.certSecretRef.name = "nixos-git-ca"' "$root/kyverno-chart/repository.yaml"
@@ -95,24 +79,17 @@
     git rev-parse HEAD >"$out/second"
     mv .git "$out/proof.git"
   '';
-  deployment = pkgs.runCommand "scheduler.json" {nativeBuildInputs = [pkgs.yq-go];} ''
-    yq -o=json 'select(.kind=="Deployment")' ${tree}/clusters/erebonia/woodpecker-agent/agent.yaml > "$out"
-    substituteInPlace "$out" --replace-fail '${"$"}{agent}' "$(cat ${refs.agent})" --replace-fail saint-arkh.internal 192.0.2.1
-  '';
 in
   pkgs.testers.runNixOSTest {
     name = "woodpecker-integration";
     nodes.machine = {config, ...}: let
       chartRepo = pkgs.runCommand "kyverno-helm-repository" {nativeBuildInputs = [pkgs.kubernetes-helm];} ''
         mkdir -p "$out"
-        cp ${config.services.k3s.autoDeployCharts.kyverno.package} "$out/kyverno-3.8.1.tgz"
+        cp ${package} "$out/kyverno-${chart.version}.tgz"
         helm repo index "$out"
       '';
       git = config.services.flux.git;
-      template = import ./flux-pilot/legacy.nix {
-        inherit pkgs;
-        inherit (git) source;
-      };
+      template = git.source;
       # The VM's actual commit exists only after building the Git mirror.
       stage = revision: images: let
         delivery = import ../../lib/common/cluster/local-images/delivery.nix {
@@ -138,20 +115,7 @@ in
           environment.systemPackages = [pkgs.jq pkgs.kubernetes-helm];
           environment.variables.KUBECONFIG = "/etc/rancher/k3s/k3s.yaml";
           environment.etc = {
-            "handoff/scripts".source = ../../scripts;
-            "handoff/docs/operations/retire-kyverno.yaml".source = ../../docs/operations/retire-kyverno.yaml;
             "stage".source = stage "revision" images;
-            # Recreate #403's last direct roots only in the handoff VM.
-            "legacy-roots".source = pkgs.writeShellScript "legacy-roots" ''
-              set -eu
-              dir=/var/lib/rancher/k3s/server/manifests
-              infra=${tree}/infrastructure/erebonia
-              ln -s "$infra/ci.yaml" "$dir/flux-ci.yaml"
-              ln -s "$infra/kyverno-root.yaml" "$dir/flux-kyverno-root.yaml"
-              for file in "$infra"/ci/*-root.yaml; do
-                sed 's/${"$"}{ciSource}/ci-'"$(cat ${remote}/revision)"'/g' "$file" >"$dir/flux-$(basename "$file")"
-              done
-            '';
             "second".source = stage "second" nextImages;
           };
 
@@ -172,20 +136,7 @@ in
               (kyvernoImage "kyverno" "sha256:dcd8cf6de2158cd8334fc728f9c4eb521e2c006320a59d69a9b91af87ac8f41c" "sha256-YPo68cHZna4LLP2m9n2OzxlBHXhBZ/nK4xQcjCRUU1o=")
               (kyvernoImage "kyvernopre" "sha256:e72b2309cde1d77de494c17e519dfe1dff9c1ee4d64327e80298a018bb612628" "sha256-ML8q1jDmZG+FwZZ36ZMCh+fI0mkfInQMMklKT+keTWQ=")
             ];
-            autoDeployCharts.kyverno = legacy;
             manifests.flux-root.source = lib.mkForce "/run/proof/root.json";
-            manifests.flux-infrastructure.enable = false;
-            manifests.flux-pilot.source = ./flux-pilot/pilot.yaml;
-            manifests.flux-platform.source = tree + "/infrastructure/erebonia/platform.yaml";
-            manifests.woodpecker-ci.source = fixture.builds;
-            manifests.woodpecker-ci-worker-vm.content = [
-              {
-                apiVersion = "v1";
-                kind = "Namespace";
-                metadata.name = "woodpecker-ci-workers";
-              }
-            ];
-            manifests.kyverno-builds-policies.source = fixture.policies;
           };
         }
       ];
@@ -202,61 +153,21 @@ in
       policies = "require-runsc-in-builds pin-woodpecker-workspace-init restrict-image-registry-in-builds"
       try:
           machine.wait_until_succeeds("k3s crictl images", timeout=180)
-          machine.succeed("${preload}")
-          machine.wait_until_succeeds(k + "-n kyverno rollout status deploy/kyverno-admission-controller --timeout=10s", timeout=240)
-          machine.wait_until_succeeds(k + "get clusterpolicies " + policies, timeout=150)
-          machine.succeed(k + "wait --for=condition=Ready clusterpolicies " + policies + " --timeout=120s")
           machine.succeed("ip addr add 192.0.2.1/32 dev lo")
           machine.succeed("${python}/bin/python -u ${coordinator}/server.py ${refs.dotfilesCiNix} >/tmp/rpc.log 2>&1 &")
-          machine.succeed(k + "-n woodpecker-system create secret generic woodpecker-agent-secret --from-literal=WOODPECKER_AGENT_SECRET=test-only")
-          machine.succeed(k + "create -f ${deployment}")
-          check = "PATH=${pkgs.jq}/bin:$PATH bash ${../../scripts/check-woodpecker-admission.sh}"
-          machine.wait_until_succeeds(check, timeout=120)
-          migrate = "cd /etc/handoff && bash scripts/lib/migrate-ci.sh "
-          machine.succeed(migrate + "--prepare")
-          machine.succeed("bash /etc/stage", "bash /etc/legacy-roots")
-          machine.wait_until_succeeds(k + "-n flux-system wait --for=condition=Ready kustomization/kyverno-chart --timeout=10s", timeout=300)
-          machine.succeed("rm -f /var/lib/rancher/k3s/server/manifests/kyverno.yaml")
-          machine.succeed(migrate + "--agent")
-          machine.succeed(migrate + "--agent")
-          machine.succeed("helm history kyverno -n kyverno -o json | jq -e '.[-1].revision==2 and .[-1].status==\"deployed\"'")
-          machine.fail(k + "get validatingadmissionpolicy/hold-kyverno")
-          machine.fail(k + "get validatingadmissionpolicy/drain-woodpecker")
-          machine.fail(k + "-n kube-system get helmcharts.helm.cattle.io/kyverno")
           flux = k + "-n flux-system "
-          with subtest("Retire the live pilot, adopt CI publishers and preserve running resources"):
-              machine.wait_until_succeeds(flux + "wait --for=condition=Ready kustomization/nixos --timeout=10s")
-              def identities():
-                  return [
-                      machine.succeed(k + cmd + " -o jsonpath='{.metadata.uid}'")
-                      for cmd in [
-                          "-n flux-system get secret/nixos-git-ca",
-                          "-n flux-system get gitrepository/nixos",
-                          "-n flux-system get kustomization/woodpecker-agent",
-                          "-n flux-system get role/publish-woodpecker-agent",
-                          "-n flux-platform get helmrelease/kyverno",
-                          "-n woodpecker-system get deployment/woodpecker-agent",
-                          "get clusterpolicy/require-runsc-in-builds",
-                      ]
-                  ] + [machine.succeed(k + "-n woodpecker-system get pods -o jsonpath='{.items[*].metadata.uid}'")]
-              before = identities()
-              machine.succeed("bash /etc/handoff/scripts/lib/retire-flux-bootstrap.sh")
-              machine.fail(k + "get namespace/flux-pilot")
-              machine.fail(flux + "get serviceaccount/nixos")
-              machine.fail(flux + "get kustomization/nixos")
-              machine.succeed(check)
-              machine.succeed("""
-                  cd /var/lib/rancher/k3s/server/manifests
-                  jq '.items = .items[0:2]' /run/proof/root.json > /run/proof/source.json
-                  ln -s /run/proof/source.json flux-root.yaml
-                  ln -s ${tree}/bootstrap/erebonia/infrastructure.yaml flux-infrastructure.yaml
-              """)
+          check = "PATH=${pkgs.jq}/bin:$PATH bash ${../../scripts/check-woodpecker-admission.sh}"
+          with subtest("Bootstrap the agent and policies through Flux"):
+              machine.succeed("bash /etc/stage")
+              machine.wait_until_succeeds(k + "get namespace woodpecker-system", timeout=420)
+              machine.succeed(k + "-n woodpecker-system create secret generic woodpecker-agent-secret --from-literal=WOODPECKER_AGENT_SECRET=test-only")
               for name in ["infrastructure", "ci-workloads", "kyverno", "build-policies", "woodpecker-agent"]:
-                  machine.wait_until_succeeds(flux + "wait --for=condition=Ready kustomization/" + name + " --timeout=10s", timeout=180)
+                  machine.wait_until_succeeds(flux + "wait --for=condition=Ready kustomization/" + name + " --timeout=10s", timeout=300)
               machine.succeed(flux + "get kustomization/woodpecker-agent -o json | jq -e '.metadata.labels[\"kustomize.toolkit.fluxcd.io/name\"] == \"ci-workloads\"'")
-              machine.fail(k + "-n kube-system get addon/flux-woodpecker-agent-root")
-              assert before == identities()
-              machine.succeed(check)
+              machine.succeed("helm history kyverno -n kyverno -o json | jq -e '.[-1].revision==1 and .[-1].status==\"deployed\"'")
+              machine.fail(k + "-n kube-system get helmcharts.helm.cattle.io/kyverno")
+              machine.succeed(k + "wait --for=condition=Ready clusterpolicies " + policies + " --timeout=120s")
+              machine.wait_until_succeeds(check, timeout=120)
               attack = k + "-n woodpecker-builds --as=system:serviceaccount:flux-system:publish-woodpecker-agent patch rolebinding/woodpecker-agent --dry-run=server --type=merge -p "
               result = machine.fail(attack + shlex.quote(json.dumps({"subjects": [
                   {"kind": "ServiceAccount", "namespace": "flux-system", "name": "publish-woodpecker-agent"}

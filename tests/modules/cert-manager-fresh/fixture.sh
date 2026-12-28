@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-: "${pilot:?}" "${tree:?}" "${registry:?}" "${template:?}"
+: "${tree:?}" "${registry:?}" "${template:?}"
 export STEPPATH=/var/lib/test-ca
 if [[ ! -f $STEPPATH/config/ca.json ]]; then
   install -m 700 -d "$STEPPATH"
@@ -20,12 +20,10 @@ if [[ ! -e proof.git ]]; then
   git config user.email test@example.org
   git config http.receivepack false
   cp -r "$tree" kubernetes
-  chmod u+w kubernetes/clusters/erebonia
-  cp "$pilot"/*.yaml kubernetes/clusters/erebonia/
   chmod -R u+w kubernetes
-  # The disposable cluster has no Internet route. Use k3s's bundled pause
-  # image for the unrelated pilot while keeping its security context.
-  yq -i '.spec.template.spec.containers[0].image = "docker.io/rancher/mirrored-pause@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4"' kubernetes/clusters/erebonia/pilot.yaml
+  # Install the publisher boundary before exercising the real chart.
+  infra=kubernetes/infrastructure/erebonia/kustomization.yaml
+  yq -i '.resources = ["platform.yaml"] | del(.patches)' "$infra"
   issuer=kubernetes/clusters/erebonia/issuers/step-ca.yaml
   bundle=$(cat "$STEPPATH"/certs/{root_ca,intermediate_ca}.crt | base64 -w0)
   export bundle
@@ -43,8 +41,10 @@ if [[ ! -e proof.git ]]; then
     .spec.targetNamespace = "broken" | .spec.storageNamespace = "broken" |
     .spec.chartRef.name = "broken" | del(.spec.values)' "$base/release.yaml" >broken/release.yaml
   cp "$base/kustomization.yaml" broken/
-  for version in stage adopt upgrade; do
-    if [[ $version = upgrade ]]; then
+  for version in stage base upgrade; do
+    if [[ $version = base ]]; then
+      yq '.resources = ["platform.yaml", "roots.yaml"]' "$tree/infrastructure/erebonia/kustomization.yaml" >"$infra"
+    elif [[ $version = upgrade ]]; then
       yq -i '.spec.values.replicaCount = 2' "$base/release.yaml"
       yq -i '.metadata.annotations.rehearsal = "upgrade"' "$issuer"
     fi
@@ -52,16 +52,11 @@ if [[ ! -e proof.git ]]; then
     git commit --allow-empty -m "$version"
     git rev-parse HEAD >"$version"
   done
-  test "$(git rev-parse HEAD~:kubernetes)" = "$(git rev-parse HEAD~2:kubernetes)"
-  # The working tree now contains the upgrade marker. Freeze the original
-  # issuer independently for both legacy boot and offline restore.
-  git show "$(cat stage):$issuer" >legacy-issuer.yaml
-  chmod 0444 legacy-issuer.yaml
   mv .git proof.git
 fi
 
 # Bind the runtime ACME and Git trust anchors without embedding private keys in Nix.
-for selection in stage adopt upgrade; do
+for selection in stage base upgrade; do
   jq --rawfile ca ca.crt --arg rev "$(cat "$selection")" '
     (.items[] | select(.kind == "Secret").stringData."ca.crt") = $ca |
     (.items[] | select(.kind == "GitRepository").spec.ref.commit) = $rev

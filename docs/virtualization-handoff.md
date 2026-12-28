@@ -123,24 +123,17 @@ both writers and [restore independently](operations/cert-manager-recovery.md#ind
   recovery and storage. Never deploy the Erebonia-specific attachment there
   without review. The shared operator base is for x86_64 Linux.
 
-The [disposable test](../tests/modules/virtualization-adoption) uses
-`nix build --no-link -L .#virtualization-adoption` on a nested KVM builder.
-It uses a local Git server, an isolated DHCP peer and a CirrOS guest.
-It cannot establish production reachability or recovery access.
-
-For a smaller rehearsal run `nix build --no-link -L .#virtualization-network-adoption`.
-It uses a test activation with the same two holds, exercises the network
-transfer and server-side dry-runs the two compute inventories. The legacy
-KubeVirt API and singleton exist, but the operator image is deliberately
-absent. Expect image pull failures for that Deployment in this mode. It
-cannot qualify guest traffic, running KubeVirt controllers or reboot.
+Run `./scripts/agent-preflight.sh flux-bootstrap-guards` to check the
+rendered inventory, image pins, publisher permissions and dependency order.
+Verify guest traffic and independent recovery on the target platform.
+The one-time adoption rehearsals have been retired.
 
 Flux fetches `rke2-multus` version `v4.2.411` from
 [Rancher’s Helm repository](https://rke2-charts.rancher.io/index.yaml).
 Fresh fetches require upstream access over the ordinary pod network.
 Git pins the version. The migration checks the fetched chart digest against
-the original Nix pin before retiring the old writer. The isolated VM serves
-a verified copy through its own HTTPS Helm repository.
+the original Nix pin before retiring the old writer. The static check renders
+the same pinned chart.
 
 The [KubeVirt v1.8.3 operator manifest](https://github.com/kubevirt/kubevirt/releases/download/v1.8.3/kubevirt-operator.yaml)
 is vendored unmodified with its [upstream Apache 2.0 license](../kubernetes/bases/kubevirt-operator/LICENSE).

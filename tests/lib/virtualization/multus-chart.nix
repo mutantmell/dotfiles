@@ -1,4 +1,4 @@
-# Test-only input for rendering and the isolated Helm repository.
+# Verify the pinned chart and render it in the static inventory check.
 {pkgs}:
 pkgs.fetchurl {
   name = "rke2-charts.rancher.io-rke2-multus-4.2.411.tgz";

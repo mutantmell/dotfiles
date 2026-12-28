@@ -18,7 +18,7 @@
       '';
   in
     pkgs.runCommand "cert-manager-${name}.tar" {nativeBuildInputs = [pkgs.jq];} ''
-      # Match the original chart's tag and retain the digest for adoption.
+      # Keep the chart tag and the digest used by the Flux release.
       jq --arg ref "${repo}:${version}" '.manifests[0].annotations["io.containerd.image.name"] = $ref' ${layout}/index.json >index.json
       tar --sort=name --mtime=@1 --owner=0 --group=0 -cf "$out" index.json -C ${layout} oci-layout blobs
     '';

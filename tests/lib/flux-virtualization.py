@@ -10,7 +10,7 @@ import yaml
 tree, fixture, current, archive = map(Path, sys.argv[1:])
 bootstrap = tree / "infrastructure/erebonia"
 pins = json.loads((fixture / "images.json").read_text())
-legacy = json.loads((fixture / "legacy.json").read_text())
+expected_inventory = json.loads((fixture / "inventory.json").read_text())
 
 
 def load(name):
@@ -109,7 +109,7 @@ hr = release["spec"]
 assert hr["chartRef"] == {"kind": "HelmChart", "namespace": "flux-system", "name": chart["metadata"]["name"]}
 assert hr["releaseName"] == "multus" and hr["serviceAccountName"] == "install-platform"
 assert hr["storageNamespace"] == hr["targetNamespace"] == "kube-system"
-assert hr["values"]["config"] == legacy["multus"]["values"]["config"]
+assert hr["values"]["config"] == expected_inventory["multus"]
 render = subprocess.check_output(["helm", "template", "multus", archive, "-n", "kube-system", "-f", "-"], input=json.dumps(hr["values"]).encode())
 ds, = [o for o in yaml.safe_load_all(render) if o and o["kind"] == "DaemonSet"]
 pod = ds["spec"]["template"]["spec"]
@@ -122,9 +122,9 @@ for c in pod["containers"] + pod["initContainers"]:
     original, digest = c["image"].split("@")
     assert digest == pins["macvtap-cni"]["digest"]
     c["image"] = original
-assert [cm, ds] == legacy["macvtap-cni"]
-assert inventory["guest-network"] == legacy["dev-machines-namespace"] + legacy["cluster-vlan51-nad"]
-assert inventory["kubevirt"] == legacy["kubevirt-cr"]
+assert [cm, ds] == expected_inventory["macvtap-cni"]
+assert inventory["guest-network"] == expected_inventory["guest-network"]
+assert inventory["kubevirt"] == expected_inventory["kubevirt"]
 upstream = tree / "bases/kubevirt-operator/kubevirt-operator.yaml"
 assert hashlib.sha256(upstream.read_bytes()).hexdigest() == "1281a4c500db8818c92da6e917411816ea795833f28de618f481d3ce3bfef7a9"
 upstream_namespace, *upstream_operator = yaml.safe_load_all(upstream.read_text())

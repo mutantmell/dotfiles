@@ -7,7 +7,7 @@
     map (name: let
       inherit (pkgs.mmell.lib.data.network.forHost name) host;
     in ["${host.ipv4}/32" "${host.ipv6}/128"]) ["creil" "zeiss" "saint-arkh"];
-  multusChart = import ../modules/virtualization-adoption/multus-chart.nix {inherit pkgs;};
+  multusChart = import ./virtualization/multus-chart.nix {inherit pkgs;};
   inherit (import ../../lib/common/cluster/flux-bootstrap.nix {inherit pkgs;}) bootstrapModule;
 
   # Avoid unrelated bootloader and filesystem assertions in these evaluation-only hosts.
@@ -104,7 +104,7 @@ in
       cp ${../../docs/operations/retire-multus.yaml} workstation/docs/operations/retire-multus.yaml
       python ${./flux-infrastructure.py} ${../../kubernetes}
       python ${./flux-ci.py} ${../../kubernetes} '${builtins.toJSON ciHosts}'
-      python ${./flux-virtualization.py} ${../../kubernetes} ${../modules/virtualization-adoption} ${../../scripts/lib/kubevirt-current.jq} ${multusChart}
+      python ${./flux-virtualization.py} ${../../kubernetes} ${./virtualization} ${../../scripts/lib/kubevirt-current.jq} ${multusChart}
       bash ${./migrate-cert-manager.sh} "$PWD/workstation"
       python ${./flux-platform.py} ${../../kubernetes} \
         ${pkgs.mmell.lib.data.pki.root} ${pkgs.mmell.lib.data.pki.intermediate} \

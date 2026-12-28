@@ -13,7 +13,6 @@ pub() { k -n flux-platform "$@"; }
 cm() { k -n cert-manager "$@"; }
 """
 profile = "/nix/var/nix/profiles/system"
-in_place = bool("@inPlace@")
 
 
 def run(command: str) -> str:
@@ -37,23 +36,11 @@ def ready() -> None:
 
 
 def stage(phase: str) -> None:
-    system = baseline if phase == "legacy" else baseline + "/specialisation/" + phase
+    system = baseline + "/specialisation/" + phase
     run(f"""
         nix-env -p {profile} --set $(readlink -f {system})
         {profile}/bin/switch-to-configuration boot
         test {profile} -ef {system}
-    """)
-
-
-def continuity() -> str:
-    return run("""
-        cat /proc/sys/kernel/random/boot_id
-        systemctl is-active k3s
-        systemctl show -p InvocationID -p MainPID k3s
-        k -n flux-pilot get pod -l app=git-pilot -o json |
-          jq -ec 'select((.items|length)==1) | .items[0] |
-            select(.metadata.deletionTimestamp==null and .status.containerStatuses[0].ready) |
-            [.metadata.uid,.status.containerStatuses[0].containerID]'
     """)
 
 
@@ -183,8 +170,8 @@ def backup() -> None:
         cd /
         umount /backup
     """)
-    stage("legacy")
-    boot("legacy")
+    stage("base")
+    boot("base")
     assert identity() == initial
     history(1)
 
@@ -206,30 +193,16 @@ def restore() -> None:
         cd /var/lib/rancher/k3s/server
         cmp token /backup/k3s/server/token
         cmp db/state.db /backup/k3s/server/db/state.db
-        for file in manifests/{cert-manager,stepca-clusterissuer}.yaml static/charts/cert-manager.tgz; do
-          test -L "$file"
-          test "$file" -ef "/backup/k3s/server/$file"
-        done
-        test ! -L manifests/flux-platform.yaml
-        test ! -L manifests/flux-platform-roots.yaml
+        test -L manifests/flux-infrastructure.yaml
         umount /backup
     """)
-    stage("legacy")
-    boot("legacy")
+    stage("base")
+    boot("base")
     run("""
-        ks wait --for=condition=complete job/helm-install-cert-manager --timeout=120s
-        ks get helmcharts.helm.cattle.io cert-manager -o json |
-          jq -e '.metadata.annotations["helmcharts.helm.cattle.io/unmanaged"]==null'
-        ks get addon/stepca-clusterissuer addon/cert-manager
-        remaining=$(pub get helmrelease --ignore-not-found -o name)
-        test -z "$remaining"
-        remaining=$(flux get kustomization/cert-manager kustomization/issuers --ignore-not-found -o name)
-        test -z "$remaining"
         remaining=$(k get configmap/post-backup --ignore-not-found -o name)
         test -z "$remaining"
     """)
-    history(1)
-    issuer_marker()
+    healthy("base", 1)
     # Restored readiness conditions can predate the current webhook endpoint.
     run("cmctl check api --wait=3m")
     renew()
@@ -246,7 +219,7 @@ def admission() -> None:
         k get validatingadmissionpolicybinding publish-platform isolate-platform
         remaining=$(flux get kustomization/cert-manager kustomization/issuers --ignore-not-found -o name)
         test -z "$remaining"
-        for id in nixos publish-platform publish-issuers; do
+        for id in publish-platform publish-issuers; do
           denied() {
             response=$(k --as="system:serviceaccount:flux-system:$id" auth can-i "$@" || true)
             test "$response" = no
@@ -341,7 +314,7 @@ def broken_release() -> None:
         yq 'select(.metadata.name=="cert-manager") | .metadata.name="broken" |
           .spec.path="./broken" | .spec.timeout="45s"' /etc/roots.yaml | k create -f -
     """)
-    broken_at("adopt")
+    broken_at("base")
 
 
 def broken_at(phase: str) -> None:
@@ -372,40 +345,12 @@ def remove_broken() -> None:
     """)
 
 
-def interrupted_adoption() -> None:
-    # Git remains reachable. No cached OCI artifact exists on this first boot.
-    source_ready("adopt")
-    wait("""
-        pub get ocirepository/cert-manager-v1-20-2 -o json |
-          jq -e 'any(.status.conditions[]; .status=="False" and (.message | contains("503")))'
-    """)
-    run("""
-        pub wait --for=create helmrelease/cert-manager --timeout=60s
-        flux patch kustomization issuers --type=merge -p '{"spec":{"suspend":true}}'
-        flux patch kustomization cert-manager --type=merge -p '{"spec":{"suspend":true}}'
-        pub patch helmrelease cert-manager --field-manager=flux-client-side-apply --type=merge -p '{"spec":{"suspend":true}}'
-        rm /var/lib/proof/interrupt
-        pub annotate --overwrite ocirepository/cert-manager-v1-20-2 reconcile.fluxcd.io/requestedAt=$(cat /proc/sys/kernel/random/uuid)
-        pub wait --for=condition=Ready ocirepository/cert-manager-v1-20-2 --timeout=120s
-        flux patch kustomization cert-manager --type=merge -p '{"spec":{"suspend":false}}'
-    """)
-    retired()
-    history(1)
-    assert identity() == initial
-    run("""
-        pub get helmrelease cert-manager -o json | jq -e '.spec.suspend==true'
-        pub patch helmrelease cert-manager --field-manager=flux-client-side-apply --type=merge -p '{"spec":{"suspend":false}}'
-    """)
-    root_ready("adopt", "cert-manager", 2)
-    run("flux patch kustomization issuers --type=merge -p '{\"spec\":{\"suspend\":false}}'")
-
-
 def fail_chart(revision: int) -> None:
     # Inject the fault in the disposable root and let Flux apply the broken
     # HelmRelease. A direct patch to the release could race drift repair.
     run("""
         flux patch kustomization cert-manager --type=merge -p '{
-          "spec":{"timeout":"45s","patches":[{"target":{"kind":"HelmRelease","name":"cert-manager"},
+          "spec":{"dependsOn":null,"timeout":"45s","patches":[{"target":{"kind":"HelmRelease","name":"cert-manager"},
           "patch":"- op: replace\\n  path: /spec/values/replicaCount\\n  value: -1"}]}}'
     """)
     wait(f"cm get secret sh.helm.release.v1.cert-manager.v{revision} "
@@ -431,7 +376,7 @@ def fail_chart(revision: int) -> None:
 
 
 def recover() -> None:
-    source_ready("adopt")
+    source_ready("base")
     run("""
         flux patch kustomization cert-manager --type=merge -p '{"spec":{"patches":null,"timeout":"10m","suspend":false}}'
     """)
@@ -450,171 +395,61 @@ def recover() -> None:
             .type=="Ready" and .status=="True" and .observedGeneration==$g)'
     """)
     trigger("kustomization/cert-manager")
-    root_ready("adopt", "cert-manager", 2)
+    root_ready("base", "cert-manager", 2)
     run("flux patch kustomization issuers --type=merge -p '{\"spec\":{\"suspend\":false}}'")
-    healthy("adopt", 6)
+    healthy("base", 5)
 
 
 machine.start()
 try:
     ready()
     baseline = run("readlink -f /run/current-system")
-    legacy = run("cat /etc/phase") == "legacy"
-    source_ready("stage")
-    if legacy:
-        with subtest("Establish the legacy chart and real ACME account"):
-            run("""
-                ks wait --for=create job/helm-install-cert-manager --timeout=120s
-                ks wait --for=condition=complete job/helm-install-cert-manager --timeout=240s
-                cmp /var/lib/rancher/k3s/server/static/charts/cert-manager.tgz /etc/chart.tgz
-            """)
-            history(1)
-            issuance()
-            issuer_marker()
-            initial = identity(capture=True)
-            renew()
-            assert identity() == initial
-        with subtest("Freeze writes and verify recovery inputs on independent media"):
-            backup()
-        with subtest("Retire both legacy writers under guard before publishing"):
-            root_ready("stage", "nixos", 1)
-            run("k -n flux-pilot rollout status deployment/git-pilot --timeout=120s")
-            running = continuity()
-            machine.copy_from_host("@retire@", "/tmp/retire.sh")
-            worker = "bash /tmp/retire.sh"
-            inputs = "/etc/guard.yaml /var/lib/proof/legacy-issuer.yaml"
-            marker = "/var/lib/rancher/k3s/server/manifests/flux-platform-roots.yaml.skip"
-            machine.fail(shell + f"{worker} --apply {inputs}")  # Missing skip marker
-            run(f"{worker} --check {inputs}")
-            migrate = "cd /tmp/migration && bash scripts/lib/migrate-cert-manager.sh"
-            if in_place:
-                machine.copy_from_host("@migrate@", "/tmp/migrate.sh")
-                run("""
-                    mkdir -p /tmp/migration/{scripts/lib,docs/operations}
-                    cd /tmp/migration
-                    cp /tmp/migrate.sh scripts/lib/migrate-cert-manager.sh
-                    cp /tmp/retire.sh scripts/lib/retire-helmchart.sh
-                    cp /etc/guard.yaml docs/operations/retire-cert-manager.yaml
-                    cp -r /var/lib/proof/kubernetes .
-                    cp /var/lib/proof/legacy-issuer.yaml kubernetes/clusters/erebonia/issuers/step-ca.yaml
-                    cp /etc/release.yaml kubernetes/bases/cert-manager/release.yaml
-                """)
-                run(f"{migrate} --prepare")
-                machine.fail(shell + f"{migrate} --apply")  # No new manifests yet
-                run(f"""
-                    test -f {marker}
-                    nix-env -p {profile} --set $(readlink -e {baseline}/specialisation/adopt)
-                    {profile}/bin/switch-to-configuration switch
-                    cmp /etc/roots.yaml /var/lib/rancher/k3s/server/manifests/flux-platform-roots.yaml
-                """)
-                assert continuity() == running
-                source_ready("adopt")
-                root_ready("adopt", "nixos", 1)
-                admission()
-            else:
-                run(f"touch {marker}")
-                stage("stage")
-            run(f"{worker} --check {inputs}")
-            # Change only the checker's view of live API responses. Never
-            # publish a real chart override or tamper with the actual Job.
-            for query, edit, reason in [
-                ("get helmcharts.helm.cattle.io cert-manager ", '.spec.set={"replicaCount": 3}', "unexpected HelmChart"),
-                ("get job/helm-install-cert-manager ", '.metadata.ownerReferences[0].uid="foreign"', "unexpected installer"),
-                ("get clusterissuers.cert-manager.io -A ", ".items += [.items[0]]", "unexpected AddOn inventory"),
-            ]:
-                status, output = machine.execute(shell + f"""
-                    k3s() {{
-                        if [[ "$*" == *"{query}"* ]]; then
-                            command k3s "$@" | jq '{edit}'
-                        else
-                            command k3s "$@"
-                        fi
-                    }}
-                    export -f k3s
-                    {worker} --check {inputs} 2>&1
-                """)
-                assert status != 0 and reason in output, output
-            history(1)
-            assert identity() == initial
-            if in_place:
-                run(f"""
-                    touch /var/lib/proof/interrupt
-                    (set +e; {migrate} --apply; echo $? >/tmp/result) >/tmp/apply.log 2>&1 </dev/null &
-                """)
-                wait(f"test ! -e {marker} || test -e /tmp/result")
-                run(f"cat /tmp/apply.log; test ! -e {marker}")
-            else:
-                run(f"{worker} --apply {inputs}")
-                machine.fail(shell + f"{worker} --apply {inputs}")
-                run(f"unlink {marker}")
-                boot("stage")
-            retired()
-            history(1)
-            assert identity() == initial
-    if not in_place:
-        with subtest("Staging accepts the real release and rejects privilege escalation"):
-            retired()
-            source_ready("stage")
-            root_ready("stage", "nixos", 1)
-            admission()
-    with subtest("Publish the dedicated cert-manager and issuer roots"):
-        if in_place and legacy:
-            wait("ks get addon/flux-platform-roots", seconds=75)
-        else:
-            if legacy:
-                run("touch /var/lib/proof/interrupt")
-            stage("adopt")
-            boot("adopt")
-        if legacy:
-            interrupted_adoption()
-            if in_place:
-                wait("test -s /tmp/result")
-                run('cat /tmp/apply.log; test "$(cat /tmp/result)" = 0')
-                machine.fail(shell + f"{migrate} --apply")
-        revision = 2 if legacy else 1
-        healthy("adopt", revision)
+    with subtest("Platform admission rejects privilege escalation before publication"):
+        retired()
+        source_ready("stage")
+        admission()
+    with subtest("Install the chart and verify real ACME issuance and renewal"):
+        stage("base")
+        boot("base")
+        healthy("base", 1)
         protected()
-        if not legacy:
-            issuance()
-            initial = identity(capture=True)
+        issuance()
+        initial = identity(capture=True)
         renew()
         assert identity() == initial
-    if legacy:
-        if in_place:
-            assert continuity() == running
-        with subtest("Remove the temporary guard and reboot with Flux as the sole writer"):
-            run("k delete -f /etc/guard.yaml")
-            boot("adopt")
-            healthy("adopt", 2)
-            assert identity() == initial
-        with subtest("Automatic recovery after loss of Git"):
-            run("systemctl stop nginx")
-            trigger("gitrepository/nixos")
-            run("flux wait --for=condition=Ready=false gitrepository/nixos --timeout=120s")
-            assert identity() == initial
-            run("systemctl start nginx")
-            source_ready("adopt")
-        with subtest("An unrelated chart failure does not block the issuer at a new SHA"):
-            broken_release()
-            stage("upgrade")
-            boot("upgrade")
-            healthy("upgrade", 3)
-            broken_at("upgrade")
-            assert identity() == initial
-            remove_broken()
-        with subtest("Return to the first compatible generation without changing owners"):
-            stage("adopt")
-            boot("adopt")
-            healthy("adopt", 4)
-            assert identity() == initial
-        with subtest("A failed cert-manager upgrade blocks issuer reconciliation until recovery"):
-            fail_chart(5)
-            recover()
-            renew()
-            assert identity() == initial
-        with subtest("Fence both writers and restore the complete legacy checkpoint offline"):
-            fail_chart(7)
-            restore()
+    with subtest("Capture a Flux-managed checkpoint on independent media"):
+        backup()
+    with subtest("Automatic recovery after loss of Git"):
+        run("systemctl stop nginx")
+        trigger("gitrepository/nixos")
+        run("flux wait --for=condition=Ready=false gitrepository/nixos --timeout=120s")
+        assert identity() == initial
+        run("systemctl start nginx")
+        source_ready("base")
+    with subtest("An unrelated chart failure does not block the issuer at a new SHA"):
+        broken_release()
+        stage("upgrade")
+        boot("upgrade")
+        healthy("upgrade", 2)
+        broken_at("upgrade")
+        assert identity() == initial
+        remove_broken()
+    with subtest("Return to the first compatible generation"):
+        stage("base")
+        boot("base")
+        healthy("base", 3)
+        assert identity() == initial
+    with subtest("A failed upgrade blocks issuer reconciliation until recovery"):
+        # Hold the parent to prevent drift repair. Remove the dependency on
+        # that suspended parent during fault injection so the child still runs.
+        run("flux patch kustomization infrastructure --type=merge -p '{\"spec\":{\"suspend\":true}}'")
+        fail_chart(4)
+        recover()
+        renew()
+        assert identity() == initial
+    with subtest("Restore the Flux checkpoint offline and renew"):
+        fail_chart(6)
+        restore()
 except Exception:
     print(machine.execute(shell.replace("set -eo pipefail", "") + """
         systemctl --failed

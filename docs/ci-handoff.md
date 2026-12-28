@@ -95,20 +95,11 @@ k3s kubectl -n woodpecker-ci-workers delete vmi/woodpecker-ci-worker
 KubeVirt recreates the instance from the Flux-managed VM. Repeat both
 backend checks, including after the next planned boot.
 
-## Rehearsal coverage
+## Ongoing checks
 
-On a nested KVM builder run the two opt-in tests separately.
-
-```bash
-nix build --no-link -L .#woodpecker-integration
-nix build --no-link -L .#virtualization-adoption
-```
-
-The first uses the existing agent RPC fixture, real Kubernetes admission,
-a local Helm mirror and a Git origin. It exercises interrupted import,
-source outage, retry and selection of the earlier image set. The second
-uses the worker VM declaration with smaller resources and a CirrOS disk,
-omitting the scheduler dependency in that isolated cluster. It checks live
-instance preservation, replacement and reboot. The real cloud-init
-credential, 16 GiB guest, server connection and both live jobs still need
-the operator checks above.
+Run `nix build --no-link -L .#woodpecker-integration` on an x86_64 KVM
+builder. Flux installs Kyverno, build policies and the agent from local
+mirrors into an empty cluster. The RPC fixture exercises real Kubernetes
+admission, workspace cleanup, interrupted imports, Git outage and recovery.
+Use the operator checks above for the KubeVirt worker, actual credentials,
+server connection and both live jobs.

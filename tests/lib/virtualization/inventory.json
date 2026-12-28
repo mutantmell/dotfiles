@@ -1,29 +1,4 @@
 {
-  "cluster-vlan51-nad": [
-    {
-      "apiVersion": "k8s.cni.cncf.io/v1",
-      "kind": "NetworkAttachmentDefinition",
-      "metadata": {
-        "annotations": {
-          "k8s.v1.cni.cncf.io/resourceName": "macvtap.network.kubevirt.io/vlan51"
-        },
-        "name": "cluster-vlan51",
-        "namespace": "dev-machines"
-      },
-      "spec": {
-        "config": "{\"cniVersion\":\"0.3.1\",\"mtu\":1500,\"name\":\"cluster-vlan51\",\"type\":\"macvtap\"}"
-      }
-    }
-  ],
-  "dev-machines-namespace": [
-    {
-      "apiVersion": "v1",
-      "kind": "Namespace",
-      "metadata": {
-        "name": "dev-machines"
-      }
-    }
-  ],
   "macvtap-cni": [
     {
       "apiVersion": "v1",
@@ -155,7 +130,39 @@
       }
     }
   ],
-  "kubevirt-cr": [
+  "multus": {
+    "cni_conf": {
+      "binDir": "/var/lib/rancher/k3s/data/cni/",
+      "confDir": "/var/lib/rancher/k3s/agent/etc/cni/net.d",
+      "kubeconfig": "/var/lib/rancher/k3s/agent/etc/cni/net.d/multus.d/multus.kubeconfig",
+      "multusAutoconfigDir": "/var/lib/rancher/k3s/agent/etc/cni/net.d"
+    },
+    "fullnameOverride": "multus"
+  },
+  "guest-network": [
+    {
+      "apiVersion": "v1",
+      "kind": "Namespace",
+      "metadata": {
+        "name": "dev-machines"
+      }
+    },
+    {
+      "apiVersion": "k8s.cni.cncf.io/v1",
+      "kind": "NetworkAttachmentDefinition",
+      "metadata": {
+        "annotations": {
+          "k8s.v1.cni.cncf.io/resourceName": "macvtap.network.kubevirt.io/vlan51"
+        },
+        "name": "cluster-vlan51",
+        "namespace": "dev-machines"
+      },
+      "spec": {
+        "config": "{\"cniVersion\":\"0.3.1\",\"mtu\":1500,\"name\":\"cluster-vlan51\",\"type\":\"macvtap\"}"
+      }
+    }
+  ],
+  "kubevirt": [
     {
       "apiVersion": "kubevirt.io/v1",
       "kind": "KubeVirt",
@@ -184,19 +191,5 @@
         }
       }
     }
-  ],
-  "multus": {
-    "targetNamespace": "kube-system",
-    "values": {
-      "config": {
-        "cni_conf": {
-          "binDir": "/var/lib/rancher/k3s/data/cni/",
-          "confDir": "/var/lib/rancher/k3s/agent/etc/cni/net.d",
-          "kubeconfig": "/var/lib/rancher/k3s/agent/etc/cni/net.d/multus.d/multus.kubeconfig",
-          "multusAutoconfigDir": "/var/lib/rancher/k3s/agent/etc/cni/net.d"
-        },
-        "fullnameOverride": "multus"
-      }
-    }
-  }
+  ]
 }
