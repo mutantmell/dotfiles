@@ -1,0 +1,57 @@
+when:
+  - event: manual
+
+labels:
+  backend: kubernetes
+
+workspace:
+  base: /woodpecker
+  path: src
+
+clone:
+  - name: git
+    image: localhost/woodpecker-plugin-git@sha256:19de7c6bf7c6afca97d8128068831be898626abf4626e03b08f12642b00ac98f
+    settings:
+      depth: 0
+      home: /tmp
+    backend_options: &restricted
+      kubernetes:
+        runtimeClassName: runsc
+        serviceAccountName: woodpecker-build-step
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 250m
+            memory: 256Mi
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1000
+          runAsGroup: 1000
+          fsGroup: 1000
+          seccompProfile:
+            type: RuntimeDefault
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: [ALL]
+
+steps:
+  - name: verify-workspace
+    image: localhost/dotfiles-ci-nix@sha256:d32e4b13d9e2d7a881e4a6bd031bf1d2a99706cf517b9a8a35d82e011688eb78
+    backend_options: *restricted
+    commands:
+      - |
+        set -eu
+        id
+        pwd
+        test "$(id -u)" = 1000
+        test "$PWD" = /woodpecker/src
+        test -f flake.nix
+        test ! -e /var/run/secrets/kubernetes.io/serviceaccount/token
+        test -f .woodpecker/k8s-workspace-smoke.yml
+        probe=$(mktemp ./workspace-test.XXXXXX)
+        echo smoke > "$probe"
+        test "$(cat "$probe")" = smoke
+        rm "$probe"
+        echo "Non-root checkout and workspace write verified"

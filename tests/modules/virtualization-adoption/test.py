@@ -36,6 +36,41 @@ def guest() -> None:
     run("k delete -f /etc/guest.yaml --timeout=120s")
 
 
+def worker_handoff() -> None:
+    # This VM already serves a real Flux source and KubeVirt. The scheduler
+    # dependency is exercised separately by woodpecker-integration.
+    run(r"""
+        ns=woodpecker-ci-workers
+        vm=woodpecker-ci-worker
+        path=/var/lib/rancher/k3s/server/manifests
+        image=$(yq '.spec.volumes[0].containerDisk.image' /etc/guest.yaml)
+        rev=$(flux get gitrepository/nixos -o jsonpath='{.spec.ref.commit}')
+        flux create configmap "ci-$rev" --from-literal=ciWorker="$image"
+        k create namespace "$ns"
+        k -n "$ns" create secret generic "$vm-cloud-init" --from-literal=userdata='#cloud-config'
+        touch "$path/flux-woodpecker-worker-root.yaml.skip"
+        sed "s/ci-REVISION/ci-$rev/g" kubernetes/bootstrap/erebonia/woodpecker-worker-root.yaml |
+          yq '(select(.kind=="Kustomization") | .spec.sourceRef.name) = "nixos" |
+              (select(.kind=="Kustomization") | .spec.dependsOn) = [{"name":"kubevirt"}]' \
+          >"$path/flux-woodpecker-worker-root.yaml"
+        export image
+        yq '.spec.template.spec.domain.cpu.cores = 1 |
+            .spec.template.spec.domain.resources.requests.memory = "256Mi" |
+            .spec.template.spec.volumes[1].emptyDisk.capacity = "256Mi" |
+            .spec.template.spec.volumes[0].containerDisk.image = strenv(image)' \
+           kubernetes/clusters/erebonia/woodpecker-worker/worker.yaml > "$path/woodpecker-ci-worker-vm.yaml"
+        k -n "$ns" wait --for=create "vmi/$vm" --timeout=180s
+        k -n "$ns" wait --for=condition=Ready "vmi/$vm" --timeout=180s
+        uid=$(k -n "$ns" get "vmi/$vm" -o jsonpath='{.metadata.uid}')
+        source scripts/lib/migrate-ci.sh
+        adopt_worker "$image"
+        test "$uid" = "$(k -n "$ns" get "vmi/$vm" -o jsonpath='{.metadata.uid}')"
+        k -n "$ns" delete "vmi/$vm" --timeout=120s
+        k -n "$ns" wait --for=create "vmi/$vm" --timeout=180s
+        k -n "$ns" wait --for=condition=Ready "vmi/$vm" --timeout=180s
+    """)
+
+
 def owners() -> None:
     for root in ["multus-chart", "multus", "macvtap", "guest-network", "kubevirt-operator", "kubevirt"]:
         run(f"flux wait --for=condition=Ready kustomization/{root} --timeout=5m")
@@ -137,12 +172,15 @@ try:
             assert original == run("k -n kubevirt get kubevirts.kubevirt.io/kubevirt -o jsonpath='{.metadata.uid}'")
             owners()
             guest()
+        with subtest("Transfer a running worker, then replace the instance"):
+            worker_handoff()
         with subtest("Boot the first compatible system and recheck guest traffic"):
             machine.shutdown()
             machine.start()
             machine.wait_for_unit("k3s.service")
             platform()
             owners()
+            wait("k -n woodpecker-ci-workers wait --for=condition=Ready vmi/woodpecker-ci-worker --timeout=10s")
             guest()
 except Exception:
     print(machine.execute(shell.replace("set -eo pipefail", "") + """

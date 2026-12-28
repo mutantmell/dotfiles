@@ -1,17 +1,4 @@
-{
-  pkgs,
-  manifests,
-}: let
-  # The VM omits the live scheduler. Check its rendered settings here.
-  scheduler =
-    (pkgs.lib.findSingle
-      (item: item.kind == "Deployment" && item.metadata.name == "woodpecker-agent")
-      (throw "Missing Woodpecker agent Deployment")
-      (throw "Multiple Woodpecker agent Deployments")
-      manifests).spec;
-  agent = builtins.head scheduler.template.spec.containers;
-  slots = builtins.filter (entry: entry.name == "WOODPECKER_MAX_WORKFLOWS") agent.env;
-
+{pkgs}: let
   # Exercise the real CA plugin and both dockerTools output formats without
   # building an entire KubeVirt disk or the CI toolchain for every VM test.
   images =
@@ -42,16 +29,6 @@ in
     nodes.machine = {config, ...}: {
       imports = [../lib/test-minimal-base.nix ../../hosts/erebonia/k3s/runtimes.nix];
       systemd.tmpfiles.rules = ["L+ /var/lib/rancher/k3s - - - - /persist/k3s"];
-      assertions = [
-        {
-          assertion = scheduler.replicas == 1 && scheduler.strategy == {type = "Recreate";};
-          message = "Woodpecker must replace its single scheduler with Recreate";
-        }
-        {
-          assertion = agent.name == "agent" && map (entry: entry.value) slots == ["1"];
-          message = "The Kubernetes scheduler must run one workflow at a time";
-        }
-      ];
       virtualisation.memorySize = 3072;
       virtualisation.cores = 2;
       services.k3s = {
@@ -59,7 +36,7 @@ in
         package = pkgs.mmell.k3s;
         images = [config.services.k3s.package.airgap-images];
         # Exercise the actual namespace, limits and RBAC without starting an agent.
-        manifests.woodpecker-ci.content = builtins.filter (item: item.kind != "Deployment") manifests;
+        manifests.woodpecker-ci.source = (import ../lib/woodpecker-fixture.nix {inherit pkgs images;}).builds;
         disable = ["traefik" "servicelb" "coredns" "metrics-server" "local-storage"];
       };
     };

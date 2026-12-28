@@ -4,11 +4,6 @@
   lib,
   ...
 }: let
-  activeCharts = import ./active-charts.nix {
-    inherit lib;
-    inherit (pkgs.mmell.lib.data.cluster) charts;
-    packages = config.services.k3s.autoDeployCharts;
-  };
   net = pkgs.mmell.lib.data.network;
   inherit (net.forHost "erebonia") host;
   inherit (pkgs.mmell.lib.data) pki;
@@ -62,7 +57,6 @@ in {
     # Flake-owned control-plane CAs (adopted from erebonia's initialized cluster;
     # seeded into server/tls if absent so a rebuild reproduces the same trust).
     ./ca-adoption.nix
-    ./kyverno.nix
     ./flux.nix
     ./woodpecker-ci.nix
     ./woodpecker-ci-worker-vm.nix
@@ -90,7 +84,6 @@ in {
     manifests.flux-virtualization.source = ../../../kubernetes/bootstrap/erebonia/virtualization.yaml;
     manifests.flux-network-roots.source = ../../../kubernetes/bootstrap/erebonia/network-roots.yaml;
     manifests.flux-compute-roots.source = ../../../kubernetes/bootstrap/erebonia/compute-roots.yaml;
-    inherit (activeCharts) autoDeployCharts charts;
     enable = true;
     role = "server";
     package = pkgs.mmell.k3s;

@@ -1,0 +1,174 @@
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: build-step
+  namespace: woodpecker-builds
+spec:
+  limits:
+    - default:
+        cpu: 250m
+        ephemeral-storage: 256Mi
+        memory: 256Mi
+      defaultRequest:
+        cpu: 50m
+        ephemeral-storage: 16Mi
+        memory: 64Mi
+      max:
+        cpu: 250m
+        ephemeral-storage: 256Mi
+        memory: 256Mi
+      type: Container
+    - max:
+        cpu: 250m
+        ephemeral-storage: 256Mi
+        memory: 256Mi
+      type: Pod
+    - max:
+        storage: 10G
+      type: PersistentVolumeClaim
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: builds
+  namespace: woodpecker-builds
+spec:
+  hard:
+    limits.cpu: 500m
+    limits.ephemeral-storage: 512Mi
+    limits.memory: 512Mi
+    persistentvolumeclaims: "1"
+    pods: "2"
+    requests.storage: 10G
+---
+apiVersion: v1
+automountServiceAccountToken: false
+kind: ServiceAccount
+metadata:
+  name: woodpecker-build-step
+  namespace: woodpecker-builds
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: woodpecker-agent
+  namespace: woodpecker-builds
+rules:
+  - apiGroups:
+      - ""
+    resources:
+      - pods
+    verbs:
+      - create
+      - delete
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - ""
+    resources:
+      - pods/log
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - ""
+    resources:
+      - services
+      - persistentvolumeclaims
+      - secrets
+    verbs:
+      - create
+      - delete
+      - get
+      - list
+      - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: woodpecker-agent
+  namespace: woodpecker-builds
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: woodpecker-agent
+subjects:
+  - kind: ServiceAccount
+    name: woodpecker-agent
+    namespace: woodpecker-system
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: woodpecker-builds
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-required-egress
+  namespace: woodpecker-builds
+spec:
+  egress:
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+    - ports:
+        - port: 80
+          protocol: TCP
+        - port: 443
+          protocol: TCP
+      to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+        - ipBlock:
+            cidr: ::/0
+            except:
+              - fc00::/7
+    - ports:
+        - port: 443
+          protocol: TCP
+      to:
+        - ipBlock:
+            cidr: 10.97.50.53/32
+        - ipBlock:
+            cidr: fdc6:55f2:0a5e:1032::35/128
+    - ports:
+        - port: 443
+          protocol: TCP
+      to:
+        - ipBlock:
+            cidr: 10.97.50.31/32
+        - ipBlock:
+            cidr: fdc6:55f2:0a5e:1032::1f/128
+    - ports:
+        - port: 9000
+          protocol: TCP
+      to:
+        - ipBlock:
+            cidr: 10.97.50.61/32
+        - ipBlock:
+            cidr: fdc6:55f2:0a5e:1032::3d/128
+  podSelector: {}
+  policyTypes:
+    - Egress

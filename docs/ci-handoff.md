@@ -1,0 +1,110 @@
+# Hand Erebonia CI to Flux
+
+Use one maintenance window for both Woodpecker backends. These steps are
+for the existing installation. A fresh host uses the regular bootstrap.
+
+## Rollout
+
+Before draining, stage the reviewed generation and the pinned CLI tools
+from [handoff-ssh.sh](../scripts/lib/handoff-ssh.sh). Keep an independent
+console, administrative kubeconfig, off-host datastore and token backup,
+and the working Nix closure available without CI. Confirm the Kubernetes
+and KubeVirt lanes are healthy. Freeze unrelated changes, pause normal
+scheduling and let running jobs on **both** agents finish.
+
+1. From the reviewed checkout on Edith, hold the four new workload roots
+   before activation.
+
+   ```bash
+   ./scripts/migrate-ci.sh erebonia.internal --prepare
+   ```
+
+2. Deploy with the usual wrapper flake and `nixos-rebuild switch` on
+   Erebonia. Wait for activation to finish. The Kyverno chart can download
+   while the host imports images. The workload roots are still held.
+
+3. From Edith, transfer Kyverno, then the build policies, then the agent.
+
+   ```bash
+   ./scripts/migrate-ci.sh erebonia.internal --agent
+   ```
+
+   The script guards the existing Helm release against uninstall, blocks
+   new live build pods during the transfer and exercises server dry runs
+   before and after each stage. It removes the temporary guards on success.
+   Trigger a controlled **manual** pipeline for this commit. Require the
+   [Kubernetes workspace probe](../.woodpecker/k8s-workspace-smoke.yml)
+   to pass and verify [cleanup](design/cluster-ownership.md#woodpecker-build-limits).
+   Manual pipelines also run the existing full checks on the VM. Wait for
+   that job to finish before transferring the worker.
+
+4. From Edith, transfer the worker VM.
+
+   ```bash
+   ./scripts/migrate-ci.sh erebonia.internal --worker
+   ```
+
+   Run one more controlled manual pipeline. Require both the Kubernetes
+   probe and VM-backed checks to pass. Confirm workspace cleanup, normal
+   tenant health and no pending VM restart before reopening scheduling.
+
+## If interrupted
+
+Keep both lanes drained. Correct the reported problem and rerun the same
+transfer command. The script tolerates removed old manifest links, a
+quiesced HelmChart and already retired AddOns. It never uninstalls Kyverno,
+deletes its CRDs or overwrites release history. Do not restore a generation
+that republishes an old writer. A failed Helm revision requires operator
+repair under the drain before continuing.
+
+On Erebonia, check the relevant failure without depending on CI.
+
+```bash
+journalctl -u woodpecker-ci-import-images -b
+k3s kubectl -n flux-system get gitrepository,kustomization
+k3s kubectl -n flux-platform get helmrelease/kyverno
+k3s kubectl get clusterpolicies
+k3s kubectl -n woodpecker-ci-workers get vm,vmi
+```
+
+If the node cache was lost, restart `woodpecker-ci-import-images.service`
+from a compatible retained generation. This restores verified local aliases
+from its closure without a registry or CI. The workloads keep their last
+applied references during a Git outage. New reconciliation still needs Git
+and the Kyverno repository. Repair the source and check the applied
+revisions. A datastore restore is cluster-wide, loses intervening writes and
+does not restore workload volumes or CI server data.
+
+## Later rotations
+
+Cloud-init reapplication leaves a running VM alone. Drain both lanes before
+rotating the shared agent credential. After updating Saint-Arkh and the two
+host-provisioned Secrets, restart the agent and replace the instance from
+Erebonia. The worker's temporary disk and scratch state are disposable.
+A changed worker disk also requires instance replacement.
+
+```bash
+k3s kubectl -n woodpecker-system rollout restart deployment/woodpecker-agent
+k3s kubectl -n woodpecker-ci-workers delete vmi/woodpecker-ci-worker
+```
+
+KubeVirt recreates the instance from the Flux-managed VM. Repeat both
+backend checks, including after the next planned boot.
+
+## Rehearsal coverage
+
+On a nested KVM builder run the two opt-in tests separately.
+
+```bash
+nix build --no-link -L .#woodpecker-integration
+nix build --no-link -L .#virtualization-adoption
+```
+
+The first uses the existing agent RPC fixture, real Kubernetes admission,
+a local Helm mirror and a Git origin. It exercises interrupted import,
+source outage, retry and selection of the earlier image set. The second
+uses the worker VM declaration with smaller resources and a CirrOS disk,
+omitting the scheduler dependency in that isolated cluster. It checks live
+instance preservation, replacement and reboot. The real cloud-init
+credential, 16 GiB guest, server connection and both live jobs still need
+the operator checks above.

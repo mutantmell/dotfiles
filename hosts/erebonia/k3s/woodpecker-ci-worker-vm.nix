@@ -1,15 +1,8 @@
 {
   config,
   pkgs,
-  inputs,
-  lib,
   ...
 }: let
-  images = import ./woodpecker-images.nix {
-    inherit pkgs;
-    inherit (inputs) nixpkgs;
-  };
-  local = import ../../../lib/common/cluster/local-images {inherit pkgs images;};
   namespace = "woodpecker-ci-workers";
   vmName = "woodpecker-ci-worker";
   cloudInitSecretName = "${vmName}-cloud-init";
@@ -54,8 +47,8 @@ in {
         --dry-run=client \
         -o yaml \
         | kubectl apply -f -
-
-      kubectl -n ${namespace} delete vmi ${vmName} --ignore-not-found
+      # Rotate the worker and scheduler together during a drained window.
+      # Reapplying cloud-init must never interrupt a running workflow.
     '';
     serviceConfig = {
       Type = "oneshot";
@@ -64,89 +57,4 @@ in {
       TimeoutStartSec = 180;
     };
   };
-
-  services.k3s.manifests.woodpecker-ci-worker-vm.source = local.manifest ["ciWorker"] [
-    {
-      apiVersion = "v1";
-      kind = "Namespace";
-      metadata = {
-        name = namespace;
-        labels."app.kubernetes.io/name" = "woodpecker-ci-worker";
-      };
-    }
-    {
-      apiVersion = "kubevirt.io/v1";
-      kind = "VirtualMachine";
-      metadata = {
-        name = vmName;
-        inherit namespace;
-        labels."app.kubernetes.io/name" = "woodpecker-ci-worker";
-      };
-      spec = {
-        runStrategy = "Always";
-        template = {
-          metadata.labels."app.kubernetes.io/name" = "woodpecker-ci-worker";
-          spec = {
-            terminationGracePeriodSeconds = 30;
-            domain = {
-              cpu = {
-                model = "host-passthrough";
-                cores = 8;
-              };
-              # erebonia has 64Gi RAM. 16Gi has proven enough for -j4 check
-              # runs while still leaving most of the host's RAM free for k3s,
-              # dev-machines, existing workloads, and future CI growth.
-              resources.requests.memory = "16Gi";
-              devices = {
-                disks = [
-                  {
-                    name = "rootdisk";
-                    disk.bus = "virtio";
-                  }
-                  {
-                    name = "scratch";
-                    serial = "scratch";
-                    disk.bus = "virtio";
-                  }
-                  {
-                    name = "cloudinit";
-                    disk.bus = "virtio";
-                  }
-                ];
-                interfaces = [
-                  {
-                    name = "default";
-                    masquerade = {};
-                  }
-                ];
-              };
-            };
-            networks = [
-              {
-                name = "default";
-                pod = {};
-              }
-            ];
-            volumes = [
-              {
-                name = "rootdisk";
-                containerDisk = {
-                  image = "@ciWorker@";
-                  imagePullPolicy = "Never";
-                };
-              }
-              {
-                name = "scratch";
-                emptyDisk.capacity = "100Gi";
-              }
-              {
-                name = "cloudinit";
-                cloudInitNoCloud.secretRef.name = cloudInitSecretName;
-              }
-            ];
-          };
-        };
-      };
-    }
-  ];
 }

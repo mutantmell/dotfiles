@@ -74,6 +74,11 @@ spec:
             object.spec.chartRef.kind == 'HelmChart' &&
             object.spec.chartRef.namespace == 'flux-system' &&
             object.spec.chartRef.name == 'multus-v4-2-411'
+          : object.metadata.name == 'kyverno'
+          ? object.spec.targetNamespace == 'kyverno' &&
+            object.spec.chartRef.kind == 'HelmChart' &&
+            object.spec.chartRef.namespace == 'flux-system' &&
+            object.spec.chartRef.name == 'kyverno-3-8-1'
           : object.spec.chartRef.kind == 'OCIRepository' &&
             !has(object.spec.chartRef.namespace))
       message: Use the platform installer, an approved chart and a fixed release target. Decommission separately.

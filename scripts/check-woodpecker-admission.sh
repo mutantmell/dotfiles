@@ -37,3 +37,36 @@ k3s kubectl -n woodpecker-system get deploy/woodpecker-agent -o json |
     .spec.template.spec.serviceAccountName == "woodpecker-agent" and
     [.spec.template.spec.containers[] | select(.name == "agent") | .env[] |
       select(.name == "WOODPECKER_MAX_WORKFLOWS") | .value] == ["1"]'
+
+echo "Checking effective webhook mutation and denials as the scheduler"
+probe() {
+  k3s kubectl -n woodpecker-builds --as=system:serviceaccount:woodpecker-system:woodpecker-agent \
+    create --dry-run=server -f - -o json
+}
+deny() {
+  local result
+  if result=$(jq "$1" <<<"$pod" | probe 2>&1); then
+    echo "Expected denial from $2" >&2; return 1
+  fi
+  grep -Fq "$2" <<<"$result" || {
+    echo "$result" >&2; return 1
+  }
+}
+images=$(k3s kubectl get clusterpolicy.kyverno.io restrict-image-registry-in-builds -o json |
+  jq -ec '.spec.rules[] | select(.name=="validate-registry").validate.foreach[0].deny.conditions.all[0].value')
+clone=$(jq -er '.[] | select(startswith("localhost/woodpecker-plugin-git@sha256:"))' <<<"$images")
+init=$(jq -er '.[] | select(startswith("localhost/woodpecker-workspace-init@sha256:"))' <<<"$images")
+pod=$(jq -cn --arg clone "$clone" '
+  {allowPrivilegeEscalation:false,capabilities:{drop:["ALL"]}} as $security |
+  {apiVersion:"v1",kind:"Pod",metadata:{name:"ci-admission-probe"},spec:{
+    runtimeClassName:"runsc",serviceAccountName:"woodpecker-build-step",automountServiceAccountToken:false,
+    securityContext:{runAsNonRoot:true,runAsUser:1000,seccompProfile:{type:"RuntimeDefault"}},
+    initContainers:[{name:"init-clone",image:"busybox:stable-musl",imagePullPolicy:"Always",securityContext:$security}],
+    containers:[{name:"clone",image:$clone,imagePullPolicy:"Never",securityContext:$security}]}}')
+probe <<<"$pod" | jq -e --arg init "$init" '
+  .spec.initContainers[0] | .image==$init and .imagePullPolicy=="Never"'
+deny '.spec.runtimeClassName="runc-kvm"' require-runsc
+deny '.spec.serviceAccountName="default"' require-build-identity
+deny '.spec.automountServiceAccountToken=true' require-build-identity
+deny '.spec.containers[0].image="localhost/unapproved:latest"' validate-registry
+deny '.spec.initContainers[0].image="busybox:latest"' validate-registry

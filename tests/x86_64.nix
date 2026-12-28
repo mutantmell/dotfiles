@@ -1,7 +1,4 @@
-{
-  pkgs,
-  nixosConfigurations,
-}: {
+{pkgs, ...}: {
   virtualization-network-adoption = import ./modules/virtualization-adoption {
     inherit pkgs;
     networkOnly = true;
@@ -19,6 +16,5 @@
   flux-generation = import ./modules/flux-generation.nix {inherit pkgs;};
   woodpecker-integration = import ./modules/woodpecker-integration.nix {
     inherit pkgs;
-    inherit (nixosConfigurations.erebonia.config.services) k3s;
   };
 }

@@ -3,6 +3,10 @@
   erebonia,
 }: let
   inherit (pkgs) lib;
+  ciHosts =
+    map (name: let
+      inherit (pkgs.mmell.lib.data.network.forHost name) host;
+    in ["${host.ipv4}/32" "${host.ipv6}/128"]) ["creil" "zeiss" "saint-arkh"];
   multusChart = import ../modules/virtualization-adoption/multus-chart.nix {inherit pkgs;};
   inherit (import ../../lib/common/cluster/flux-bootstrap.nix {inherit pkgs;}) bootstrapModule;
 
@@ -72,7 +76,8 @@ in
   assert clean.manifests.flux-root.target == "flux-root.yaml";
   assert missingBoundary.failures == ["Platform roots require the pinned Flux source and platform boundary."];
   # Check the real host inventory here instead of teaching the host about individual releases.
-  assert !(erebonia.autoDeployCharts ? cert-manager);
+  assert builtins.attrNames erebonia.autoDeployCharts == ["flux-operator"];
+  assert lib.all (name: !(builtins.hasAttr name erebonia.manifests)) ["kyverno-builds-policies" "woodpecker-ci" "woodpecker-ci-worker-vm"];
   assert !(erebonia.manifests ? stepca-clusterissuer);
   assert !(erebonia.autoDeployCharts ? multus);
   assert lib.all (name: !(builtins.hasAttr name erebonia.manifests)) ["dev-machines-namespace" "macvtap-cni" "cluster-vlan51-nad" "kubevirt-operator" "kubevirt-cr"];
@@ -111,6 +116,7 @@ in
       cp -r ${../../scripts} workstation/scripts
       cp ${../../docs/operations/retire-cert-manager.yaml} workstation/docs/operations/retire-cert-manager.yaml
       cp ${../../docs/operations/retire-multus.yaml} workstation/docs/operations/retire-multus.yaml
+      python ${./flux-ci.py} ${../../kubernetes} '${builtins.toJSON ciHosts}'
       python ${./flux-virtualization.py} ${../../kubernetes} ${../modules/virtualization-adoption} ${../../scripts/lib/kubevirt-current.jq} ${multusChart}
       bash ${./migrate-cert-manager.sh} "$PWD/workstation"
       python ${./flux-platform.py} ${../../kubernetes} \

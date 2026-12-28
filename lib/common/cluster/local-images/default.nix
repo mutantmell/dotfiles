@@ -26,19 +26,4 @@
 in {
   inherit refs tags;
   stream = name: "${source name} | ${pkgs.python3}/bin/python ${./stream-oci.py} ${metadata.${name}}";
-  manifest = names: items: let
-    template = pkgs.writeText "k3s-template.json" (builtins.toJSON {
-      apiVersion = "v1";
-      kind = "List";
-      inherit items;
-    });
-  in
-    pkgs.runCommand "k3s-pinned-manifest.json" {} ''
-      cp ${template} "$out"
-      chmod u+w "$out"
-      ${pkgs.lib.concatMapStrings (name: ''
-          substituteInPlace "$out" --replace-fail '@${name}@' "$(cat ${refs.${name}})"
-        '')
-        names}
-    '';
 }

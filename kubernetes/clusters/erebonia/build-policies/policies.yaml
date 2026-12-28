@@ -1,0 +1,110 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-runsc-in-builds
+spec:
+  background: false
+  rules:
+    - match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              namespaces:
+                - woodpecker-builds
+      name: require-runsc
+      validate:
+        failureAction: Enforce
+        message: "Pods in woodpecker-builds must set runtimeClassName: runsc (gVisor sandbox)."
+        pattern:
+          spec:
+            runtimeClassName: runsc
+    - match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              namespaces:
+                - woodpecker-builds
+      name: require-build-identity
+      validate:
+        failureAction: Enforce
+        message: Build pods must use the unprivileged build account without Kubernetes tokens.
+        pattern:
+          spec:
+            =(automountServiceAccountToken): false
+            =(volumes):
+              - =(projected):
+                  sources:
+                    - X(serviceAccountToken): "null"
+            serviceAccountName: woodpecker-build-step
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  annotations:
+    pod-policies.kyverno.io/autogen-controllers: none
+  name: pin-woodpecker-workspace-init
+spec:
+  background: false
+  rules:
+    - match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              namespaces:
+                - woodpecker-builds
+      mutate:
+        foreach:
+          - list: request.object.spec.initContainers || `[]`
+            patchStrategicMerge:
+              spec:
+                initContainers:
+                  - image: "${workspaceInit}"
+                    imagePullPolicy: Never
+                    name: "{{ element.name }}"
+            preconditions:
+              all:
+                - key: "{{ element.name }}"
+                  operator: Equals
+                  value: init-*
+                - key: "{{ element.image }}"
+                  operator: Equals
+                  value: busybox:stable-musl
+                - key: "{{ element.imagePullPolicy || '' }}"
+                  operator: Equals
+                  value: Always
+      name: pin-busybox-init
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: restrict-image-registry-in-builds
+spec:
+  background: false
+  rules:
+    - match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              namespaces:
+                - woodpecker-builds
+      name: validate-registry
+      validate:
+        failureAction: Enforce
+        foreach:
+          - deny:
+              conditions:
+                all:
+                  - key: "{{ element.image }}"
+                    operator: NotIn
+                    value:
+                      - "${agent}"
+                      - "${pluginGit}"
+                      - "${pluginGitInternalCa}"
+                      - "${workspaceInit}"
+                      - "${dotfilesCiNix}"
+            list: request.object.spec.[ephemeralContainers, initContainers, containers][]
+        message: Images in woodpecker-builds must be one of the approved preloaded Woodpecker CI images.

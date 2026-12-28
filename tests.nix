@@ -29,13 +29,18 @@ in {
       flux-bootstrap = (import ./tests/lib/cluster-dependencies.nix {inherit pkgs;}).bootstrapTest;
       woodpecker-admission = import ./tests/lib/woodpecker-admission.nix {
         inherit pkgs;
-        policies = nixosConfigurations.erebonia.config.services.k3s.manifests.kyverno-builds-policies.source;
+        inherit (import ./tests/lib/woodpecker-fixture.nix {
+          inherit pkgs;
+          images = import ./hosts/erebonia/k3s/woodpecker-images.nix {
+            inherit pkgs;
+            nixpkgs = null;
+          };
+        }) policies;
       };
     })
     // (lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
       woodpecker-preloads = import ./tests/modules/woodpecker-preloads.nix {
         inherit pkgs;
-        manifests = nixosConfigurations.erebonia.config.services.k3s.manifests.woodpecker-ci.content;
       };
       cluster-dependencies = (import ./tests/lib/cluster-dependencies.nix {inherit pkgs;}).check;
       # The host evaluation excludes Angbar's standalone user profile.

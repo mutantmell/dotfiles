@@ -1,0 +1,52 @@
+apiVersion: kubevirt.io/v1
+kind: VirtualMachine
+metadata:
+  labels:
+    app.kubernetes.io/name: woodpecker-ci-worker
+  name: woodpecker-ci-worker
+  namespace: woodpecker-ci-workers
+spec:
+  runStrategy: Always
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: woodpecker-ci-worker
+    spec:
+      domain:
+        cpu:
+          cores: 8
+          model: host-passthrough
+        devices:
+          disks:
+            - disk:
+                bus: virtio
+              name: rootdisk
+            - disk:
+                bus: virtio
+              name: scratch
+              serial: scratch
+            - disk:
+                bus: virtio
+              name: cloudinit
+          interfaces:
+            - masquerade: {}
+              name: default
+        resources:
+          requests:
+            memory: 16Gi
+      networks:
+        - name: default
+          pod: {}
+      terminationGracePeriodSeconds: 30
+      volumes:
+        - containerDisk:
+            image: "${ciWorker}"
+            imagePullPolicy: Never
+          name: rootdisk
+        - emptyDisk:
+            capacity: 100Gi
+          name: scratch
+        - cloudInitNoCloud:
+            secretRef:
+              name: woodpecker-ci-worker-cloud-init
+          name: cloudinit

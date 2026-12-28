@@ -1,0 +1,92 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: publish-build-policies
+  namespace: flux-system
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: publish-build-policies
+  namespace: flux-system
+rules:
+  - apiGroups:
+      - ""
+    resources:
+      - configmaps
+    verbs:
+      - get
+    resourceNames:
+      - ci-REVISION
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: publish-build-policies
+  namespace: flux-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: publish-build-policies
+subjects:
+  - kind: ServiceAccount
+    name: publish-build-policies
+    namespace: flux-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: publish-build-policies
+rules:
+  - apiGroups:
+      - kyverno.io
+    resources:
+      - clusterpolicies
+    verbs:
+      - get
+      - create
+      - patch
+    resourceNames:
+      - require-runsc-in-builds
+      - pin-woodpecker-workspace-init
+      - restrict-image-registry-in-builds
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: publish-build-policies
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: publish-build-policies
+subjects:
+  - kind: ServiceAccount
+    name: publish-build-policies
+    namespace: flux-system
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: build-policies
+  namespace: flux-system
+spec:
+  sourceRef:
+    kind: GitRepository
+    name: ci-REVISION
+  path: ./kubernetes/clusters/erebonia/build-policies
+  serviceAccountName: publish-build-policies
+  interval: 5m
+  timeout: 10m
+  wait: true
+  prune: false
+  dependsOn:
+    - name: kyverno
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: ci-REVISION
+  healthCheckExprs:
+    - apiVersion: kyverno.io/v1
+      kind: ClusterPolicy
+      current: has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')

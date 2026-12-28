@@ -9,6 +9,9 @@ usage() {
 worker=$1
 shift
 case $worker in
+ci)
+  inputs=(docs/operations/retire-kyverno.yaml scripts/check-woodpecker-admission.sh)
+  ;;
 cert-manager)
   inputs=(docs/operations/retire-cert-manager.yaml kubernetes/bootstrap/erebonia/{platform,roots}.yaml
     kubernetes/bases/cert-manager/release.yaml kubernetes/clusters/erebonia/issuers/step-ca.yaml)
@@ -27,7 +30,7 @@ target=${1:-}
 (($# == 2)) || usage
 mode=$2
 case "$mode" in
---prepare | --network | --apply) ;;
+--prepare | --network | --apply | --agent | --worker) ;;
 *) usage ;;
 esac
 
