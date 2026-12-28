@@ -80,8 +80,16 @@ in
         k3s ctr -n k8s.io content label sha256:$gz containerd.io/uncompressed=sha256:$raw containerd.io/gc.root=1
       """)
       machine.succeed("${preload}")
-      # Host activation can re-import an existing archive.
-      machine.succeed("${preload}")
+      # Repeated activation skips every stream, including the worker disk.
+      cached = machine.succeed("${preload}")
+      assert cached.count("Already present: ") == 6 and "Importing: " not in cached, cached
+      # A stale latest tag must not hide a changed worker image.
+      machine.succeed("k3s ctr -n k8s.io images tag --force $(cat ${refs.workspaceInit}) localhost/ci-worker-base:latest")
+      repaired = machine.succeed("${preload}")
+      assert repaired.count("Importing: ") == 1 and "Importing: localhost/ci-worker-base@" in repaired, repaired
+      machine.succeed("k3s ctr -n k8s.io images rm $(cat ${refs.ciWorker})")
+      restored = machine.succeed("${preload}")
+      assert restored.count("Importing: ") == 1 and "Importing: localhost/ci-worker-base@" in restored, restored
       # Match Woodpecker 3.15's args-only init and tight limits. The streamed
       # worker fixture supplies a shell for the subsequent non-root write.
       machine.wait_until_succeeds("k3s kubectl get runtimeclass runsc")

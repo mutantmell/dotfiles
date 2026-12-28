@@ -22,7 +22,7 @@
         ${source name} | ${pkgs.python3}/bin/python ${./archive-ref.py} ${tag} "$out"
       '')
     (tags // builtins.mapAttrs (_: pin: "${pin.imageName}:${pin.finalImageTag}") woodpecker);
-  refs = builtins.mapAttrs (name: _: "${metadata.${name}}/ref") tags;
+  refs = builtins.mapAttrs (_: path: "${path}/ref") metadata;
 in {
   inherit refs tags;
   stream = name: "${source name} | ${pkgs.python3}/bin/python ${./stream-oci.py} ${metadata.${name}}";
