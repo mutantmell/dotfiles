@@ -5,7 +5,7 @@ export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 server=/var/lib/rancher/k3s/server
 roots=$server/manifests/flux-platform-roots.yaml
 marker=$roots.skip
-bootstrap=kubernetes/infrastructure/erebonia
+bootstrap=hosts/erebonia/kubernetes/infrastructure
 release=kubernetes/bases/cert-manager/release.yaml
 
 k() { k3s kubectl "$@"; }
@@ -115,7 +115,7 @@ case "$1" in
   revision=$(helm history cert-manager -n cert-manager -o json | jq -er '.[-1].revision')
   identity >before
   bash scripts/lib/retire-helmchart.sh --apply docs/operations/retire-cert-manager.yaml \
-    kubernetes/clusters/erebonia/issuers/step-ca.yaml
+    hosts/erebonia/kubernetes/workloads/issuers/step-ca.yaml
   held
   unlink "$marker"
   verify

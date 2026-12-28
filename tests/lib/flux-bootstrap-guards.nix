@@ -8,7 +8,7 @@
       inherit (pkgs.mmell.lib.data.network.forHost name) host;
     in ["${host.ipv4}/32" "${host.ipv6}/128"]) ["creil" "zeiss" "saint-arkh"];
   multusChart = import ./virtualization/multus-chart.nix {inherit pkgs;};
-  inherit (import ../../lib/common/cluster/flux-bootstrap.nix {inherit pkgs;}) bootstrapModule;
+  inherit (import ../../hosts/erebonia/k3s/flux-bootstrap.nix {inherit pkgs;}) bootstrapModule;
 
   # Avoid unrelated bootloader and filesystem assertions in these evaluation-only hosts.
   evaluate = module: k3s: let
@@ -52,7 +52,6 @@
   };
   rev = builtins.hashString "sha1" "git-test";
   clean = git {inherit rev;};
-  bootstrap = ../../kubernetes/bootstrap/erebonia;
   bare = evaluate ../../modules/flux {};
   enabled = evaluate bootstrapModule;
   server = enabled {enable = true;};
@@ -63,7 +62,7 @@
   };
 in
   assert clean.valid;
-  assert clean.manifests.flux-infrastructure.source == bootstrap + "/infrastructure.yaml";
+  assert clean.manifests.flux-infrastructure.target == "flux-infrastructure.yaml";
   assert clean.manifests.flux-root.target == "flux-root.yaml";
   # Check the real host inventory here instead of teaching the host about individual releases.
   assert builtins.attrNames erebonia.autoDeployCharts == ["flux-operator"];
@@ -98,15 +97,17 @@ in
       nativeBuildInputs = [pkgs.jq pkgs.kubernetes-helm pkgs.kustomize (pkgs.python3.withPackages (p: [p.pyyaml]))];
     } ''
       mkdir -p workstation/docs/operations
-      ln -s ${../../kubernetes} workstation/kubernetes
+      mkdir -p workstation/hosts/erebonia
+      cp -r ${../../hosts/erebonia/kubernetes} workstation/hosts/erebonia/kubernetes
+      cp -r ${../../kubernetes} workstation/kubernetes
       cp -r ${../../scripts} workstation/scripts
       cp ${../../docs/operations/retire-cert-manager.yaml} workstation/docs/operations/retire-cert-manager.yaml
       cp ${../../docs/operations/retire-multus.yaml} workstation/docs/operations/retire-multus.yaml
-      python ${./flux-infrastructure.py} ${../../kubernetes}
-      python ${./flux-ci.py} ${../../kubernetes} '${builtins.toJSON ciHosts}'
-      python ${./flux-virtualization.py} ${../../kubernetes} ${./virtualization} ${../../scripts/lib/kubevirt-current.jq} ${multusChart}
+      python ${./flux-infrastructure.py} workstation ${clean.manifests.flux-infrastructure.source} ${../../hosts/erebonia/tests/flux-inventory.yaml}
+      python ${./flux-ci.py} workstation '${builtins.toJSON ciHosts}'
+      python ${./flux-virtualization.py} workstation ${./virtualization} ${../../scripts/lib/kubevirt-current.jq} ${multusChart}
       bash ${./migrate-cert-manager.sh} "$PWD/workstation"
-      python ${./flux-platform.py} ${../../kubernetes} \
+      python ${./flux-platform.py} workstation \
         ${pkgs.mmell.lib.data.pki.root} ${pkgs.mmell.lib.data.pki.intermediate} \
         ${clean.manifests.flux-root.source} ${rev}
       export XDG_CONFIG_HOME=$PWD

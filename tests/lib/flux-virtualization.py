@@ -8,7 +8,7 @@ from pathlib import Path
 import yaml
 
 tree, fixture, current, archive = map(Path, sys.argv[1:])
-bootstrap = tree / "infrastructure/erebonia"
+bootstrap = tree / "hosts/erebonia/kubernetes/infrastructure"
 pins = json.loads((fixture / "images.json").read_text())
 expected_inventory = json.loads((fixture / "inventory.json").read_text())
 
@@ -46,12 +46,12 @@ for i, (root, name, publisher) in enumerate(zip(roots, names, publishers, strict
     spec = root["spec"]
     assert spec["serviceAccountName"] == publisher
     assert spec["sourceRef"] == {"kind": "GitRepository", "name": "nixos"}
-    assert spec["path"] == "./kubernetes/clusters/erebonia/" + name
+    assert spec["path"] == "./hosts/erebonia/kubernetes/workloads/" + name
     assert spec["prune"] is False and spec["wait"] is True
     assert spec.get("dependsOn", []) == ([{"name": names[i - 1]}] if i else [])
     assert not (spec.keys() & {"patches", "images", "postBuild", "kubeConfig", "suspend"})
     assert spec.get("targetNamespace") == ("flux-platform" if name == "multus" else None)
-    inventory[name] = list(yaml.safe_load_all(subprocess.check_output(["kustomize", "build", tree / "clusters/erebonia" / name])))
+    inventory[name] = list(yaml.safe_load_all(subprocess.check_output(["kustomize", "build", tree / "hosts/erebonia/kubernetes/workloads" / name])))
 
 rights = {
     "publish-network": {
@@ -125,7 +125,7 @@ for c in pod["containers"] + pod["initContainers"]:
 assert [cm, ds] == expected_inventory["macvtap-cni"]
 assert inventory["guest-network"] == expected_inventory["guest-network"]
 assert inventory["kubevirt"] == expected_inventory["kubevirt"]
-upstream = tree / "bases/kubevirt-operator/kubevirt-operator.yaml"
+upstream = tree / "kubernetes/bases/kubevirt-operator/kubevirt-operator.yaml"
 assert hashlib.sha256(upstream.read_bytes()).hexdigest() == "1281a4c500db8818c92da6e917411816ea795833f28de618f481d3ce3bfef7a9"
 upstream_namespace, *upstream_operator = yaml.safe_load_all(upstream.read_text())
 assert identity(namespace) == ("Namespace", None, "kubevirt") and namespace == upstream_namespace

@@ -8,7 +8,7 @@ from pathlib import Path
 import yaml
 
 tree = Path(sys.argv[1])
-bootstrap = tree / "infrastructure/erebonia"
+bootstrap = tree / "hosts/erebonia/kubernetes/infrastructure"
 addresses = json.loads(sys.argv[2])
 namespaces = set()
 inventory = {}
@@ -28,7 +28,7 @@ for name, filename, dependencies in [
     assert [item["name"] for item in spec.get("dependsOn", [])] == dependencies
     source = "nixos" if name.startswith("kyverno") else "${ciSource}"
     assert spec["sourceRef"] == {"kind": "GitRepository", "name": source}
-    assert spec["path"] == "./kubernetes/clusters/erebonia/" + name
+    assert spec["path"] == "./hosts/erebonia/kubernetes/workloads/" + name
     if source != "nixos":
         assert spec["postBuild"] == {"substituteFrom": [{"kind": "ConfigMap", "name": source}]}
     for item in boundary:
@@ -39,7 +39,7 @@ for name, filename, dependencies in [
             assert not (set(rule["verbs"]) & {"*", "delete", "impersonate"})
             if rule.get("resourceNames") is None:
                 assert rule["verbs"] == ["list"] and rule["resources"] in (["replicasets"], ["pods"])
-    docs = subprocess.check_output(["kustomize", "build", tree / spec["path"].removeprefix("./kubernetes/")])
+    docs = subprocess.check_output(["kustomize", "build", tree / spec["path"]])
     for item in yaml.safe_load_all(docs):
         key = item["kind"], item["metadata"]["name"]
         assert key not in inventory and item["kind"] != "Secret"

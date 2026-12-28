@@ -55,7 +55,7 @@ spec:
   sourceRef:
     kind: GitRepository
     name: nixos
-  path: ./kubernetes/clusters/erebonia/kyverno-chart
+  path: ./hosts/erebonia/kubernetes/workloads/kyverno-chart
   serviceAccountName: publish-ci-chart
   interval: 5m
   timeout: 10m

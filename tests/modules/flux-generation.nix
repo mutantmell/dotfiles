@@ -10,30 +10,36 @@
     git config http.receivepack false
     git config user.name Test
     git config user.email test@example.org
-    mkdir -p kubernetes/clusters/erebonia
-    # Enrol the limited proof workload through Git alone. The host consumes
-    # the same trusted root and source-only bundle as production.
-    infra=kubernetes/infrastructure/erebonia
-    mkdir -p "$infra"
-    cp ${../../kubernetes/infrastructure/erebonia}/{platform,publisher-bindings}.yaml "$infra/"
-    cp ${./flux-pilot}/{pilot,pilot-root}.yaml "$infra/"
-    cat >"$infra/kustomization.yaml" <<'YAML'
-    apiVersion: kustomize.config.k8s.io/v1beta1
-    kind: Kustomization
-    resources: [platform.yaml, publisher-bindings.yaml, pilot.yaml, pilot-root.yaml]
-    YAML
+    # A and its bad-pin probe use the previous layout. B moves both the
+    # trusted path and the child, exercising switch and GRUB rollback.
     ${lib.concatMapStrings (v: ''
+      git rm -rq --ignore-unmatch hosts kubernetes
+      if [[ ${v} == b ]]; then
+        infra=hosts/erebonia/kubernetes/infrastructure
+        root=hosts/erebonia/kubernetes/workloads/pilot
+      else
+        infra=kubernetes/infrastructure/erebonia
+        root=kubernetes/clusters/erebonia
+      fi
+      mkdir -p "$infra" "$root"
+      cp ${../../hosts/erebonia/kubernetes/infrastructure}/{platform,publisher-bindings}.yaml "$infra/"
+      cp ${./flux-pilot}/pilot.yaml "$infra/"
+      sed "s|./hosts/erebonia/kubernetes/workloads/pilot|./$root|" ${./flux-pilot}/pilot-root.yaml >"$infra/pilot-root.yaml"
+      cat >"$infra/kustomization.yaml" <<'YAML'
+      apiVersion: kustomize.config.k8s.io/v1beta1
+      kind: Kustomization
+      resources: [platform.yaml, publisher-bindings.yaml, pilot.yaml, pilot-root.yaml]
+      YAML
       ${
         if v == "wrong"
         then ''
-          rm kubernetes/clusters/erebonia/deployment.yaml
-          IMAGE=${wrong} bash ${./flux-render.sh} ${image "b"}/template >kubernetes/clusters/erebonia/deployment.yaml
+          IMAGE=${wrong} bash ${./flux-render.sh} ${image "b"}/template >"$root/deployment.yaml"
         ''
         else ''
-          cp -f ${image v}/deployment.yaml kubernetes/clusters/erebonia/
+          cp ${image v}/deployment.yaml "$root/"
         ''
       }
-      git add kubernetes
+      git add "$infra" "$root"
       git commit -m ${v}
       mkdir -p "$out/${v}"
       git rev-parse HEAD >"$out/${v}/revision"
@@ -85,6 +91,7 @@ in
       services.flux.git = {
         enable = true;
         revision = lib.mkDefault (revision "a");
+        infrastructurePath = lib.mkIf (version == "a") (lib.mkForce "./kubernetes/infrastructure/erebonia");
         url = "https://10.42.0.1/proof.git";
       };
       specialisation.b.configuration.services.flux.git.revision = revision "b";

@@ -3,7 +3,7 @@
 set -euo pipefail
 export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 dir=/var/lib/rancher/k3s/server/manifests
-bootstrap=kubernetes/infrastructure/erebonia
+bootstrap=hosts/erebonia/kubernetes/infrastructure
 network=(dev-machines-namespace macvtap-cni cluster-vlan51-nad)
 compute=(kubevirt-operator kubevirt-cr)
 guard=docs/operations/retire-multus.yaml
@@ -133,7 +133,7 @@ case "$1" in
     jq -e '.status.artifact.digest=="sha256:f99f7c2e930b97820702ece4bf55418563c2fab6b1b42f5494e8894d81d91202"' >/dev/null ||
     stop "Unexpected Multus chart"
   k -n flux-platform --as=system:serviceaccount:flux-system:publish-platform create \
-    --dry-run=server -f kubernetes/clusters/erebonia/multus/release.yaml
+    --dry-run=server -f hosts/erebonia/kubernetes/workloads/multus/release.yaml
   inspect "${network[@]}"
   revision=$(helm history multus -n kube-system -o json | jq -er '.[-1].revision')
   bash scripts/lib/retire-helmchart.sh --apply "$guard" --multus
@@ -156,7 +156,7 @@ case "$1" in
   # before detaching either writer. Keep the existing objects untouched.
   for inventory in kubevirt-operator kubevirt; do
     k --as=system:serviceaccount:flux-system:publish-kubevirt apply --server-side --force-conflicts --dry-run=server \
-      -k "kubernetes/clusters/erebonia/$inventory"
+      -k "hosts/erebonia/kubernetes/workloads/$inventory"
   done
   images=$(yq -e -o=json '.spec.template.spec.containers[0].env' kubernetes/bases/kubevirt-operator/images.yaml)
   orphan "${compute[@]}"

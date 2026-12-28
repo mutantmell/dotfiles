@@ -44,7 +44,7 @@ spec:
   sourceRef:
     kind: GitRepository
     name: nixos
-  path: ./kubernetes/clusters/erebonia/kubevirt-operator
+  path: ./hosts/erebonia/kubernetes/workloads/kubevirt-operator
   serviceAccountName: publish-kubevirt
   interval: 5m
   timeout: 10m
@@ -62,7 +62,7 @@ spec:
   sourceRef:
     kind: GitRepository
     name: nixos
-  path: ./kubernetes/clusters/erebonia/kubevirt
+  path: ./hosts/erebonia/kubernetes/workloads/kubevirt
   serviceAccountName: publish-kubevirt
   interval: 5m
   timeout: 10m

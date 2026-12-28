@@ -10,13 +10,41 @@ Flux owns the complete declared lifecycle of everything that can safely wait for
 
 For single-host Kubernetes clusters the operator selects both sets of inputs by activating a NixOS generation. The pin selects a revision. Verify its review, publication and artifact provenance separately. Keep each cluster independent.
 
-Keep `kubernetes/` renderable with Kustomize alone. Put project-specific bootstrap, air-gap archive and local image tooling in [lib/common/cluster](../../lib/common/cluster). NixOS may deliver native bootstrap YAML as opaque files. Keep chart selection, reconciliation dependencies and admission rules in Kubernetes declarations. Use rendered inventory checks in CI to detect unintended changes, including disappearance of protected resources. Keep offline recovery inputs independently available.
+## Three-layer repository layout
+
+Use this convention for every Flux cluster. The layers describe where declarations
+live. The [ownership tiers](#three-tiers-of-ownership) describe who reconciles them.
+
+1. **Generic bootstrap** lives in [modules/flux](../../modules/flux). The NixOS
+   module implements the Operator chart and FluxInstance, authenticated server
+   trust for the pinned Git source and the single trusted infrastructure root.
+   It takes the path from `services.flux.git.infrastructurePath`. A null path
+   leaves the Git bundle available to callers without registering either AddOn.
+   Keep host names, project URLs, workload names and fleet policy out of this module.
+2. **Cluster composition** lives under `hosts/<host>/`. Select the bootstrap inputs
+   in `k3s/`. Use [kubernetes/infrastructure](../../hosts/erebonia/kubernetes/infrastructure)
+   for administrative declarations, including child roots, dependencies, grants,
+   admission controls and the separately gated CI parent. Point each ordinary
+   child at its own [kubernetes/workloads](../../hosts/erebonia/kubernetes/workloads)
+   package. Keep publisher and installer privileges separate. Never reconcile the
+   whole host tree or let an ordinary publisher edit its own permissions.
+3. **Reusable Kubernetes packages** live in [kubernetes/](../../kubernetes).
+   Share native Kustomize bases and vendored resources here. Host packages may
+   reference them by relative path. Keep references one-way and review all
+   consuming hosts when changing a shared base. Render both native trees with
+   Kustomize alone, from a checkout that preserves their relative positions.
+
+Project Nix policy and tools stay in [lib/common/cluster](../../lib/common/cluster)
+and the [dependency registry](../../lib/common/data/cluster.nix). They connect
+host selections to the renderer, local images and offline archives. A change to
+source selection or bootstrap mechanics can be reviewed independently of the
+workload graph. Keep offline recovery inputs independently available.
 
 Classify privileges separately from recovery needs. Use scoped reconciliation identities for workloads and explicitly authorize administrative platform delivery. Deliver roots and their baseline permissions outside the inventories they control. Creating child Flux reconciliations delegates authority over source and identity selection and requires separate review and authorization tests.
 
 ### Current deployment
 
-`hosts/erebonia/k3s/flux.nix` imports the shared bootstrap. NixOS supplies the pinned Operator HelmChart and FluxInstance. The Operator reconciles the four selected controllers and Flux CRDs. The [trusted infrastructure root](../../kubernetes/bootstrap/erebonia/infrastructure.yaml) publishes child roots, namespaces, grants and admission boundaries from [Git](../../kubernetes/infrastructure/erebonia/). Follow the [existing-cluster transfer](fleet-delivery.md#transfer-the-existing-erebonia-cluster) before switching from direct AddOns.
+`hosts/erebonia/k3s/flux.nix` imports the shared bootstrap. NixOS supplies the pinned Operator HelmChart and FluxInstance. The Operator reconciles the four selected controllers and Flux CRDs. The [trusted infrastructure root](../../modules/flux/infrastructure.nix) publishes child roots, namespaces, grants and admission boundaries from [Git](../../hosts/erebonia/kubernetes/infrastructure/). Follow the [existing-cluster transfer](fleet-delivery.md#transfer-the-existing-erebonia-cluster) before switching from direct AddOns.
 
 NixOS retains direct k3s delivery for the Operator and FluxInstance, public CA and pinned source, trusted infrastructure root, and verified host-built CI inputs. Host OIDC administration and RuntimeClasses are prerequisites for independent access and container execution. The host also retains air-gap archives, local image imports and SOPS delivery of CI credentials. No workload-specific registration is required to add a Git package.
 
@@ -55,14 +83,14 @@ For a persistent workstation such as [Edith](workstation-lifecycle.md#ownership)
 
 The [server on Saint-Arkh](../../hosts/erebonia/microvm/guests/saint-arkh/modules/woodpecker.nix) coordinates both backends. Keeping its state and credentials under NixOS lets the service start independently of cluster reconciliation. Flux owns the controller, build policies and both worker definitions after the [CI handoff](../ci-handoff.md). Host services publish secrets into Flux-managed namespaces and preload verified local images. Rotate both agents explicitly during a drain. Reapplying the cloud-init Secret leaves the running instance intact.
 
-- **Kubernetes builds.** Flux declares the [agent Deployment, service accounts, RBAC and network policies](../../kubernetes/clusters/erebonia/woodpecker-agent/). The agent creates temporary build pods and manages their cleanup. Admission policies constrain the pods even though they never appear in Git.
-- **Nested virtualization.** The [full checks](../../.woodpecker/full-checks.yml) need KVM inside the worker for NixOS VM tests. Today KubeVirt keeps a [worker VM](../../kubernetes/clusters/erebonia/woodpecker-worker/worker.yaml) running with `runStrategy: Always`. Its local agent starts job processes inside the guest. Those processes end, but worker state can cross job boundaries. Moving the VM definition to Flux leaves that risk unchanged. Test both backends separately.
+- **Kubernetes builds.** Flux declares the [agent Deployment, service accounts, RBAC and network policies](../../hosts/erebonia/kubernetes/workloads/woodpecker-agent/). The agent creates temporary build pods and manages their cleanup. Admission policies constrain the pods even though they never appear in Git.
+- **Nested virtualization.** The [full checks](../../.woodpecker/full-checks.yml) need KVM inside the worker for NixOS VM tests. Today KubeVirt keeps a [worker VM](../../hosts/erebonia/kubernetes/workloads/woodpecker-worker/worker.yaml) running with `runStrategy: Always`. Its local agent starts job processes inside the guest. Those processes end, but worker state can cross job boundaries. Moving the VM definition to Flux leaves that risk unchanged. Test both backends separately.
 
 The always-on worker is a compromise. In the proposed design, Flux would declare the worker coordinator. For each workflow requiring nested virtualization, the coordinator would provision a disposable VM, collect results and remove the VM even on cancellation. Keep the current VM until a replacement demonstrates [nested KVM and UID-range systemd-nspawn tests in the Nix sandbox](https://forgejo.internal/mutantmell-net/dotfiles/issues/308#issuecomment-1309), scoped registration, reliable cleanup and acceptable startup cost.
 
 ### Woodpecker build limits
 
-The Kubernetes agent runs one workflow at a time. The [build namespace](../../kubernetes/clusters/erebonia/woodpecker-agent/) has room for two active step pods and one 10G workspace claim. Its LimitRange fills missing container requests and limits. The same maximum applies to the whole pod.
+The Kubernetes agent runs one workflow at a time. The [build namespace](../../hosts/erebonia/kubernetes/workloads/woodpecker-agent/) has room for two active step pods and one 10G workspace claim. Its LimitRange fills missing container requests and limits. The same maximum applies to the whole pod.
 
 | Resource          | Default request | Container and pod maximum | Namespace total limits |
 | ----------------- | --------------: | ------------------------: | ---------------------: |
@@ -104,7 +132,7 @@ For workload TLS, Basel retains step-ca and its private signing keys under NixOS
 Give each independently recoverable component its own native Kustomization
 and path under the pinned GitRepository. Keep an OCI source and its release
 together. Use `dependsOn` only where actual readiness constrains the next
-component. For example, [the issuer](../../kubernetes/infrastructure/erebonia/roots.yaml)
+component. For example, [the issuer](../../hosts/erebonia/kubernetes/infrastructure/roots.yaml)
 waits on cert-manager. An unrelated chart failure must leave the issuer
 free to reconcile the selected commit. These boundaries isolate health and
 recovery operations. They do not isolate components from a malicious shared
@@ -140,19 +168,33 @@ NixOS owns the Operator bootstrap and, when enabled, the root GitRepository and 
 
 The [generation delivery contract](fleet-delivery.md) pairs an immutable workload source with verified runtime artifacts. Test the transition and recovery as a unit. Flux health checks do not order host activation. Edith’s in-guest Comin will independently follow reviewed `main`. Reassess Git and CI promotion before expanding a cluster to multiple hosts.
 
-Use the Nix dependency registry for bootstrap artifacts and add-ons still delivered by NixOS. After handoff, keep active chart and image pins with the Flux declarations under `kubernetes/`. Keep update PRs narrow and regeneration deterministic. Preserve an operator bootstrap/recovery path outside k3s.
+Use the Nix dependency registry for bootstrap artifacts and add-ons still delivered by NixOS. After handoff, keep active chart and image pins with the Flux declarations in the host package or its shared base. Keep update PRs narrow and regeneration deterministic. Preserve an operator bootstrap/recovery path outside k3s.
 
 The existing k3s state is local SQLite on a persisted btrfs subvolume with scheduled snapshots (`hosts/erebonia/k3s/default.nix`). This is not an off-host recovery proof. CA/token adoption is seed-if-absent (`ca-adoption.nix`); editing sops inputs does not rotate running identities. Persistent workstation migration and CSI storage remain proposed work.
 
 ## Registry and offline bootstrap comparison
 
-[Cluster dependency pins](../../lib/common/data/cluster.nix) feed the Erebonia k3s modules and the [bootstrap renderer](../../lib/common/cluster/flux-bootstrap.nix). The production host, renderer and VM use the same [Flux bootstrap module](../../modules/flux/operator.nix). Nix builds the Erebonia Flux Operator manifest in the Nix store. Keep only its Nix definition and pins in Git. It requires the matching Nix-supplied local chart archive.
+[Shared dependency pins](../../lib/common/data/cluster.nix) and [host controller pins](../../hosts/erebonia/k3s/flux-bootstrap.nix) feed the Erebonia k3s modules and the [bootstrap renderer](../../lib/common/cluster/flux-bootstrap.nix). The production host, renderer and VM use the same [Flux bootstrap module](../../modules/flux/operator.nix). Nix builds the Erebonia Flux Operator manifest in the Nix store. Keep only its Nix definition and pins in Git. It requires the matching Nix-supplied local chart archive.
 
 The Flux Operator and controllers use image records with `registry`, `repository` and `digest` fields. Keep the registry hostname out of the repository path and include the `sha256:` prefix in the digest. The [OCI helpers](../../lib/common/oci.nix) format references for Helm and runtime checks. The Operator uses its embedded distribution. Erebonia’s configuration retains the k3s air-gap archive and five pinned Flux images with the host generation for local import. Verify cold recovery before restricting registry access. Other workloads may still pull images from external registries.
 
 When updating the Operator chart, move the outgoing version and hash to `flux.comparisonChart` and update `charts.flux-operator`. This keeps the chart-only upgrade check on the most recent pair.
 
-After changing an image digest, run `nix run .#flux-preload-hashes`. It uses the same Skopeo command as the offline checks and prints a replacement `flux.preloadHashes` block for review. The refresh command respects the configured Skopeo signature policy. To require a specific policy, run `nix run .#flux-preload-hashes -- --policy /path/to/policy.json`. A broken policy symlink stops the refresh. If there is no local policy, the packaged default permits unsigned images. Apply the changed hashes in the registry. These Nix hashes cover the downloaded OCI layouts for bootstrap. The image digests still select the deployed images. A changed reference gives the download a new store path, so the old cache entry cannot mask a stale hash.
+### Adding a Flux controller on Erebonia
+
+For an optional controller supported by the pinned distribution, edit only
+[flux-bootstrap.nix](../../hosts/erebonia/k3s/flux-bootstrap.nix) and the
+[independent approval list](../../hosts/erebonia/tests/flux-inventory.yaml).
+Add the component name and its embedded distribution digest to
+`controllerDigests`, the matching OCI layout hash to `preloadHashes` and the
+name to the approved controllers. Review the additional controller's permissions.
+The selection drives FluxInstance components, the exact controller binding
+subjects, offline archives, hash refresh and the VM's expected image IDs.
+Run `cluster-dependencies`, `flux-bootstrap-guards` and `flux-bootstrap`.
+For an ordinary application or Helm release, follow
+[Adding a workload](fleet-delivery.md#adding-a-workload) instead.
+
+After changing an image digest, run `nix run .#flux-preload-hashes`. It uses the same Skopeo command as the offline checks and prints a replacement `preloadHashes` block for review. The refresh command respects the configured Skopeo signature policy. To require a specific policy, run `nix run .#flux-preload-hashes -- --policy /path/to/policy.json`. A broken policy symlink stops the refresh. If there is no local policy, the packaged default permits unsigned images. Apply the changed hashes in Erebonia’s `k3s/flux-bootstrap.nix`. These Nix hashes cover the downloaded OCI layouts for bootstrap. The image digests still select the deployed images. A changed reference gives the download a new store path, so the old cache entry cannot mask a stale hash.
 
 Inspect the generated bootstrap and run the checks.
 
@@ -164,7 +206,7 @@ cat "$out/erebonia/flux-bootstrap.yaml"
 
 The first build needs access to the pinned chart and image artifacts or a populated Nix cache. The validation step runs without a cluster or network. It reads the same bootstrap output shown above, renders the actual Helm archives including hooks, validates FluxInstance against the packaged CRD and compares the four controller digests with the selected Operator image's embedded distribution. For an Operator update, record its Linux amd64 manifest digest, the digest of the layer containing `data/flux-images/v<version>/upstream-alpine.yaml` and the selected controller digests. Verify running workloads separately during the lifecycle test. A chart-only comparison holds the Operator image fixed while changing the chart archive. The chart hash and version in Helm values make that change visible despite the stable k3s chart URL.
 
-[Kyverno](../../kubernetes/clusters/erebonia/kyverno/release.yaml) uses the upstream HelmRepository, an exact chart version and digest-pinned admission images. The migration checks the upstream archive against the original release. The same-version transfer disables the chart’s CRD migration hook. Review CRD conversion and hook requirements before changing versions.
+[Kyverno](../../hosts/erebonia/kubernetes/workloads/kyverno/release.yaml) uses the upstream HelmRepository, an exact chart version and digest-pinned admission images. The migration checks the upstream archive against the original release. The same-version transfer disables the chart’s CRD migration hook. Review CRD conversion and hook requirements before changing versions.
 
 ### Testing the bootstrap in a VM
 
@@ -223,7 +265,7 @@ Before switching distributions, compare each installed CRD's `status.storedVersi
 
 ### Woodpecker preloads
 
-After verifying all six images, [the host importer](../../lib/common/cluster/local-images/delivery.nix) publishes a GitRepository and an immutable ConfigMap named `ci-<dotfiles revision>` together through one k3s AddOn. Both use the same revision as the main source. A separate source prevents Flux from combining a cached Git artifact with a new disk or policy allowlist while Git is unavailable. The watched `ci-selection` ConfigMap carries just that revision-specific name. The [CI parent](../../kubernetes/infrastructure/erebonia/ci-workloads.yaml) uses it for the source, digest map and named read grant of each child. The three consumer roots bind both names in one update. Each publisher can read the selected map. Flux substitutes its values with `postBuild.substituteFrom`. The map contains public digest references only. If import fails, the new source remains unpublished and the last applied workload remains in place. Preserve the matching Nix closure, including the original QCOW2. Rebuilding a disk from scratch can change its digest.
+After verifying all six images, [the host importer](../../lib/common/cluster/local-images/delivery.nix) publishes a GitRepository and an immutable ConfigMap named `ci-<dotfiles revision>` together through one k3s AddOn. Both use the same revision as the main source. A separate source prevents Flux from combining a cached Git artifact with a new disk or policy allowlist while Git is unavailable. The watched `ci-selection` ConfigMap carries just that revision-specific name. The [CI parent](../../hosts/erebonia/kubernetes/infrastructure/ci-workloads.yaml) uses it for the source, digest map and named read grant of each child. The three consumer roots bind both names in one update. Each publisher can read the selected map. Flux substitutes its values with `postBuild.substituteFrom`. The map contains public digest references only. If import fails, the new source remains unpublished and the last applied workload remains in place. Preserve the matching Nix closure, including the original QCOW2. Rebuilding a disk from scratch can change its digest.
 
 ```bash
 rev=$(k3s kubectl -n flux-system get gitrepository/nixos -o jsonpath='{.spec.ref.commit}')

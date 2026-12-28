@@ -253,7 +253,7 @@ spec:
   sourceRef:
     kind: GitRepository
     name: nixos
-  path: ./kubernetes/clusters/erebonia/multus-chart
+  path: ./hosts/erebonia/kubernetes/workloads/multus-chart
   serviceAccountName: publish-network
   interval: 5m
   timeout: 10m

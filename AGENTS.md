@@ -12,6 +12,7 @@ Important directories:
 - `modules/common/` - project-specific coordination modules shared across hosts.
 - `lib/common/data/network.nix` - network registry and host/address source of truth.
 - `hosts/` - concrete host and guest configurations.
+- `modules/flux/` owns generic bootstrap and the trusted entry point. Put cluster administration under `hosts/<host>/kubernetes/infrastructure/`, scoped packages under its sibling `workloads/`, and only reusable native packages in top-level `kubernetes/`. Follow the [three-layer convention](docs/design/cluster-ownership.md#three-layer-repository-layout).
 - `tests/modules/` - NixOS VM integration tests.
 - `tests/lib/` - pure Nix evaluation tests.
 - `docs/` - current operator-facing documentation.

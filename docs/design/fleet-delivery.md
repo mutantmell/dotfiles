@@ -1,8 +1,8 @@
 # Deployment from a NixOS generation
 
 Erebonia runs the [NixOS-managed Flux Operator bootstrap](cluster-ownership.md).
-The [infrastructure root](../../kubernetes/bootstrap/erebonia/infrastructure.yaml)
-enrolls the [privileged inventory](../../kubernetes/infrastructure/erebonia/)
+The [infrastructure root](../../modules/flux/infrastructure.nix)
+enrolls the [privileged inventory](../../hosts/erebonia/kubernetes/infrastructure/)
 at the selected commit. The inventory defines child Kustomizations and their
 permissions. Follow the [one-time transfer](#transfer-the-existing-erebonia-cluster)
 before the first switch from the earlier AddOn layout. Calvard has its own
@@ -29,12 +29,12 @@ full dotfiles `self.rev` from the flake that builds the system. NixOS
 supplies the public CA Secret and the commit-pinned GitRepository
 `flux-system/nixos` directly from the [Git module](../../modules/flux/git.nix)
 under the `flux-root` AddOn. The separate `flux-infrastructure` AddOn
-points Flux at `./kubernetes/infrastructure/erebonia`. Leave FluxInstance
+points Flux at `./hosts/erebonia/kubernetes/infrastructure`. Leave FluxInstance
 sync unset. k3s retries these manifests as the CRDs become available.
 
 The infrastructure root uses the existing `kustomize-controller` account.
-This is administrative access. Treat changes under `kubernetes/bootstrap/`,
-`kubernetes/infrastructure/`, and all privileged workload paths and bases
+This is administrative access. Treat changes under `modules/flux/`,
+`hosts/erebonia/kubernetes/infrastructure/`, and all privileged workload paths and bases
 as cluster administration. Require operator review on protected main before
 selecting a commit. Check the complete rendered diff, including any referenced
 paths, substitutions and grants. Keep ordinary workload publishers unable to
@@ -59,7 +59,8 @@ rev=$(git rev-parse HEAD)
 test "$(nix flake metadata --json | jq -r .revision)" = "$rev"
 git fetch https://forgejo.internal/mutantmell-net/dotfiles.git refs/heads/main
 git merge-base --is-ancestor "$rev" FETCH_HEAD
-git cat-file -e "$rev:kubernetes/clusters/erebonia"
+git cat-file -e "$rev:hosts/erebonia/kubernetes/infrastructure/kustomization.yaml"
+git cat-file -e "$rev:hosts/erebonia/kubernetes/workloads"
 ```
 
 For development, run the quick checks from a working tree. Commit changes
@@ -72,6 +73,25 @@ after a history rewrite or repository restore. A Nix GC root retains the
 SHA and bootstrap artifacts. Forgejo must retain Git history. A missing
 commit must leave the source degraded. Never substitute a branch tip.
 Unrelated dotfiles changes can advance the selected SHA on the next host rebuild.
+
+## Switching layouts and rolling back
+
+For a cluster already using the Git infrastructure parent, activate the reviewed
+generation normally. Skip the one-time retirement procedure below. Keep the
+previous closure and both Git commits reachable. The previous generation points
+at `kubernetes/infrastructure/erebonia` and `kubernetes/clusters/erebonia` in
+its own revision. The new one uses the [host layout](cluster-ownership.md#three-layer-repository-layout).
+Switch or roll back the whole generation, including its trusted path, source
+pin and verified CI inputs. Avoid changing only the live GitRepository commit.
+Use matching revisions of the handoff tools and manifests for any legacy transfer.
+
+The AddOns, Git artifacts and CI import can converge at different times.
+A path missing from the other revision can temporarily fail reconciliation.
+Leave the existing objects and their ownership intact. Verify both source
+artifacts, the selected CI map and all parent and child paths, Ready conditions
+and applied revisions before accepting the switch. If a mismatch persists,
+check the Git fetch and CI import, then repair delivery or reactivate the
+retained generation. Never delete a root or enable pruning to clear a path error.
 
 ## Prerequisites for enabling a root
 
@@ -93,14 +113,17 @@ Unrelated dotfiles changes can advance the selected SHA on the next host rebuild
 
 ## Adding a workload
 
-1. Add a Kustomize package under `kubernetes/clusters/erebonia/<name>`.
+1. Add a Kustomize package under `hosts/erebonia/kubernetes/workloads/<name>`.
    Pin its images and charts and review [workload ownership](cluster-ownership.md#workload-review).
 2. Add the namespace boundary and narrowly scoped publisher grants to the
    infrastructure inventory. Add a child Kustomization with that account,
    the pinned `nixos` source and the exact workload path. Depend on
    `infrastructure` or an existing chain that already does. Declare health,
    deletion and pruning behavior explicitly. Include both in the parent
-   kustomization. Update the privileged inventory checks when adding grants.
+   kustomization. Record the new files and any parent dependency patches
+   in [Erebonia’s inventory check](../../hosts/erebonia/tests/flux-inventory.yaml).
+   Run `./scripts/run-checks.sh flux-bootstrap-guards` and review the complete
+   rendered package and grants.
 3. Review and merge. Select the reviewed commit through the normal NixOS
    generation. No component-specific Nix change or k3s AddOn is needed.
    Verify the child's inventory, scoped permissions, health and image IDs.
@@ -210,7 +233,7 @@ Run `nix build -L --no-link .#flux-generation` on x86_64 Linux with KVM.
 The [VM](../../tests/modules/flux-generation.nix) boots a GRUB disk and
 uses the [shared bootstrap archives](../../lib/common/cluster/flux-images.nix).
 It enrolls a restricted test workload from Git without any additional
-k3s AddOn. It serves A, B and a deliberately broken commit over anonymous HTTPS. Their manifests
+k3s AddOn. It serves A with the earlier paths, B with the host layout and a deliberately broken A-layout commit over anonymous HTTPS. Their manifests
 contain build-derived image digests, so the VM substitutes the fixture SHAs
 and a disposable public certificate at activation. The TLS private key
 stays in the VM. The [evaluation check](../../tests/lib/flux-bootstrap-guards.nix)

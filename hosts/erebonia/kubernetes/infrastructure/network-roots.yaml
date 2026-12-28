@@ -7,7 +7,7 @@ spec:
   sourceRef:
     kind: GitRepository
     name: nixos
-  path: ./kubernetes/clusters/erebonia/multus
+  path: ./hosts/erebonia/kubernetes/workloads/multus
   serviceAccountName: publish-platform
   interval: 5m
   timeout: 10m
@@ -26,7 +26,7 @@ spec:
   sourceRef:
     kind: GitRepository
     name: nixos
-  path: ./kubernetes/clusters/erebonia/macvtap
+  path: ./hosts/erebonia/kubernetes/workloads/macvtap
   serviceAccountName: publish-network
   interval: 5m
   timeout: 10m
@@ -44,7 +44,7 @@ spec:
   sourceRef:
     kind: GitRepository
     name: nixos
-  path: ./kubernetes/clusters/erebonia/guest-network
+  path: ./hosts/erebonia/kubernetes/workloads/guest-network
   serviceAccountName: publish-network
   interval: 5m
   timeout: 10m

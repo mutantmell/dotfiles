@@ -1,21 +1,14 @@
 apiVersion: v1
-kind: Namespace
-metadata:
-  labels:
-    app.kubernetes.io/name: woodpecker-ci-worker
-  name: woodpecker-ci-workers
----
-apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: publish-woodpecker-worker
+  name: publish-build-policies
   namespace: flux-system
 automountServiceAccountToken: false
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: publish-woodpecker-worker
+  name: publish-build-policies
   namespace: flux-system
 rules:
   - apiGroups:
@@ -30,71 +23,70 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: publish-woodpecker-worker
+  name: publish-build-policies
   namespace: flux-system
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: publish-woodpecker-worker
+  name: publish-build-policies
 subjects:
   - kind: ServiceAccount
-    name: publish-woodpecker-worker
+    name: publish-build-policies
     namespace: flux-system
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
+kind: ClusterRole
 metadata:
-  name: publish-woodpecker-worker
-  namespace: woodpecker-ci-workers
+  name: publish-build-policies
 rules:
   - apiGroups:
-      - kubevirt.io
+      - kyverno.io
     resources:
-      - virtualmachines
+      - clusterpolicies
     verbs:
       - get
       - create
       - patch
     resourceNames:
-      - woodpecker-ci-worker
+      - require-runsc-in-builds
+      - pin-woodpecker-workspace-init
+      - restrict-image-registry-in-builds
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
+kind: ClusterRoleBinding
 metadata:
-  name: publish-woodpecker-worker
-  namespace: woodpecker-ci-workers
+  name: publish-build-policies
 roleRef:
   apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: publish-woodpecker-worker
+  kind: ClusterRole
+  name: publish-build-policies
 subjects:
   - kind: ServiceAccount
-    name: publish-woodpecker-worker
+    name: publish-build-policies
     namespace: flux-system
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: woodpecker-worker
+  name: build-policies
   namespace: flux-system
 spec:
   sourceRef:
     kind: GitRepository
     name: ${ciSource}
-  path: ./kubernetes/clusters/erebonia/woodpecker-worker
-  serviceAccountName: publish-woodpecker-worker
+  path: ./hosts/erebonia/kubernetes/workloads/build-policies
+  serviceAccountName: publish-build-policies
   interval: 5m
   timeout: 10m
   wait: true
   prune: false
   dependsOn:
-    - name: woodpecker-agent
-    - name: kubevirt
+    - name: kyverno
   postBuild:
     substituteFrom:
       - kind: ConfigMap
         name: ${ciSource}
   healthCheckExprs:
-    - apiVersion: kubevirt.io/v1
-      kind: VirtualMachine
-      current: has(status.ready) && status.ready == true
+    - apiVersion: kyverno.io/v1
+      kind: ClusterPolicy
+      current: has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')

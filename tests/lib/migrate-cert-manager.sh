@@ -30,9 +30,9 @@ tar() {
   if [[ $3 == -xf ]]; then
     if [[ -e $2/scripts/lib/migrate-virtualization.sh ]]; then
       for path in scripts/lib/{migrate-virtualization,retire-helmchart}.sh docs/operations/retire-multus.yaml \
-        kubernetes/infrastructure/erebonia/{platform,virtualization,network-roots,compute-roots}.yaml kubernetes/clusters/erebonia/multus/release.yaml \
+        hosts/erebonia/kubernetes/infrastructure/{platform,virtualization,network-roots,compute-roots}.yaml hosts/erebonia/kubernetes/workloads/multus/release.yaml \
         scripts/lib/{kubevirt-current,device-allocatable}.jq kubernetes/bases/kubevirt-operator/{images,kubevirt-operator,kustomization}.yaml \
-        kubernetes/clusters/erebonia/{kubevirt-operator,kubevirt}/kustomization.yaml kubernetes/clusters/erebonia/kubevirt/kubevirt.yaml; do
+        hosts/erebonia/kubernetes/workloads/{kubevirt-operator,kubevirt}/kustomization.yaml hosts/erebonia/kubernetes/workloads/kubevirt/kubevirt.yaml; do
         cmp "$2/$path" "$repo/$path"
       done
       sed -i "s@/var/lib/rancher/k3s@$sandbox/k3s@g" "$2/scripts/lib/migrate-virtualization.sh"
@@ -50,7 +50,7 @@ nix() {
   fi
   [[ $1 == shell && $2 == github:NixOS/nixpkgs/*#jq && $9 == --apply ]]
   for path in scripts/lib/retire-helmchart.sh docs/operations/retire-cert-manager.yaml \
-    kubernetes/{bases/cert-manager/release,clusters/erebonia/issuers/step-ca,infrastructure/erebonia/{roots,platform}}.yaml; do
+    kubernetes/bases/cert-manager/release.yaml hosts/erebonia/kubernetes/{workloads/issuers/step-ca,infrastructure/{roots,platform}}.yaml; do
     cmp "$path" "$repo/$path"
   done
   # The destructive worker is covered in the VM. Simulate its outcomes here.
@@ -105,7 +105,7 @@ export host=root@alias
 for name in platform roots; do
   file=flux-platform
   if [[ $name == roots ]]; then file=flux-platform-roots; fi
-  cp "$repo/kubernetes/infrastructure/erebonia/$name.yaml" "$manifests/$file.yaml"
+  cp "$repo/hosts/erebonia/kubernetes/infrastructure/$name.yaml" "$manifests/$file.yaml"
 done
 reject env published=yes bash "$launcher" "$host" --apply
 reject env observed=1 bash "$launcher" "$host" --apply

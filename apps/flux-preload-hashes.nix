@@ -3,7 +3,7 @@
   pkgs,
   systemPolicy ? "/etc/containers/policy.json",
 }: let
-  inherit (import ../lib/common/cluster/flux-images.nix {inherit pkgs;}) images fetchPreload defaultPolicy;
+  inherit (import ../hosts/erebonia/k3s/flux-bootstrap.nix {inherit pkgs;}) images fetchPreload defaultPolicy;
   refresh = name: image: ''
     out="$tmp/${name}"
     ${fetchPreload image}

@@ -8,16 +8,14 @@ from pathlib import Path
 import jsonschema
 import yaml
 
-pins, manifest, op, chart, previous, old_chart = sys.argv[1:]
+pins, manifest, op, chart, previous, old_chart, approval = sys.argv[1:]
 registry = json.loads(Path(pins).read_text())
 operator = registry["operator"]
 flux = registry["flux"]
 controllers = flux["controllers"]
 digest = re.compile("sha256:[a-f0-9]{64}")
 
-assert set(controllers) == {
-    "source-controller", "kustomize-controller", "helm-controller", "notification-controller"
-}
+assert sorted(controllers) == sorted(yaml.safe_load(Path(approval).read_text())["controllers"])
 assert re.fullmatch(r"\d+\.\d+\.\d+", flux["version"])
 for pin in registry["charts"].values():
     assert re.fullmatch(r"v?\d+\.\d+\.\d+", pin["version"]), pin
@@ -77,7 +75,13 @@ def render(source, package, expected):
                if v["served"] and instance["apiVersion"] == crd["spec"]["group"] + "/" + v["name"]]
     jsonschema.Draft4Validator(schema).validate(instance)
     assert instance["kind"] == "FluxInstance"
+    assert "sync" not in instance["spec"]
     assert instance["spec"]["components"] == sorted(controllers)
+    patch, = instance["spec"]["kustomize"]["patches"]
+    assert json.loads(patch["patch"]) == [{
+        "op": "replace", "path": "/subjects",
+        "value": [{"kind": "ServiceAccount", "name": name, "namespace": "flux-system"} for name in sorted(controllers)],
+    }]
     assert instance["spec"]["distribution"] == {"registry": "ghcr.io/fluxcd", "version": flux["version"]}
     identity = values.pop("nixBootstrap")
     spec["valuesContent"] = values

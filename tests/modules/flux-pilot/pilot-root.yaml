@@ -42,7 +42,7 @@ metadata:
   namespace: flux-system
 spec:
   interval: 1m
-  path: ./kubernetes/clusters/erebonia
+  path: ./hosts/erebonia/kubernetes/workloads/pilot
   targetNamespace: flux-pilot
   serviceAccountName: nixos
   sourceRef:

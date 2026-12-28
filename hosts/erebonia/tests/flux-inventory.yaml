@@ -1,0 +1,24 @@
+# Independent review list. Never load this into the cluster.
+controllers:
+  - helm-controller
+  - kustomize-controller
+  - notification-controller
+  - source-controller
+infrastructure:
+  sources:
+    - platform.yaml
+    - roots.yaml
+    - virtualization.yaml
+    - network-roots.yaml
+    - compute-roots.yaml
+    - ci.yaml
+    - kyverno-root.yaml
+    - ci-workloads.yaml
+    - publisher-bindings.yaml
+  gated: [cert-manager, multus-chart, kyverno-chart, ci-workloads]
+ci-workloads:
+  sources:
+    - build-policies-root.yaml
+    - woodpecker-agent-root.yaml
+    - woodpecker-worker-root.yaml
+  gated: [build-policies]

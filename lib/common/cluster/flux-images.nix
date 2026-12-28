@@ -1,7 +1,10 @@
-{pkgs}: let
+{
+  pkgs,
+  flux,
+  operator,
+}: let
   inherit (pkgs) lib;
   inherit (pkgs.mmell.lib) oci;
-  inherit (pkgs.mmell.lib.data.cluster) flux operator;
   images = flux.controllers // {flux-operator = operator.image;};
   # Keep each original index digest, downloading only the node's architecture.
   defaultPolicy = "${pkgs.skopeo}/etc/containers/default-policy.json";

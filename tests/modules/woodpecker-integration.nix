@@ -32,7 +32,7 @@
     ${python}/bin/python -m grpc_tools.protoc -I. --python_out="$out" --grpc_python_out="$out" woodpecker.proto
     cp ${./woodpecker-coordinator.py} "$out/server.py"
   '';
-  tree = ../../kubernetes;
+  tree = ../../hosts/erebonia/kubernetes;
   chart = pkgs.mmell.lib.data.cluster.charts.kyverno;
   package = pkgs.fetchurl {
     url = "${chart.repo}/kyverno-${chart.version}.tgz";
@@ -43,20 +43,21 @@
     git init -b main
     git config user.name Test
     git config user.email test@example.org
-    cp -r ${tree} kubernetes
-    chmod -R u+w kubernetes
+    mkdir -p hosts/erebonia
+    cp -r ${tree} hosts/erebonia/kubernetes
+    chmod -R u+w hosts
     # Exercise the Kubernetes backend without the separate KubeVirt worker.
-    infra=kubernetes/infrastructure/erebonia
+    infra=hosts/erebonia/kubernetes/infrastructure
     yq -i '.resources = ["platform.yaml", "ci.yaml", "kyverno-root.yaml", "ci-workloads.yaml", "publisher-bindings.yaml"]' "$infra/kustomization.yaml"
     yq -i '.resources = ["build-policies-root.yaml", "woodpecker-agent-root.yaml"]' "$infra/ci/kustomization.yaml"
-    root=kubernetes/clusters/erebonia
+    root=hosts/erebonia/kubernetes/workloads
     # A local RPC server, Git origin and chart mirror keep the VM offline.
     sed -i 's/saint-arkh.internal/192.0.2.1/' "$root/woodpecker-agent/agent.yaml"
     yq -i '.spec.url = "https://10.42.0.1/charts" | .spec.certSecretRef.name = "nixos-git-ca"' "$root/kyverno-chart/repository.yaml"
     # dockerTools.pullImage preserves the upstream pin but rewrites manifest
     # bytes on import. Use the corresponding offline tag inside this VM.
     sed -i -E 's/@sha256:[0-9a-f]{64}//g' "$root/kyverno/release.yaml"
-    git add kubernetes
+    git add hosts
     git commit -m fixture
     mkdir "$out"
     git rev-parse HEAD >"$out/revision"

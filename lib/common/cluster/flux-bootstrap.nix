@@ -1,6 +1,25 @@
-{pkgs}: let
+{
+  pkgs,
+  host,
+  controllerDigests,
+  preloadHashes,
+}: let
   inherit (pkgs.mmell.lib) oci;
-  inherit (pkgs.mmell.lib.data.cluster) charts operator flux;
+  base = pkgs.mmell.lib.data.cluster;
+  inherit (base) charts operator;
+  flux =
+    base.flux
+    // {
+      inherit preloadHashes;
+      controllers =
+        pkgs.lib.mapAttrs (name: digest: {
+          inherit (base.flux.namespace) registry;
+          repository = "${base.flux.namespace.repository}/${name}";
+          inherit digest;
+        })
+        controllerDigests;
+    };
+  imageSet = import ./flux-images.nix {inherit pkgs flux operator;};
   moduleFor = chart: {
     imports = [../../../modules/flux];
     services.flux.operator = {
@@ -30,10 +49,13 @@
       };
     }).config.services.k3s.autoDeployCharts.flux-operator;
   op = renderOperator charts.flux-operator;
-  bootstrapPath = "erebonia/flux-bootstrap.yaml";
-in {
-  inherit bootstrapModule renderOperator op bootstrapPath;
-  manifests = pkgs.runCommand "cluster-manifests" {} ''
-    install -Dm444 ${op.source} "$out/${bootstrapPath}"
-  '';
-}
+  bootstrapPath = "${host}/flux-bootstrap.yaml";
+in
+  imageSet
+  // {
+    registry = base // {inherit flux;};
+    inherit bootstrapModule renderOperator op bootstrapPath;
+    manifests = pkgs.runCommand "cluster-manifests" {} ''
+      install -Dm444 ${op.source} "$out/${bootstrapPath}"
+    '';
+  }

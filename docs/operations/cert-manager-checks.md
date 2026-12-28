@@ -19,7 +19,7 @@ including when checking absence. Stop if state or ownership is uncertain.
   Verify key continuity privately. Test issuance and renewal on a reviewed
   name and check the served chain from a real client. Require one healthy
   release in the `cert-manager` target and storage namespace.
-- Check both [rendered inventories](../../kubernetes/clusters/erebonia)
+- Check both [rendered inventories](../../hosts/erebonia/kubernetes/workloads)
   with `kustomize build` on `cert-manager/` and `issuers/`. Verify the
   [chart](../../kubernetes/bases/cert-manager/chart.yaml) and [release](../../kubernetes/bases/cert-manager/release.yaml)
   against the existing release, including hooks and all five linux/amd64 image
@@ -78,7 +78,7 @@ selected by the wrapper flake. Keep the deployment frozen until adoption.
 ```
 
 For the remaining examples make the reviewed release manifest available
-at the indicated relative path. Compare live roles, bindings and policies to [platform.yaml](../../kubernetes/infrastructure/erebonia/platform.yaml).
+at the indicated relative path. Compare live roles, bindings and policies to [platform.yaml](../../hosts/erebonia/kubernetes/infrastructure/platform.yaml).
 Require observed generations and no CEL warnings. Treat publication, chart
 selection and `install-platform` as administrative access. The pilot cannot
 publish releases. Neither publisher may modify roots, Git sources or admission.
@@ -134,7 +134,7 @@ k3s kubectl get clusterissuer/step-ca -o json |
 - Confirm the original history gained a deployed revision. Compare issuer
   and account identities, keys and consumers against the baseline. Verify
   issuance, renewal and client trust. Basel retains signing keys. The
-  [issuer](../../kubernetes/clusters/erebonia/issuers/step-ca.yaml) carries
+  [issuer](../../hosts/erebonia/kubernetes/workloads/issuers/step-ca.yaml) carries
   only the public root and intermediate bundle. cert-manager owns runtime Secrets.
 - Check both legacy writers remain absent. Repeat the Pod denial. Server
   dry runs changing installer, release identity, target or storage must

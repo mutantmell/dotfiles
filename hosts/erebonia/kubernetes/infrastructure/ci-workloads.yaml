@@ -9,7 +9,7 @@ spec:
   sourceRef:
     kind: GitRepository
     name: nixos
-  path: ./kubernetes/infrastructure/erebonia/ci
+  path: ./hosts/erebonia/kubernetes/infrastructure/ci
   serviceAccountName: kustomize-controller
   interval: 5m
   retryInterval: 30s

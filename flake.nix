@@ -134,7 +134,7 @@
     }:
       tests.${system}.packages
       // {
-        cluster-manifests = (import ./lib/common/cluster/flux-bootstrap.nix {inherit pkgs;}).manifests;
+        cluster-manifests = (import ./hosts/erebonia/k3s/flux-bootstrap.nix {inherit pkgs;}).manifests;
         jenv = import packages/jenv.nix {
           inherit (pkgs) lib stdenv fetchFromGitHub installShellFiles;
         };

@@ -13,14 +13,14 @@ ci)
   inputs=(docs/operations/retire-kyverno.yaml scripts/check-woodpecker-admission.sh)
   ;;
 cert-manager)
-  inputs=(docs/operations/retire-cert-manager.yaml kubernetes/infrastructure/erebonia/{platform,roots}.yaml
-    kubernetes/bases/cert-manager/release.yaml kubernetes/clusters/erebonia/issuers/step-ca.yaml)
+  inputs=(docs/operations/retire-cert-manager.yaml hosts/erebonia/kubernetes/infrastructure/{platform,roots}.yaml
+    kubernetes/bases/cert-manager/release.yaml hosts/erebonia/kubernetes/workloads/issuers/step-ca.yaml)
   ;;
 virtualization)
-  inputs=(docs/operations/retire-multus.yaml kubernetes/infrastructure/erebonia/{platform,virtualization,network-roots,compute-roots}.yaml
-    kubernetes/clusters/erebonia/multus/release.yaml scripts/lib/{kubevirt-current,device-allocatable}.jq
+  inputs=(docs/operations/retire-multus.yaml hosts/erebonia/kubernetes/infrastructure/{platform,virtualization,network-roots,compute-roots}.yaml
+    hosts/erebonia/kubernetes/workloads/multus/release.yaml scripts/lib/{kubevirt-current,device-allocatable}.jq
     kubernetes/bases/kubevirt-operator/{images,kubevirt-operator,kustomization}.yaml
-    kubernetes/clusters/erebonia/{kubevirt-operator,kubevirt}/kustomization.yaml kubernetes/clusters/erebonia/kubevirt/kubevirt.yaml)
+    hosts/erebonia/kubernetes/workloads/{kubevirt-operator,kubevirt}/kustomization.yaml hosts/erebonia/kubernetes/workloads/kubevirt/kubevirt.yaml)
   ;;
 *) usage ;;
 esac

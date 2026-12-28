@@ -11,8 +11,8 @@ tree, root_ca, intermediate, git_root = map(pathlib.Path, sys.argv[1:5])
 nix_files = sorted(path.relative_to(tree) for path in tree.rglob("*.nix"))
 assert not nix_files, f"Move Nix code out of kubernetes/: {nix_files}"
 revision = sys.argv[5]
-path = tree / "clusters/erebonia"
-bootstrap = tree / "infrastructure/erebonia"
+path = tree / "hosts/erebonia/kubernetes/workloads"
+bootstrap = tree / "hosts/erebonia/kubernetes/infrastructure"
 boundary = list(yaml.safe_load_all((bootstrap / "platform.yaml").read_text()))
 roots = list(yaml.safe_load_all((bootstrap / "roots.yaml").read_text()))
 
@@ -47,7 +47,7 @@ def render(name):
     extra = {"targetNamespace"} if name == "cert-manager" else {"dependsOn", "healthCheckExprs"}
     assert set(spec) == common | extra, (name, set(spec) ^ (common | extra))
     assert spec["sourceRef"] == {"kind": "GitRepository", "name": "nixos"}
-    assert spec["path"] == f"./kubernetes/clusters/erebonia/{name}"
+    assert spec["path"] == f"./hosts/erebonia/kubernetes/workloads/{name}"
     assert spec["serviceAccountName"] == ("publish-platform" if name == "cert-manager" else "publish-issuers")
     assert spec["wait"] is True and spec["prune"] is False
     if name == "cert-manager":

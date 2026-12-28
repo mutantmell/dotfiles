@@ -7,7 +7,7 @@ spec:
   sourceRef:
     kind: GitRepository
     name: nixos
-  path: ./kubernetes/clusters/erebonia/cert-manager
+  path: ./hosts/erebonia/kubernetes/workloads/cert-manager
   serviceAccountName: publish-platform
   targetNamespace: flux-platform
   interval: 5m
@@ -24,7 +24,7 @@ spec:
   sourceRef:
     kind: GitRepository
     name: nixos
-  path: ./kubernetes/clusters/erebonia/issuers
+  path: ./hosts/erebonia/kubernetes/workloads/issuers
   serviceAccountName: publish-issuers
   interval: 5m
   timeout: 10m

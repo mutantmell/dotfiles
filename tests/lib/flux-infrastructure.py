@@ -5,11 +5,10 @@ from pathlib import Path
 
 import yaml
 
-tree = Path(sys.argv[1])
-bootstrap = tree / "bootstrap/erebonia"
-infra = tree / "infrastructure/erebonia"
-assert {p.name for p in bootstrap.iterdir()} == {"infrastructure.yaml"}
-parent = yaml.safe_load((bootstrap / "infrastructure.yaml").read_text())
+tree, bootstrap, approval = map(Path, sys.argv[1:])
+infra = tree / "hosts/erebonia/kubernetes/infrastructure"
+parent = yaml.safe_load(bootstrap.read_text())
+approved = yaml.safe_load(approval.read_text())
 ci = yaml.safe_load((infra / "ci-workloads.yaml").read_text())
 
 
@@ -24,10 +23,11 @@ def inventory(items):
 
 
 def verify(root, name, path, sources, gated):
+    assert root["apiVersion"] == "kustomize.toolkit.fluxcd.io/v1"
     assert identity(root) == ("Kustomization", "flux-system", name)
     spec = {
         "sourceRef": {"kind": "GitRepository", "name": "nixos"},
-        "path": "./kubernetes/" + str(path.relative_to(tree)),
+        "path": "./" + str(path.relative_to(tree)),
         "serviceAccountName": "kustomize-controller",
         "interval": "5m",
         "retryInterval": "30s",
@@ -48,13 +48,8 @@ def verify(root, name, path, sources, gated):
     return actual
 
 
-platform = verify(parent, "infrastructure", infra, [
-    "platform.yaml", "roots.yaml", "virtualization.yaml", "network-roots.yaml", "compute-roots.yaml",
-    "ci.yaml", "kyverno-root.yaml", "ci-workloads.yaml", "publisher-bindings.yaml",
-], ["cert-manager", "multus-chart", "kyverno-chart", "ci-workloads"])
-workers = verify(ci, "ci-workloads", infra / "ci", [
-    "build-policies-root.yaml", "woodpecker-agent-root.yaml", "woodpecker-worker-root.yaml",
-], ["build-policies"])
+platform = verify(parent, "infrastructure", infra, **approved["infrastructure"])
+workers = verify(ci, "ci-workloads", infra / "ci", **approved["ci-workloads"])
 assert not platform.keys() & workers.keys()
 
 # The privileged parents own authorization and child roots exclusively.

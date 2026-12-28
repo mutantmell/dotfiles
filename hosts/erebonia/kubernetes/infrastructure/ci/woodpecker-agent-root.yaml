@@ -197,7 +197,7 @@ spec:
   sourceRef:
     kind: GitRepository
     name: ${ciSource}
-  path: ./kubernetes/clusters/erebonia/woodpecker-agent
+  path: ./hosts/erebonia/kubernetes/workloads/woodpecker-agent
   serviceAccountName: publish-woodpecker-agent
   interval: 5m
   timeout: 10m
