@@ -133,7 +133,7 @@ case "$1" in
     jq -e '.status.artifact.digest=="sha256:f99f7c2e930b97820702ece4bf55418563c2fab6b1b42f5494e8894d81d91202"' >/dev/null ||
     stop "Unexpected Multus chart"
   k -n flux-platform --as=system:serviceaccount:flux-system:publish-platform create \
-    --dry-run=server -f hosts/erebonia/kubernetes/workloads/multus/release.yaml
+    --dry-run=server -k hosts/erebonia/kubernetes/workloads/multus
   inspect "${network[@]}"
   revision=$(helm history multus -n kube-system -o json | jq -er '.[-1].revision')
   bash scripts/lib/retire-helmchart.sh --apply "$guard" --multus
@@ -158,7 +158,9 @@ case "$1" in
     k --as=system:serviceaccount:flux-system:publish-kubevirt apply --server-side --force-conflicts --dry-run=server \
       -k "hosts/erebonia/kubernetes/workloads/$inventory"
   done
-  images=$(yq -e -o=json '.spec.template.spec.containers[0].env' kubernetes/bases/kubevirt-operator/images.yaml)
+  images=$(k kustomize hosts/erebonia/kubernetes/workloads/kubevirt-operator |
+    yq -e -o=json 'select(.kind == "Deployment" and .metadata.name == "virt-operator") |
+      .spec.template.spec.containers[] | select(.name == "virt-operator") | .env')
   orphan "${compute[@]}"
   held compute
   unlink "$dir/flux-compute-roots.yaml.skip"

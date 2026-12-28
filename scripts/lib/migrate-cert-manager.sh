@@ -6,7 +6,7 @@ server=/var/lib/rancher/k3s/server
 roots=$server/manifests/flux-platform-roots.yaml
 marker=$roots.skip
 bootstrap=hosts/erebonia/kubernetes/infrastructure
-release=kubernetes/bases/cert-manager/release.yaml
+release=cert-manager-rendered.yaml
 
 k() { k3s kubectl "$@"; }
 flux() { k -n flux-system "$@"; }
@@ -42,6 +42,8 @@ admission() {
       .status.observedGeneration==.metadata.generation and
       (.status.typeChecking.expressionWarnings|length)==0)' >/dev/null ||
     stop "Platform admission policies are not ready"
+  k kustomize hosts/erebonia/kubernetes/workloads/cert-manager |
+    yq -e 'select(.kind == "HelmRelease" and .metadata.name == "cert-manager" and .spec.serviceAccountName == "install-platform")' >"$release"
   pub --as="$publisher" create --dry-run=server -f "$release"
   if reply=$(sed 's/serviceAccountName: install-platform/serviceAccountName: other/' "$release" |
     pub --as="$publisher" create --dry-run=server -f - 2>&1); then
@@ -114,8 +116,9 @@ case "$1" in
     stop "Flux has not reconciled the current source"
   revision=$(helm history cert-manager -n cert-manager -o json | jq -er '.[-1].revision')
   identity >before
-  bash scripts/lib/retire-helmchart.sh --apply docs/operations/retire-cert-manager.yaml \
-    hosts/erebonia/kubernetes/workloads/issuers/step-ca.yaml
+  k kustomize hosts/erebonia/kubernetes/workloads/issuers |
+    yq -e 'select(.kind == "ClusterIssuer" and .metadata.name == "step-ca")' >issuer-rendered.yaml
+  bash scripts/lib/retire-helmchart.sh --apply docs/operations/retire-cert-manager.yaml issuer-rendered.yaml
   held
   unlink "$marker"
   verify

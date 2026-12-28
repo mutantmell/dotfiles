@@ -7,11 +7,6 @@
   cfg = config.services.flux.git;
   bootstrap = config.services.flux.operator;
   inherit (lib) mkOption types;
-  namespace = "flux-system";
-  metadata = {
-    name = "nixos";
-    inherit namespace;
-  };
 in {
   options.services.flux.git = {
     enable = lib.mkEnableOption "a commit-pinned Flux Git source";
@@ -46,32 +41,9 @@ in {
       }
     ];
 
-    services.flux.git.source = pkgs.writeText "flux-git.json" (builtins.toJSON {
-      apiVersion = "v1";
-      kind = "List";
-      items = [
-        # Flux reads HTTPS trust from a Secret even for anonymous clones.
-        {
-          apiVersion = "v1";
-          kind = "Secret";
-          metadata = {
-            inherit namespace;
-            name = "nixos-git-ca";
-          };
-          stringData."ca.crt" = builtins.readFile cfg.caFile;
-        }
-        {
-          apiVersion = "source.toolkit.fluxcd.io/v1";
-          kind = "GitRepository";
-          inherit metadata;
-          spec = {
-            interval = "1m";
-            inherit (cfg) url;
-            ref.commit = cfg.revision;
-            secretRef.name = "nixos-git-ca";
-          };
-        }
-      ];
-    });
+    services.flux.git.source = pkgs.writeText "flux-git.json" (builtins.toJSON (import ./kubernetes/git-source.nix {
+      inherit (cfg) url revision;
+      caCertificate = builtins.readFile cfg.caFile;
+    }));
   };
 }

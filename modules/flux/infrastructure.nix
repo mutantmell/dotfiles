@@ -22,28 +22,9 @@ in {
     ];
     services.k3s.manifests = {
       flux-root.source = cfg.source;
-      flux-infrastructure.source = pkgs.writeText "flux-infrastructure.json" (builtins.toJSON {
-        apiVersion = "kustomize.toolkit.fluxcd.io/v1";
-        kind = "Kustomization";
-        metadata = {
-          name = "infrastructure";
-          namespace = "flux-system";
-        };
-        spec = {
-          sourceRef = {
-            kind = "GitRepository";
-            name = "nixos";
-          };
-          path = cfg.infrastructurePath;
-          serviceAccountName = "kustomize-controller";
-          interval = "5m";
-          retryInterval = "30s";
-          # Children depend on this apply. Waiting for them here would deadlock.
-          wait = false;
-          prune = false;
-          deletionPolicy = "Orphan";
-        };
-      });
+      flux-infrastructure.source = pkgs.writeText "flux-infrastructure.json" (builtins.toJSON (import ./kubernetes/infrastructure.nix {
+        inherit (cfg) infrastructurePath;
+      }));
     };
   };
 }

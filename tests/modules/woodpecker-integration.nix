@@ -32,7 +32,10 @@
     ${python}/bin/python -m grpc_tools.protoc -I. --python_out="$out" --grpc_python_out="$out" woodpecker.proto
     cp ${./woodpecker-coordinator.py} "$out/server.py"
   '';
-  tree = import ../lib/flux-tree.nix {inherit lib;};
+  tree = import ../lib/flux-tree.nix {
+    inherit lib;
+    host = "erebonia";
+  };
   chart = pkgs.mmell.lib.data.cluster.charts.kyverno;
   package = pkgs.fetchurl {
     url = "${chart.repo}/kyverno-${chart.version}.tgz";

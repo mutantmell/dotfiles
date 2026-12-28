@@ -16,7 +16,7 @@ Use this convention for every Flux cluster. The layers describe where declaratio
 live. The [ownership tiers](#three-tiers-of-ownership) describe who reconciles them.
 
 1. **Generic bootstrap** lives in [modules/flux](../../modules/flux). The NixOS
-   module implements the Operator chart and FluxInstance, authenticated server
+   module registers the Operator chart and renders its [bootstrap objects](../../modules/flux/kubernetes/) from explicit Nix inputs. It owns the FluxInstance, authenticated server
    trust for the pinned Git source and the single trusted infrastructure root.
    It takes the path from `services.flux.git.infrastructurePath`. A null path
    leaves the Git bundle available to callers without registering either AddOn.
@@ -42,9 +42,28 @@ workload graph. Keep offline recovery inputs independently available.
 
 Classify privileges separately from recovery needs. Use scoped reconciliation identities for workloads and explicitly authorize administrative platform delivery. Deliver roots and their baseline permissions outside the inventories they control. Creating child Flux reconciliations delegates authority over source and identity selection and requires separate review and authorization tests.
 
+### Checking ownership
+
+Run `./scripts/run-checks.sh kubernetes-ownership flux-bootstrap-guards`.
+The first check renders [shared bases](../../kubernetes/) in isolation and
+discovers hosts with a `kubernetes/` directory. Each host supplies
+`k3s/flux.nix` and [its own composition](../../hosts/erebonia/kubernetes/).
+The check follows rendered roots from the module through administrative
+packages to every workload. Use local Kustomize inputs without symlinks.
+Review new input mechanisms and resource scopes in
+[the checker](../../tests/lib/kubernetes_ownership.py) before using them.
+
+Within a host, the Operator HelmChart, FluxInstance, Git bundle, trusted root
+and directly rendered Git inventories must each have unique resource identities.
+Compare API group, kind, effective namespace and name across API versions.
+The check covers native Kustomize output before Flux substitutions. Review
+Helm-generated objects, runtime children, host services and live residue separately.
+The bootstrap guard evaluates the module in isolation and exercises
+[Erebonia's acceptance tests](../../hosts/erebonia/tests/) and handoff bundles.
+
 ### Current deployment
 
-`hosts/erebonia/k3s/flux.nix` imports the shared bootstrap. NixOS supplies the pinned Operator HelmChart and FluxInstance. The Operator reconciles the four selected controllers and Flux CRDs. The [trusted infrastructure root](../../modules/flux/infrastructure.nix) publishes child roots, namespaces, grants and admission boundaries from [Git](../../hosts/erebonia/kubernetes/infrastructure/). Follow the [existing-cluster transfer](fleet-delivery.md#transfer-the-existing-erebonia-cluster) before switching from direct AddOns.
+`hosts/erebonia/k3s/flux.nix` imports the shared bootstrap. NixOS supplies the pinned Operator HelmChart and FluxInstance. The Operator reconciles the four selected controllers and Flux CRDs. The [trusted infrastructure root](../../modules/flux/kubernetes/infrastructure.nix) publishes child roots, namespaces, grants and admission boundaries from [Git](../../hosts/erebonia/kubernetes/infrastructure/). Follow the [existing-cluster transfer](fleet-delivery.md#transfer-the-existing-erebonia-cluster) before switching from direct AddOns.
 
 NixOS retains direct k3s delivery for the Operator and FluxInstance, public CA and pinned source, trusted infrastructure root, and verified host-built CI inputs. Host OIDC administration and RuntimeClasses are prerequisites for independent access and container execution. The host also retains air-gap archives, local image imports and SOPS delivery of CI credentials. No workload-specific registration is required to add a Git package.
 

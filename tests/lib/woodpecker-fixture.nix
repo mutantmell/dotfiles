@@ -4,7 +4,10 @@
   images,
 }: let
   inherit (import ../../lib/common/cluster/local-images {inherit pkgs images;}) refs;
-  tree = import ./flux-tree.nix {inherit (pkgs) lib;};
+  tree = import ./flux-tree.nix {
+    inherit (pkgs) lib;
+    host = "erebonia";
+  };
   host = "${tree}/hosts/erebonia/kubernetes";
   render = name: filter: keys:
     pkgs.runCommand "woodpecker-${name}.json" {nativeBuildInputs = [pkgs.kustomize pkgs.yq-go];} ''

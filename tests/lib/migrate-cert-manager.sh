@@ -30,7 +30,7 @@ tar() {
   if [[ $3 == -xf ]]; then
     if [[ -e $2/scripts/lib/migrate-virtualization.sh ]]; then
       for path in scripts/lib/{migrate-virtualization,retire-helmchart}.sh docs/operations/retire-multus.yaml \
-        hosts/erebonia/kubernetes/infrastructure/{platform,virtualization,network-roots,compute-roots}.yaml hosts/erebonia/kubernetes/workloads/multus/release.yaml \
+        hosts/erebonia/kubernetes/infrastructure/{platform,virtualization,network-roots,compute-roots}.yaml hosts/erebonia/kubernetes/workloads/multus/{release,kustomization}.yaml \
         scripts/lib/{kubevirt-current,device-allocatable}.jq kubernetes/bases/kubevirt-operator/{images,kubevirt-operator,kustomization}.yaml \
         hosts/erebonia/kubernetes/workloads/{kubevirt-operator,kubevirt}/kustomization.yaml hosts/erebonia/kubernetes/workloads/kubevirt/kubevirt.yaml; do
         cmp "$2/$path" "$repo/$path"
@@ -50,7 +50,9 @@ nix() {
   fi
   [[ $1 == shell && $2 == github:NixOS/nixpkgs/*#jq && $9 == --apply ]]
   for path in scripts/lib/retire-helmchart.sh docs/operations/retire-cert-manager.yaml \
-    kubernetes/bases/cert-manager/release.yaml hosts/erebonia/kubernetes/{workloads/issuers/step-ca,infrastructure/{roots,platform}}.yaml; do
+    kubernetes/bases/cert-manager/{kustomization,chart,release}.yaml \
+    hosts/erebonia/kubernetes/workloads/{cert-manager/kustomization,issuers/{kustomization,step-ca}}.yaml \
+    hosts/erebonia/kubernetes/infrastructure/{roots,platform}.yaml; do
     cmp "$path" "$repo/$path"
   done
   # The destructive worker is covered in the VM. Simulate its outcomes here.
@@ -65,6 +67,8 @@ SH
 }
 k3s() {
   case "$*" in
+  "kubectl kustomize "*) kustomize build "$3" ;;
+  *"create --dry-run=server -f cert-manager-rendered.yaml") grep -q 'serviceAccountName: install-platform' cert-manager-rendered.yaml ;;
   *--ignore-not-found*) echo "${published:-}" ;;
   *"get addon/stepca-clusterissuer"*) test -z "${missing:-}" ;;
   *"get validatingadmissionpolicy "*) echo '{"items":[{},{}]}' ;;

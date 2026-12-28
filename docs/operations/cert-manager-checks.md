@@ -77,8 +77,7 @@ selected by the wrapper flake. Keep the deployment frozen until adoption.
 )
 ```
 
-For the remaining examples make the reviewed release manifest available
-at the indicated relative path. Compare live roles, bindings and policies to [platform.yaml](../../hosts/erebonia/kubernetes/infrastructure/platform.yaml).
+Run the remaining examples from the reviewed checkout with yq (Go) and the host overlay available. Compare live roles, bindings and policies to [platform.yaml](../../hosts/erebonia/kubernetes/infrastructure/platform.yaml).
 Require observed generations and no CEL warnings. Treat publication, chart
 selection and `install-platform` as administrative access. The pilot cannot
 publish releases. Neither publisher may modify roots, Git sources or admission.
@@ -87,7 +86,10 @@ accounts or mint their tokens. The issuer publisher may apply only `step-ca`.
 
 ```bash
 k3s kubectl get validatingadmissionpolicy,validatingadmissionpolicybinding -o yaml
-release=kubernetes/bases/cert-manager/release.yaml
+release=$(mktemp)
+trap 'rm -f "$release"' EXIT
+k3s kubectl kustomize hosts/erebonia/kubernetes/workloads/cert-manager |
+  yq -e 'select(.kind == "HelmRelease" and .metadata.name == "cert-manager")' >"$release"
 publisher=system:serviceaccount:flux-system:publish-platform
 k3s kubectl --as="$publisher" -n flux-platform create --dry-run=server -f "$release"
 ```

@@ -111,6 +111,8 @@ def verify_package(name, spec, objects, staged):
     # Check binding scope and exclude read-only grants (health or CI map).
     # Full resource authorization and admission still require a live API.
     for item in yaml.safe_load_all(rendered):
+        if item["kind"] == "HelmRelease":
+            assert item["spec"].get("serviceAccountName") == "install-platform", name
         namespace = spec.get("targetNamespace", item["metadata"].get("namespace"))
         group = item["apiVersion"].rpartition("/")[0]
         assert any(
@@ -126,7 +128,6 @@ def verify_package(name, spec, objects, staged):
 platform = verify(parent, "infrastructure", infra, **approved["infrastructure"])
 workers = verify(ci, "ci-workloads", infra / "ci", **approved["ci-workloads"])
 assert not platform.keys() & workers.keys()
-assert {path.name for path in (tree / "kubernetes").iterdir()}.isdisjoint({"clusters", "infrastructure", "bootstrap"})
 
 # The privileged parents own authorization and child roots exclusively.
 # No publisher can update the parent or its host-provided selection.

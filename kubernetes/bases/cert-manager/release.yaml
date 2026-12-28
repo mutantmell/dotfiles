@@ -6,7 +6,6 @@ spec:
   interval: 10m
   timeout: 5m
   maxHistory: 10
-  serviceAccountName: install-platform
   releaseName: cert-manager
   targetNamespace: cert-manager
   storageNamespace: cert-manager

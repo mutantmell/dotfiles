@@ -2,3 +2,11 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../../../../../kubernetes/bases/cert-manager
+patches:
+  - target:
+      kind: HelmRelease
+      name: cert-manager
+    patch: |-
+      - op: add
+        path: /spec/serviceAccountName
+        value: install-platform

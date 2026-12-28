@@ -22,6 +22,7 @@ in {
       inherit formatting;
     }
     // (lib.optionalAttrs isX86_64Linux {
+      kubernetes-ownership = import ./tests/lib/kubernetes-ownership.nix {inherit pkgs;};
       flux-bootstrap-guards = import ./tests/lib/flux-bootstrap-guards.nix {
         inherit pkgs;
         erebonia = nixosConfigurations.erebonia.config.services.k3s;

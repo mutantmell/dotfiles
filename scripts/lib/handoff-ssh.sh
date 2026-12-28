@@ -14,11 +14,12 @@ ci)
   ;;
 cert-manager)
   inputs=(docs/operations/retire-cert-manager.yaml hosts/erebonia/kubernetes/infrastructure/{platform,roots}.yaml
-    kubernetes/bases/cert-manager/release.yaml hosts/erebonia/kubernetes/workloads/issuers/step-ca.yaml)
+    kubernetes/bases/cert-manager/{kustomization,chart,release}.yaml
+    hosts/erebonia/kubernetes/workloads/{cert-manager/kustomization,issuers/{kustomization,step-ca}}.yaml)
   ;;
 virtualization)
   inputs=(docs/operations/retire-multus.yaml hosts/erebonia/kubernetes/infrastructure/{platform,virtualization,network-roots,compute-roots}.yaml
-    hosts/erebonia/kubernetes/workloads/multus/release.yaml scripts/lib/{kubevirt-current,device-allocatable}.jq
+    hosts/erebonia/kubernetes/workloads/multus/{release,kustomization}.yaml scripts/lib/{kubevirt-current,device-allocatable}.jq
     kubernetes/bases/kubevirt-operator/{images,kubevirt-operator,kustomization}.yaml
     hosts/erebonia/kubernetes/workloads/{kubevirt-operator,kubevirt}/kustomization.yaml hosts/erebonia/kubernetes/workloads/kubevirt/kubevirt.yaml)
   ;;
