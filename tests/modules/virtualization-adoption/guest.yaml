@@ -1,0 +1,30 @@
+apiVersion: kubevirt.io/v1
+kind: VirtualMachineInstance
+metadata:
+  name: traffic
+  namespace: dev-machines
+spec:
+  domain:
+    resources:
+      requests:
+        memory: 256Mi
+    devices:
+      interfaces:
+        - name: network
+          binding:
+            name: macvtap
+          macAddress: "02:51:51:00:00:0a"
+      disks:
+        - name: disk
+          disk:
+            bus: virtio
+  networks:
+    - name: network
+      multus:
+        default: true
+        networkName: cluster-vlan51
+  volumes:
+    - name: disk
+      containerDisk:
+        image: quay.io/kubevirt/cirros-container-disk-demo@sha256:e2a45211b1f4a73e40b5356e503786c6dc7b5fb003b5d1d4ffa0a450a3dfdefe
+        imagePullPolicy: IfNotPresent

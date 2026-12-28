@@ -1,0 +1,22 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: virt-operator
+  namespace: kubevirt
+spec:
+  template:
+    spec:
+      containers:
+        - name: virt-operator
+          image: quay.io/kubevirt/virt-operator@sha256:d1fa16d887d8cfe43bbdd20e5cc23dd60dc30cb2143894584a5bb72b13eb05f8
+          env:
+            - name: VIRT_OPERATOR_IMAGE
+              value: quay.io/kubevirt/virt-operator@sha256:d1fa16d887d8cfe43bbdd20e5cc23dd60dc30cb2143894584a5bb72b13eb05f8
+            - name: VIRT_API_IMAGE
+              value: quay.io/kubevirt/virt-api@sha256:e6ff9fe7f02a82717f08f21852b4d6566244b18ef6b1f65d2042ad0003ccccea
+            - name: VIRT_CONTROLLER_IMAGE
+              value: quay.io/kubevirt/virt-controller@sha256:9df835fcecc7cf6df72009cdb9be32dde691e36c700f30c6207c007adfedd46e
+            - name: VIRT_HANDLER_IMAGE
+              value: quay.io/kubevirt/virt-handler@sha256:7bba986dbf7242dacaaf883b1b657ef49603c07c1a3cc6fd2a26ea205f7c18ed
+            - name: VIRT_LAUNCHER_IMAGE
+              value: quay.io/kubevirt/virt-launcher@sha256:b07382fc333ff21a046a5316e87314362ca0ca634ad11f9d0675109dc58e7ec6

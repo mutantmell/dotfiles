@@ -1,0 +1,271 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: publish-network
+  namespace: flux-system
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: publish-network
+rules:
+  - apiGroups:
+      - source.toolkit.fluxcd.io
+    resources:
+      - helmrepositories
+    resourceNames:
+      - rke2-charts
+    verbs:
+      - get
+      - create
+      - patch
+  - apiGroups:
+      - source.toolkit.fluxcd.io
+    resources:
+      - helmcharts
+    resourceNames:
+      - multus-v4-2-411
+    verbs:
+      - get
+      - create
+      - patch
+  - apiGroups:
+      - ""
+    resources:
+      - configmaps
+    resourceNames:
+      - macvtap-deviceplugin-config
+    verbs:
+      - get
+      - create
+      - patch
+  - apiGroups:
+      - apps
+    resources:
+      - daemonsets
+    resourceNames:
+      - macvtap-cni
+    verbs:
+      - get
+      - create
+      - patch
+  - apiGroups:
+      - ""
+    resources:
+      - namespaces
+    resourceNames:
+      - dev-machines
+    verbs:
+      - get
+      - create
+      - patch
+  - apiGroups:
+      - k8s.cni.cncf.io
+    resources:
+      - network-attachment-definitions
+    resourceNames:
+      - cluster-vlan51
+    verbs:
+      - get
+      - create
+      - patch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: publish-network
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: publish-network
+subjects:
+  - kind: ServiceAccount
+    name: publish-network
+    namespace: flux-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: publish-kubevirt
+  namespace: flux-system
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: publish-kubevirt
+rules:
+  - apiGroups:
+      - ""
+    resources:
+      - namespaces
+    resourceNames:
+      - kubevirt
+    verbs:
+      - get
+      - create
+      - patch
+  - apiGroups:
+      - ""
+    resources:
+      - serviceaccounts
+    resourceNames:
+      - kubevirt-operator
+    verbs:
+      - get
+      - create
+      - patch
+  - apiGroups:
+      - apiextensions.k8s.io
+    resources:
+      - customresourcedefinitions
+    resourceNames:
+      - kubevirts.kubevirt.io
+    verbs:
+      - get
+      - create
+      - patch
+  - apiGroups:
+      - scheduling.k8s.io
+    resources:
+      - priorityclasses
+    resourceNames:
+      - kubevirt-cluster-critical
+    verbs:
+      - get
+      - create
+      - patch
+  - apiGroups:
+      - rbac.authorization.k8s.io
+    resources:
+      - clusterroles
+    resourceNames:
+      - kubevirt-operator
+      - kubevirt.io:operator
+    verbs:
+      - get
+      - create
+      - patch
+      - bind
+      - escalate
+  - apiGroups:
+      - rbac.authorization.k8s.io
+    resources:
+      - clusterrolebindings
+    resourceNames:
+      - kubevirt-operator
+    verbs:
+      - get
+      - create
+      - patch
+  - apiGroups:
+      - rbac.authorization.k8s.io
+    resources:
+      - roles
+    resourceNames:
+      - kubevirt-operator
+    verbs:
+      - get
+      - create
+      - patch
+      - bind
+      - escalate
+  - apiGroups:
+      - rbac.authorization.k8s.io
+    resources:
+      - rolebindings
+    resourceNames:
+      - kubevirt-operator-rolebinding
+    verbs:
+      - get
+      - create
+      - patch
+  - apiGroups:
+      - apps
+    resources:
+      - deployments
+    resourceNames:
+      - virt-operator
+    verbs:
+      - get
+      - create
+      - patch
+  - apiGroups:
+      - kubevirt.io
+    resources:
+      - kubevirts
+    resourceNames:
+      - kubevirt
+    verbs:
+      - get
+      - create
+      - patch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: publish-kubevirt
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: publish-kubevirt
+subjects:
+  - kind: ServiceAccount
+    name: publish-kubevirt
+    namespace: flux-system
+---
+# ClusterRole resourceNames restrict the objects. Limit the namespaces of
+# those names too, including on a fresh cluster before the namespaces exist.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: scope-virtualization
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["*"]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: ["*"]
+        scope: Namespaced
+  matchConditions:
+    - name: virtualization-publisher
+      expression: |
+        request.userInfo.username in [
+          'system:serviceaccount:flux-system:publish-network',
+          'system:serviceaccount:flux-system:publish-kubevirt']
+  validations:
+    - expression: |
+        request.userInfo.username.endsWith(':publish-kubevirt')
+          ? request.namespace == 'kubevirt'
+          : (request.resource.resource in ['helmrepositories', 'helmcharts'] && request.namespace == 'flux-system') ||
+            (request.resource.resource in ['daemonsets', 'configmaps'] && request.namespace == 'kube-system') ||
+            (request.resource.resource == 'network-attachment-definitions' && request.namespace == 'dev-machines')
+      message: Virtualization delivery outside the designated namespace.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: scope-virtualization
+spec:
+  policyName: scope-virtualization
+  validationActions: [Deny]
+---
+# Stage the upstream chart before retiring any k3s writer.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: multus-chart
+  namespace: flux-system
+spec:
+  sourceRef:
+    kind: GitRepository
+    name: nixos
+  path: ./kubernetes/clusters/erebonia/multus-chart
+  serviceAccountName: publish-network
+  interval: 5m
+  timeout: 10m
+  wait: true
+  prune: false

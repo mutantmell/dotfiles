@@ -15,12 +15,6 @@
       version = "0.65.0";
       hash = "sha256-Dmlvg8mySgua+NYjBjtDE6JE7dFxe9wzGDkv/LqKydA=";
     };
-    multus = {
-      repo = "https://rke2-charts.rancher.io";
-      name = "rke2-multus";
-      version = "4.2.411";
-      hash = "sha256-+Z98LpMLl4IHAuzkv1VBhWPC+raxtC9UlOiJTYHZEgI=";
-    };
     kyverno = {
       repo = "https://kyverno.github.io/kyverno";
       name = "kyverno";
@@ -63,10 +57,6 @@ in {
   inherit charts woodpecker importedDigests localTags;
   refs =
     lib.mapAttrs (name: image: "${image.imageName}@${importedDigests.${name}}") woodpecker;
-  kubevirt = {
-    version = "v1.8.3";
-    hash = "sha256-EoGkxQDbiBjJLabpF0EYFup5WDPyjeYY9IHTzjv+96k=";
-  };
   operator = {
     version = "0.65.0";
     # Linux amd64 manifest and embedded distribution layer.

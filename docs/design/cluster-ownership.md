@@ -162,7 +162,7 @@ cat "$out/erebonia/flux-bootstrap.yaml"
 
 The first build needs access to the pinned chart and image artifacts or a populated Nix cache. The validation step runs without a cluster or network. It reads the same bootstrap output shown above, renders the actual Helm archives including hooks, validates FluxInstance against the packaged CRD and compares the four controller digests with the selected Operator image's embedded distribution. For an Operator update, record its Linux amd64 manifest digest, the digest of the layer containing `data/flux-images/v<version>/upstream-alpine.yaml` and the selected controller digests. Verify running workloads separately during the lifecycle test. A chart-only comparison holds the Operator image fixed while changing the chart archive. The chart hash and version in Helm values make that change visible despite the stable k3s chart URL.
 
-Cert-manager, Kyverno and Multus use [a separate URL compatibility rule](../../hosts/erebonia/k3s/active-charts.nix). Keep the original fingerprints fixed when updating pins. The original records retain their existing static URLs to avoid an unintended Helm upgrade. A changed record gets a unique local chart URL pointing to the verified archive, so even a same-version repack changes the HelmChart specification. Check that the release reconciles after activation.
+Kyverno uses [a separate URL compatibility rule](../../hosts/erebonia/k3s/active-charts.nix). Keep the original fingerprints fixed when updating pins. The original records retain their existing static URLs to avoid an unintended Helm upgrade. A changed record gets a unique local chart URL pointing to the verified archive, so even a same-version repack changes the HelmChart specification. Check that the release reconciles after activation.
 
 ### Testing the bootstrap in a VM
 
@@ -216,8 +216,8 @@ Before switching distributions, compare each installed CRD's `status.storedVersi
 ### Current pin coverage
 
 - Erebonia and the Flux and Woodpecker VM tests share `pkgs.mmell.k3s`, currently k3s 1.36 from locked Nixpkgs.
-- Nix supplies verified archives for Flux, Kyverno and Multus. After adoption, Flux fetches cert-manager from the Git-selected OCI digest. Staging retires the active Nix chart selection. Erebonia selects the source, Kustomize, Helm and notification controllers from the Operator’s pinned embedded distribution. Other chart-managed images still need qualification during add-on migration.
-- Nix verifies the KubeVirt operator YAML. Operator-selected images and the macvtap DaemonSet tag remain outside bootstrap validation.
+- Nix supplies verified archives for Flux and Kyverno. After adoption, Flux fetches cert-manager from the Git-selected OCI digest. Staging retires the active Nix chart selection. Erebonia selects the source, Kustomize, Helm and notification controllers from the Operator’s pinned embedded distribution. Other chart-managed images still need qualification during add-on migration.
+- The [virtualization handoff](../virtualization-handoff.md) uses a version-pinned Multus chart from Rancher’s HelmRepository and the Git-packaged KubeVirt operator release. The `flux-bootstrap-guards` check verifies release hashes and rendered Linux amd64 pins for both network plugins and the operator, API, controller, handler and launcher.
 
 ### Woodpecker preloads
 

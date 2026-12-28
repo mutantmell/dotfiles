@@ -1,0 +1,54 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: multus
+  namespace: flux-system
+spec:
+  sourceRef:
+    kind: GitRepository
+    name: nixos
+  path: ./kubernetes/clusters/erebonia/multus
+  serviceAccountName: publish-platform
+  interval: 5m
+  timeout: 10m
+  wait: true
+  prune: false
+  dependsOn:
+    - name: multus-chart
+  targetNamespace: flux-platform
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: macvtap
+  namespace: flux-system
+spec:
+  sourceRef:
+    kind: GitRepository
+    name: nixos
+  path: ./kubernetes/clusters/erebonia/macvtap
+  serviceAccountName: publish-network
+  interval: 5m
+  timeout: 10m
+  wait: true
+  prune: false
+  dependsOn:
+    - name: multus
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: guest-network
+  namespace: flux-system
+spec:
+  sourceRef:
+    kind: GitRepository
+    name: nixos
+  path: ./kubernetes/clusters/erebonia/guest-network
+  serviceAccountName: publish-network
+  interval: 5m
+  timeout: 10m
+  wait: true
+  prune: false
+  dependsOn:
+    - name: macvtap

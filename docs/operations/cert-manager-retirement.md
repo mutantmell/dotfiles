@@ -1,7 +1,7 @@
 # Retire the k3s cert-manager writers
 
 The [combined command](../cert-manager-handoff.md#apply) already performs this step.
-The [worker](../../scripts/lib/retire-cert-manager.sh) bypasses the k3s
+The [worker](../../scripts/lib/retire-helmchart.sh) bypasses the k3s
 uninstall finalizer. Require approval for this exact version and operation.
 Keep k3s running and leave the roots skip marker in place during retirement.
 
@@ -57,7 +57,7 @@ Stop if either input returns or if ownership is uncertain.
 
 ## Retire the k3s chart writer once
 
-Compare the original objects with the [rehearsed sequence](../../scripts/lib/retire-cert-manager.sh).
+Compare the original objects with the [rehearsed sequence](../../scripts/lib/retire-helmchart.sh).
 Stop on a competing writer, HelmChartConfig, active installer, uninstall
 Job or any unexpected inventory. Save the binding and AddOn UIDs.
 

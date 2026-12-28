@@ -194,7 +194,7 @@ in
       };
     };
     testScript = builtins.replaceStrings ["@retire@" "@migrate@" "@inPlace@"] [
-      "${../../../scripts/lib/retire-cert-manager.sh}"
+      "${../../../scripts/lib/retire-helmchart.sh}"
       "${../../../scripts/lib/migrate-cert-manager.sh}"
       (lib.optionalString inPlace "1")
     ] (builtins.readFile ./test.py);

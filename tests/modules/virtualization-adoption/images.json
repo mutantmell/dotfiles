@@ -1,0 +1,85 @@
+{
+  "hardened-multus-cni": {
+    "repository": "docker.io/rancher/hardened-multus-cni",
+    "digest": "sha256:4d42930a800d3f797c08152f53b7b738d506c402f58b07e7f8d1ab2f2e41a641",
+    "hash": "sha256-jSAhXYqDKjdA2GSu/gnnUYP47t0+0GJFpvfGUztBXDo=",
+    "tag": "v4.2.4-build20260310"
+  },
+  "hardened-cni-plugins": {
+    "repository": "docker.io/rancher/hardened-cni-plugins",
+    "digest": "sha256:10d57b77a52443087cfb9f0da18e26a17db07cf3dbd4379c69d76e0134b55e7a",
+    "hash": "sha256-n8VAnPlKUZGqHq2rERsIeEyAqUzcv6pNwd2lGPEbd4Y=",
+    "tag": "v1.9.1-build20260506"
+  },
+  "macvtap-cni": {
+    "repository": "quay.io/kubevirt/macvtap-cni",
+    "digest": "sha256:a05104ac3ba7c2cd02358cd0be202467f150f82d982ad1d56c5881704d0844d5",
+    "hash": "sha256-Q5RYKxrm2zSc6YP9VNV9lw8pS2CJj/noQobzr/2+ups=",
+    "tag": "v0.13.1"
+  },
+  "virt-operator": {
+    "repository": "quay.io/kubevirt/virt-operator",
+    "digest": "sha256:d1fa16d887d8cfe43bbdd20e5cc23dd60dc30cb2143894584a5bb72b13eb05f8",
+    "hash": "sha256-wLjgJRFbie8RKvtFKMuq85IJHajs1AwVgxH6+gU/YH0=",
+    "tag": "v1.8.3"
+  },
+  "virt-api": {
+    "repository": "quay.io/kubevirt/virt-api",
+    "digest": "sha256:e6ff9fe7f02a82717f08f21852b4d6566244b18ef6b1f65d2042ad0003ccccea",
+    "hash": "sha256-386VafWbnSoV8gVwpG1UeerkMqLxVapewf6mBjPF9s8=",
+    "tag": "v1.8.3"
+  },
+  "virt-controller": {
+    "repository": "quay.io/kubevirt/virt-controller",
+    "digest": "sha256:9df835fcecc7cf6df72009cdb9be32dde691e36c700f30c6207c007adfedd46e",
+    "hash": "sha256-7zTqf93nw+YPYKNpgBJcBEutrqFNAkbPWIGtiI3mi+4=",
+    "tag": "v1.8.3"
+  },
+  "virt-handler": {
+    "repository": "quay.io/kubevirt/virt-handler",
+    "digest": "sha256:7bba986dbf7242dacaaf883b1b657ef49603c07c1a3cc6fd2a26ea205f7c18ed",
+    "hash": "sha256-IpmkdLPH7KWI/4RepNr15f6FKHWxbFoRPnPVevzQFAw=",
+    "tag": "v1.8.3"
+  },
+  "virt-launcher": {
+    "repository": "quay.io/kubevirt/virt-launcher",
+    "digest": "sha256:b07382fc333ff21a046a5316e87314362ca0ca634ad11f9d0675109dc58e7ec6",
+    "tag": "v1.8.3",
+    "blobs": [
+      "sha256:a476e71d6cea6c73f5f28d176700d1f51504857d358b1cd9d86f579fbcb55789",
+      "sha256:526604835308e0d61f64a3d3e2d614308fef4ed655f0111a4566627296c0195c",
+      "sha256:990a9c434e5e0f11549a8d4a41a1991e621b04e30cd63269adbc97b1dc38fd7e",
+      "sha256:ef49c20a7b35aa995683f311510d35d77e203a2204f84de14a71a6d726e6af73",
+      "sha256:bf7a4185f01524837d19abde915ffde84e64368b250f5b5e9f6f75aea62a11d4",
+      "sha256:2780920e5dbfbe103d03a583ed75345306e572ec5a48cb10361f046767d9f29a",
+      "sha256:7c12895b777bcaa8ccae0605b4de635b68fc32d60fa08f421dc3818bf55ee212",
+      "sha256:3214acf345c0cc6bbdb56b698a41ccdefc624a09d6beb0d38b5de0b2303ecaf4",
+      "sha256:52630fc75a18675c530ed9eba5f55eca09b03e91bd5bc15307918bbc1a7e7296",
+      "sha256:dd64bf2dd177757451a98fcdc999a339c35dee5d9872d8f4dc69c8f3c4dd0112",
+      "sha256:b839dfae01f66e15c6a8b63520557ed315bdfe036342fa7a0c537259f10d7a9a",
+      "sha256:dcaa5a89b0ccda4b283e16d0b4d0891cd93d5fe05c6798f7806781a6a2d84354",
+      "sha256:069d1e267530c2e681fbd4d481553b4d05f98082b18fafac86e7f12996dddd0b",
+      "sha256:c65bb0c25578bf8f2a8b87d1996dfd93a5330c03195c8f0401cf88b2e0de9210",
+      "sha256:13724d053e3111cb832ee8e49539a875afa879595fa76974c70b1981f057a675",
+      "sha256:d6315e4bb7c91761df69392edac18ffaf789fac56200aff5e0d3922ba133c485",
+      "sha256:fbc6431c3971dd31a82a792839913141dfb12936dfe203da86bc031a917d4121",
+      "sha256:d147ec5e963222c4436459e8b94880cf7a7d6d37f18228924e1339d87d6abd03",
+      "sha256:58161cddf08d6cde16872b7f11d48fdb47072174b5d793bff18cfffff77a460e",
+      "sha256:32c8be458041ae8bf61cff43e9c24828beb810ae467ebb562451a6d5e71826e7",
+      "sha256:58e01df6a62399fe24bbf77aa76906ee6deebe7dbdc81fa883fbc40087dbd9ea",
+      "sha256:aa487fa0d1fb05e32af1d59c7e5fe71d4f6c59e6b0ddb5b947c01345bd323acb",
+      "sha256:1eea4e62c081f558d58f3c77ef2c6066fb113e18f7fe425e496ca5c2a214f73e",
+      "sha256:f324b01a50e5e02a68b556c60a429c1fe49f4e33f03f989708fd28d083c4767d",
+      "sha256:eb6a6420ac1a62ade0bf750fc429a290ddffc9eb38443c8359c8c650cf8e4361"
+    ]
+  },
+  "cirros-container-disk-demo": {
+    "repository": "quay.io/kubevirt/cirros-container-disk-demo",
+    "digest": "sha256:e2a45211b1f4a73e40b5356e503786c6dc7b5fb003b5d1d4ffa0a450a3dfdefe",
+    "tag": "v1.8.3",
+    "blobs": [
+      "sha256:8e59d7ab6f7feaeec375a3be439157dcfc178fb7a58055c97a8e905e1938268c",
+      "sha256:5cb6b61d55fc09c2454923aca83ee5eae033643a582ea61f2f71e1ba03d1f8a6"
+    ]
+  }
+}

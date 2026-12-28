@@ -31,6 +31,7 @@ remaining work in Forgejo and update operator guidance as changes ship.
 - [Planned guest pull updates](host-pull-updates.md) and [single-host generation delivery](design/fleet-delivery.md)
 - [Current and target cluster ownership](design/cluster-ownership.md)
 - [One-way cert-manager adoption on Erebonia](cert-manager-handoff.md)
+- [Erebonia networking and KubeVirt handoff](virtualization-handoff.md)
 - [Selected persistent workstation ownership/bootstrap contract](design/workstation-lifecycle.md)
 - [Deferred decisions and revisit conditions](design/deferred-decisions.md)
 - [Proposed Pi sensor gateway](design/iot-device.md)

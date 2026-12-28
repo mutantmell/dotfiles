@@ -2,6 +2,11 @@
   pkgs,
   nixosConfigurations,
 }: {
+  virtualization-network-adoption = import ./modules/virtualization-adoption {
+    inherit pkgs;
+    networkOnly = true;
+  };
+  virtualization-adoption = import ./modules/virtualization-adoption {inherit pkgs;};
   cert-manager-adoption = import ./modules/cert-manager-adoption {inherit pkgs;};
   cert-manager-in-place = import ./modules/cert-manager-adoption {
     inherit pkgs;

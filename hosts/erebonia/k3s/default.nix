@@ -66,16 +66,6 @@ in {
     ./flux.nix
     ./woodpecker-ci.nix
     ./woodpecker-ci-worker-vm.nix
-    # Phase 1 — KubeVirt VM substrate for the locked-down LLM dev machines
-    # (ai-dev-machine-kubevirt-plan.md). This plan owns the platform component;
-    # the workstation-migration plan depends on it.
-    ./kubevirt.nix
-    # Phase D.1–D.3 — Multus + macvtap-cni + the VLAN-51 NetworkAttachmentDefinition
-    # that lets the dev-machine VM attach multus-only via macvtap on uplink.51
-    # (cluster zone), off the flannel pod network — NOT a host bridge (the retired
-    # br51 hit a br_netfilter drop on routed-in traffic; see the macvtap cutover
-    # note). (workload-network-isolation-plan.md Phase 4.)
-    ./multus.nix
   ];
 
   # ── Datastore subvolume + default-path symlink ──────────────────────────────
@@ -97,6 +87,9 @@ in {
     # Deliver native platform permissions outside the Flux inventories.
     manifests.flux-platform.source = ../../../kubernetes/bootstrap/erebonia/platform.yaml;
     manifests.flux-platform-roots.source = ../../../kubernetes/bootstrap/erebonia/roots.yaml;
+    manifests.flux-virtualization.source = ../../../kubernetes/bootstrap/erebonia/virtualization.yaml;
+    manifests.flux-network-roots.source = ../../../kubernetes/bootstrap/erebonia/network-roots.yaml;
+    manifests.flux-compute-roots.source = ../../../kubernetes/bootstrap/erebonia/compute-roots.yaml;
     inherit (activeCharts) autoDeployCharts charts;
     enable = true;
     role = "server";

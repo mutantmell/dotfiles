@@ -1,0 +1,37 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: multus
+spec:
+  interval: 10m
+  timeout: 5m
+  maxHistory: 10
+  serviceAccountName: install-platform
+  releaseName: multus
+  targetNamespace: kube-system
+  storageNamespace: kube-system
+  chartRef:
+    kind: HelmChart
+    name: multus-v4-2-411
+    namespace: flux-system
+  install:
+    createNamespace: false
+    remediation:
+      retries: 0
+  upgrade:
+    remediation:
+      retries: 0
+      remediateLastFailure: false
+  values:
+    config:
+      cni_conf:
+        binDir: /var/lib/rancher/k3s/data/cni/
+        confDir: /var/lib/rancher/k3s/agent/etc/cni/net.d
+        kubeconfig: /var/lib/rancher/k3s/agent/etc/cni/net.d/multus.d/multus.kubeconfig
+        multusAutoconfigDir: /var/lib/rancher/k3s/agent/etc/cni/net.d
+      fullnameOverride: multus
+    image:
+      tag: v4.2.4-build20260310@sha256:4d42930a800d3f797c08152f53b7b738d506c402f58b07e7f8d1ab2f2e41a641
+    cniplugins:
+      image:
+        tag: v1.9.1-build20260506@sha256:10d57b77a52443087cfb9f0da18e26a17db07cf3dbd4379c69d76e0134b55e7a

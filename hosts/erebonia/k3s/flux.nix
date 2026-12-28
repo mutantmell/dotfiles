@@ -40,7 +40,7 @@ in {
     }
     {
       assertion =
-        !(k3s.manifests.flux-platform-roots.enable or false)
+        !lib.any (name: k3s.manifests.${name}.enable or false) ["flux-platform-roots" "flux-network-roots" "flux-compute-roots"]
         || (git.enable && (k3s.manifests.flux-platform.enable or false));
       message = "Platform roots require the pinned Flux source and platform boundary.";
     }

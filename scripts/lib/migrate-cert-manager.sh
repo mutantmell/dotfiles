@@ -114,7 +114,7 @@ case "$1" in
     stop "Flux has not reconciled the current source"
   revision=$(helm history cert-manager -n cert-manager -o json | jq -er '.[-1].revision')
   identity >before
-  bash scripts/lib/retire-cert-manager.sh --apply docs/operations/retire-cert-manager.yaml \
+  bash scripts/lib/retire-helmchart.sh --apply docs/operations/retire-cert-manager.yaml \
     kubernetes/clusters/erebonia/issuers/step-ca.yaml
   held
   unlink "$marker"

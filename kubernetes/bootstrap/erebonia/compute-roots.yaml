@@ -1,0 +1,39 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: kubevirt-operator
+  namespace: flux-system
+spec:
+  sourceRef:
+    kind: GitRepository
+    name: nixos
+  path: ./kubernetes/clusters/erebonia/kubevirt-operator
+  serviceAccountName: publish-kubevirt
+  interval: 5m
+  timeout: 10m
+  wait: true
+  prune: false
+  dependsOn:
+    - name: guest-network
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: kubevirt
+  namespace: flux-system
+spec:
+  sourceRef:
+    kind: GitRepository
+    name: nixos
+  path: ./kubernetes/clusters/erebonia/kubevirt
+  serviceAccountName: publish-kubevirt
+  interval: 5m
+  timeout: 10m
+  wait: true
+  prune: false
+  dependsOn:
+    - name: kubevirt-operator
+  healthCheckExprs:
+    - apiVersion: kubevirt.io/v1
+      kind: KubeVirt
+      current: has(status.phase) && status.phase == 'Deployed' && status.conditions.exists(c, c.type == 'Available' && c.status == 'True')

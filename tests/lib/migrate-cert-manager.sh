@@ -14,7 +14,7 @@ ssh() {
   local remote=$6
   remote=${remote//\/persist\/k3s/$sandbox/k3s}
   remote=${remote//\/var\/lib\/rancher\/k3s/$sandbox/k3s}
-  remote=${remote//\/run\/migrate-cert-manager/$sandbox/run/migrate-cert-manager}
+  remote=${remote//\/run\/migrate-/$sandbox/run/migrate-}
   if [[ ${truncate:-no} == yes ]]; then
     head -c 40 | bash -c "$remote"
   else
@@ -28,19 +28,34 @@ git() { exit 1; }
 tar() {
   command tar "$@"
   if [[ $3 == -xf ]]; then
+    if [[ -e $2/scripts/lib/migrate-virtualization.sh ]]; then
+      for path in scripts/lib/{migrate-virtualization,retire-helmchart}.sh docs/operations/retire-multus.yaml \
+        kubernetes/bootstrap/erebonia/{platform,virtualization,network-roots,compute-roots}.yaml kubernetes/clusters/erebonia/multus/release.yaml \
+        scripts/lib/kubevirt-current.jq kubernetes/bases/kubevirt-operator/{images,kubevirt-operator,kustomization}.yaml \
+        kubernetes/clusters/erebonia/{kubevirt-operator,kubevirt}/kustomization.yaml kubernetes/clusters/erebonia/kubevirt/kubevirt.yaml; do
+        cmp "$2/$path" "$repo/$path"
+      done
+      sed -i "s@/var/lib/rancher/k3s@$sandbox/k3s@g" "$2/scripts/lib/migrate-virtualization.sh"
+      return
+    fi
     cmp "$2/scripts/lib/migrate-cert-manager.sh" "$repo/scripts/lib/migrate-cert-manager.sh"
     sed -i "s@/var/lib/rancher/k3s@$sandbox/k3s@g" "$2/scripts/lib/migrate-cert-manager.sh"
   fi
 }
 nix() {
+  if [[ -e scripts/lib/migrate-virtualization.sh ]]; then
+    [[ $1 == shell && $2 == github:NixOS/nixpkgs/*#jq && $9 != --prepare ]]
+    "${@:7}"
+    return
+  fi
   [[ $1 == shell && $2 == github:NixOS/nixpkgs/*#jq && $9 == --apply ]]
-  for path in scripts/lib/retire-cert-manager.sh docs/operations/retire-cert-manager.yaml \
+  for path in scripts/lib/retire-helmchart.sh docs/operations/retire-cert-manager.yaml \
     kubernetes/{bases/cert-manager/release,clusters/erebonia/issuers/step-ca,bootstrap/erebonia/{roots,platform}}.yaml; do
     cmp "$path" "$repo/$path"
   done
   # The destructive worker is covered in the VM. Simulate its outcomes here.
-  unlink scripts/lib/retire-cert-manager.sh
-  cat >scripts/lib/retire-cert-manager.sh <<'SH'
+  unlink scripts/lib/retire-helmchart.sh
+  cat >scripts/lib/retire-helmchart.sh <<'SH'
 set -eu
 test -f "$sandbox/k3s/server/manifests/flux-platform-roots.yaml.skip"
 test -z "${fail:-}"
@@ -101,3 +116,21 @@ bash "$launcher" "$host" --apply
 test -f "$sandbox/retired"
 test ! -e "$marker"
 reject bash "$launcher" "$host" --apply
+
+# The second migration uses the same transport and independent tools. Hold
+# both roots even if the deployment has not installed the new inputs yet.
+launcher=$repo/scripts/migrate-virtualization.sh
+reject bash "$launcher" "$host" --verify
+reject bash "$launcher" "$host" --prepare
+for name in multus dev-machines-namespace macvtap-cni cluster-vlan51-nad kubevirt-operator kubevirt-cr; do
+  ln -s "$launcher" "$manifests/$name.yaml"
+done
+reject env published=yes bash "$launcher" "$host" --prepare
+reject env truncate=yes bash "$launcher" "$host" --prepare
+bash "$launcher" "$host" --prepare
+reject bash "$launcher" "$host" --prepare
+reject bash "$launcher" "$host" --network
+reject bash "$launcher" "$host" --apply
+for group in network compute; do
+  test -f "$manifests/flux-$group-roots.yaml.skip"
+done

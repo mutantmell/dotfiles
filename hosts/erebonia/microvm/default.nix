@@ -123,7 +123,7 @@ in {
       networkConfig.LinkLocalAddressing = "no";
     };
     # VLAN 51 is macvtap, not bridged: uplink.51 is the standalone carrier the
-    # KubeVirt macvtap-cni device plugin parents its devices on (k3s/multus.nix),
+    # KubeVirt macvtap-cni device plugin parents its devices on,
     # mirroring uplink.50. NOT enslaved to a bridge — a host bridge
     # here would re-introduce the br_netfilter drop of routed-in VLAN-51 traffic
     # (the whole reason br51 was retired; see the macvtap cutover note).

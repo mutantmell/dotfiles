@@ -3,6 +3,7 @@
   erebonia,
 }: let
   inherit (pkgs) lib;
+  multusChart = import ../modules/virtualization-adoption/multus-chart.nix {inherit pkgs;};
   inherit (import ../../lib/common/cluster/flux-bootstrap.nix {inherit pkgs;}) bootstrapModule;
 
   # Avoid unrelated bootloader and filesystem assertions in these evaluation-only hosts.
@@ -73,6 +74,9 @@ in
   # Check the real host inventory here instead of teaching the host about individual releases.
   assert !(erebonia.autoDeployCharts ? cert-manager);
   assert !(erebonia.manifests ? stepca-clusterissuer);
+  assert !(erebonia.autoDeployCharts ? multus);
+  assert lib.all (name: !(builtins.hasAttr name erebonia.manifests)) ["dev-machines-namespace" "macvtap-cni" "cluster-vlan51-nad" "kubevirt-operator" "kubevirt-cr"];
+  assert lib.all (name: erebonia.manifests."flux-${name}".source == bootstrap + "/${name}.yaml") ["virtualization" "network-roots" "compute-roots"];
   assert !(git {}).valid
   && !(git {rev = "main";}).valid
   && !(git {rev = "0000000000000000000000000000000000000000";}).valid
@@ -100,12 +104,14 @@ in
   }).failures
   == ["Remove the community flux2 chart before enabling the Flux Operator bootstrap."];
     pkgs.runCommand "flux-bootstrap-guards" {
-      nativeBuildInputs = [pkgs.jq pkgs.kustomize (pkgs.python3.withPackages (p: [p.pyyaml]))];
+      nativeBuildInputs = [pkgs.jq pkgs.kubernetes-helm pkgs.kustomize (pkgs.python3.withPackages (p: [p.pyyaml]))];
     } ''
       mkdir -p workstation/docs/operations
       ln -s ${../../kubernetes} workstation/kubernetes
       cp -r ${../../scripts} workstation/scripts
       cp ${../../docs/operations/retire-cert-manager.yaml} workstation/docs/operations/retire-cert-manager.yaml
+      cp ${../../docs/operations/retire-multus.yaml} workstation/docs/operations/retire-multus.yaml
+      python ${./flux-virtualization.py} ${../../kubernetes} ${../modules/virtualization-adoption} ${../../scripts/lib/kubevirt-current.jq} ${multusChart}
       bash ${./migrate-cert-manager.sh} "$PWD/workstation"
       python ${./flux-platform.py} ${../../kubernetes} \
         ${pkgs.mmell.lib.data.pki.root} ${pkgs.mmell.lib.data.pki.intermediate} \

@@ -1,0 +1,202 @@
+{
+  "cluster-vlan51-nad": [
+    {
+      "apiVersion": "k8s.cni.cncf.io/v1",
+      "kind": "NetworkAttachmentDefinition",
+      "metadata": {
+        "annotations": {
+          "k8s.v1.cni.cncf.io/resourceName": "macvtap.network.kubevirt.io/vlan51"
+        },
+        "name": "cluster-vlan51",
+        "namespace": "dev-machines"
+      },
+      "spec": {
+        "config": "{\"cniVersion\":\"0.3.1\",\"mtu\":1500,\"name\":\"cluster-vlan51\",\"type\":\"macvtap\"}"
+      }
+    }
+  ],
+  "dev-machines-namespace": [
+    {
+      "apiVersion": "v1",
+      "kind": "Namespace",
+      "metadata": {
+        "name": "dev-machines"
+      }
+    }
+  ],
+  "macvtap-cni": [
+    {
+      "apiVersion": "v1",
+      "data": {
+        "DP_MACVTAP_CONF": "[{\"capacity\":16,\"lowerDevice\":\"uplink.51\",\"mode\":\"bridge\",\"name\":\"vlan51\"}]"
+      },
+      "kind": "ConfigMap",
+      "metadata": {
+        "name": "macvtap-deviceplugin-config",
+        "namespace": "kube-system"
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "DaemonSet",
+      "metadata": {
+        "name": "macvtap-cni",
+        "namespace": "kube-system"
+      },
+      "spec": {
+        "selector": {
+          "matchLabels": {
+            "name": "macvtap-cni"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "name": "macvtap-cni"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": ["/macvtap-deviceplugin", "-v", "3", "-logtostderr"],
+                "envFrom": [
+                  {
+                    "configMapRef": {
+                      "name": "macvtap-deviceplugin-config"
+                    }
+                  }
+                ],
+                "image": "quay.io/kubevirt/macvtap-cni:v0.13.1",
+                "imagePullPolicy": "IfNotPresent",
+                "livenessProbe": {
+                  "exec": {
+                    "command": [
+                      "sh",
+                      "-c",
+                      "ls /var/lib/kubelet/device-plugins/macvtap.network.kubevirt.io* >/dev/null 2>&1"
+                    ]
+                  },
+                  "initialDelaySeconds": 15,
+                  "periodSeconds": 60
+                },
+                "name": "macvtap-cni",
+                "readinessProbe": {
+                  "exec": {
+                    "command": [
+                      "sh",
+                      "-c",
+                      "ls /var/lib/kubelet/device-plugins/macvtap.network.kubevirt.io* >/dev/null 2>&1"
+                    ]
+                  },
+                  "initialDelaySeconds": 5,
+                  "periodSeconds": 10
+                },
+                "resources": {
+                  "requests": {
+                    "cpu": "60m",
+                    "memory": "30Mi"
+                  }
+                },
+                "securityContext": {
+                  "privileged": true
+                },
+                "terminationMessagePolicy": "FallbackToLogsOnError",
+                "volumeMounts": [
+                  {
+                    "mountPath": "/var/lib/kubelet/device-plugins",
+                    "name": "deviceplugin"
+                  }
+                ]
+              }
+            ],
+            "hostNetwork": true,
+            "hostPID": true,
+            "initContainers": [
+              {
+                "command": ["cp", "/macvtap-cni", "/host/opt/cni/bin/macvtap"],
+                "image": "quay.io/kubevirt/macvtap-cni:v0.13.1",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "install-cni",
+                "resources": {
+                  "requests": {
+                    "cpu": "10m",
+                    "memory": "15Mi"
+                  }
+                },
+                "securityContext": {
+                  "privileged": true
+                },
+                "volumeMounts": [
+                  {
+                    "mountPath": "/host/opt/cni/bin",
+                    "mountPropagation": "Bidirectional",
+                    "name": "cni"
+                  }
+                ]
+              }
+            ],
+            "priorityClassName": "system-node-critical",
+            "volumes": [
+              {
+                "hostPath": {
+                  "path": "/var/lib/kubelet/device-plugins"
+                },
+                "name": "deviceplugin"
+              },
+              {
+                "hostPath": {
+                  "path": "/var/lib/rancher/k3s/data/cni"
+                },
+                "name": "cni"
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "kubevirt-cr": [
+    {
+      "apiVersion": "kubevirt.io/v1",
+      "kind": "KubeVirt",
+      "metadata": {
+        "name": "kubevirt",
+        "namespace": "kubevirt"
+      },
+      "spec": {
+        "certificateRotateStrategy": {},
+        "configuration": {
+          "developerConfiguration": {
+            "useEmulation": false
+          },
+          "network": {
+            "binding": {
+              "macvtap": {
+                "domainAttachmentType": "tap"
+              }
+            }
+          }
+        },
+        "customizeComponents": {},
+        "imagePullPolicy": "IfNotPresent",
+        "infra": {
+          "replicas": 1
+        }
+      }
+    }
+  ],
+  "multus": {
+    "targetNamespace": "kube-system",
+    "values": {
+      "config": {
+        "cni_conf": {
+          "binDir": "/var/lib/rancher/k3s/data/cni/",
+          "confDir": "/var/lib/rancher/k3s/agent/etc/cni/net.d",
+          "kubeconfig": "/var/lib/rancher/k3s/agent/etc/cni/net.d/multus.d/multus.kubeconfig",
+          "multusAutoconfigDir": "/var/lib/rancher/k3s/agent/etc/cni/net.d"
+        },
+        "fullnameOverride": "multus"
+      }
+    }
+  }
+}

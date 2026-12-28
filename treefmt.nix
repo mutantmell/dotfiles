@@ -4,6 +4,8 @@
     "**/secrets/**"
     "**/hardware-configuration.nix"
     "llm-notes/**"
+    # Vendored upstream release, checksum-verified in flux-bootstrap-guards.
+    "kubernetes/bases/kubevirt-operator/kubevirt-operator.yaml"
   ];
   programs.alejandra.enable = true;
   programs.prettier.enable = true;

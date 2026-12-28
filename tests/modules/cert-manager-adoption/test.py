@@ -493,7 +493,7 @@ try:
                     mkdir -p /tmp/migration/{scripts/lib,docs/operations}
                     cd /tmp/migration
                     cp /tmp/migrate.sh scripts/lib/migrate-cert-manager.sh
-                    cp /tmp/retire.sh scripts/lib/retire-cert-manager.sh
+                    cp /tmp/retire.sh scripts/lib/retire-helmchart.sh
                     cp /etc/guard.yaml docs/operations/retire-cert-manager.yaml
                     cp -r /var/lib/proof/kubernetes .
                     cp /var/lib/proof/legacy-issuer.yaml kubernetes/clusters/erebonia/issuers/step-ca.yaml

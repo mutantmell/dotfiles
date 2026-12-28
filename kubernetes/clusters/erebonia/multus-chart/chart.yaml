@@ -1,0 +1,12 @@
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmChart
+metadata:
+  name: multus-v4-2-411
+  namespace: flux-system
+spec:
+  interval: 5m
+  chart: rke2-multus
+  version: v4.2.411
+  sourceRef:
+    kind: HelmRepository
+    name: rke2-charts

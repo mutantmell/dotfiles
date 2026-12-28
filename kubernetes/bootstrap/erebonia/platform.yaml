@@ -69,9 +69,14 @@ spec:
         object.spec.storageNamespace == object.spec.targetNamespace &&
         (request.operation == 'CREATE' || object.spec.targetNamespace == oldObject.spec.targetNamespace) &&
         !has(object.spec.kubeConfig) &&
-        object.spec.chartRef.kind == 'OCIRepository' &&
-        !has(object.spec.chartRef.namespace)
-      message: Use the platform installer, a local OCI chart and a fixed release target. Decommission separately.
+        (object.metadata.name == 'multus'
+          ? object.spec.targetNamespace == 'kube-system' &&
+            object.spec.chartRef.kind == 'HelmChart' &&
+            object.spec.chartRef.namespace == 'flux-system' &&
+            object.spec.chartRef.name == 'multus-v4-2-411'
+          : object.spec.chartRef.kind == 'OCIRepository' &&
+            !has(object.spec.chartRef.namespace))
+      message: Use the platform installer, an approved chart and a fixed release target. Decommission separately.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

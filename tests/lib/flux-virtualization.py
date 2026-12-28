@@ -1,0 +1,160 @@
+"""Render the actual six roots, including Rancher’s versioned Multus chart."""
+import hashlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import yaml
+
+tree, fixture, current, archive = map(Path, sys.argv[1:])
+bootstrap = tree / "bootstrap/erebonia"
+pins = json.loads((fixture / "images.json").read_text())
+legacy = json.loads((fixture / "legacy.json").read_text())
+
+
+def load(name):
+    return list(yaml.safe_load_all((bootstrap / name).read_text()))
+
+
+def pin(name):
+    return pins[name]["repository"] + "@" + pins[name]["digest"]
+
+
+def identity(obj):
+    return obj["kind"], obj["metadata"].get("namespace"), obj["metadata"]["name"]
+
+
+boundary = load("virtualization.yaml")
+network = load("network-roots.yaml")
+compute = load("compute-roots.yaml")
+assert [len(x) for x in (boundary, network, compute)] == [9, 3, 2]
+roots = [boundary.pop(), *network, *compute]
+names = ["multus-chart", "multus", "macvtap", "guest-network", "kubevirt-operator", "kubevirt"]
+publishers = ["publish-network", "publish-platform", "publish-network", "publish-network", "publish-kubevirt", "publish-kubevirt"]
+inventory = {}
+for i, (root, name, publisher) in enumerate(zip(roots, names, publishers, strict=True)):
+    assert identity(root) == ("Kustomization", "flux-system", name)
+    spec = root["spec"]
+    assert spec["serviceAccountName"] == publisher
+    assert spec["sourceRef"] == {"kind": "GitRepository", "name": "nixos"}
+    assert spec["path"] == "./kubernetes/clusters/erebonia/" + name
+    assert spec["prune"] is False and spec["wait"] is True
+    assert spec.get("dependsOn", []) == ([{"name": names[i - 1]}] if i else [])
+    assert not (spec.keys() & {"patches", "images", "postBuild", "kubeConfig", "suspend"})
+    assert spec.get("targetNamespace") == ("flux-platform" if name == "multus" else None)
+    inventory[name] = list(yaml.safe_load_all(subprocess.check_output(["kustomize", "build", tree / "clusters/erebonia" / name])))
+
+rights = {
+    "publish-network": {
+        "helmrepositories": ["rke2-charts"],
+        "helmcharts": ["multus-v4-2-411"],
+        "namespaces": ["dev-machines"],
+        "configmaps": ["macvtap-deviceplugin-config"],
+        "daemonsets": ["macvtap-cni"],
+        "network-attachment-definitions": ["cluster-vlan51"],
+    },
+    "publish-kubevirt": {
+        "namespaces": ["kubevirt"],
+        "clusterroles": ["kubevirt-operator", "kubevirt.io:operator"],
+        "clusterrolebindings": ["kubevirt-operator"],
+        "roles": ["kubevirt-operator"],
+        "rolebindings": ["kubevirt-operator-rolebinding"],
+        "serviceaccounts": ["kubevirt-operator"],
+        "priorityclasses": ["kubevirt-cluster-critical"],
+        "customresourcedefinitions": ["kubevirts.kubevirt.io"],
+        "deployments": ["virt-operator"],
+        "kubevirts": ["kubevirt"],
+    },
+}
+for name, allowed in rights.items():
+    sa, role, binding = [o for o in boundary if o["metadata"]["name"] == name]
+    assert identity(sa) == ("ServiceAccount", "flux-system", name) and not sa["automountServiceAccountToken"]
+    assert identity(role) == ("ClusterRole", None, name) and len(role["rules"]) == len(allowed)
+    assert identity(binding) == ("ClusterRoleBinding", None, name)
+    assert binding["subjects"] == [{"kind": "ServiceAccount", "name": name, "namespace": "flux-system"}]
+    assert binding["roleRef"] == {"kind": "ClusterRole", "name": name, "apiGroup": "rbac.authorization.k8s.io"}
+    for rule in role["rules"]:
+        resource, = rule["resources"]
+        assert "*" not in rule["apiGroups"]
+        assert rule["resourceNames"] == allowed.pop(resource)
+        assert rule["verbs"] == ["get", "create", "patch"] + (["bind", "escalate"] if resource in ("roles", "clusterroles") else [])
+    assert not allowed
+policy, binding = boundary[-2:]
+assert policy["spec"]["failurePolicy"] == "Fail"
+assert binding["spec"] == {"policyName": "scope-virtualization", "validationActions": ["Deny"]}
+
+chart, repository = sorted(inventory["multus-chart"], key=identity)
+assert identity(repository) == ("HelmRepository", "flux-system", "rke2-charts")
+assert repository["spec"] == {"interval": "12h", "url": "https://rke2-charts.rancher.io"}
+assert identity(chart) == ("HelmChart", "flux-system", "multus-v4-2-411")
+assert chart["spec"] == {
+    "chart": "rke2-multus",
+    "interval": "5m",
+    "version": "v4.2.411",
+    "sourceRef": {"kind": "HelmRepository", "name": "rke2-charts"},
+}
+assert not list(tree.rglob("rke2-multus*.tgz"))
+assert hashlib.sha256(archive.read_bytes()).hexdigest() == "f99f7c2e930b97820702ece4bf55418563c2fab6b1b42f5494e8894d81d91202"
+release, = inventory["multus"]
+assert identity(release) == ("HelmRelease", None, "multus")
+hr = release["spec"]
+assert hr["chartRef"] == {"kind": "HelmChart", "namespace": "flux-system", "name": chart["metadata"]["name"]}
+assert hr["releaseName"] == "multus" and hr["serviceAccountName"] == "install-platform"
+assert hr["storageNamespace"] == hr["targetNamespace"] == "kube-system"
+assert hr["values"]["config"] == legacy["multus"]["values"]["config"]
+render = subprocess.check_output(["helm", "template", "multus", archive, "-n", "kube-system", "-f", "-"], input=json.dumps(hr["values"]).encode())
+ds, = [o for o in yaml.safe_load_all(render) if o and o["kind"] == "DaemonSet"]
+pod = ds["spec"]["template"]["spec"]
+for c, image in zip(pod["containers"] + pod["initContainers"], ["hardened-multus-cni", "hardened-cni-plugins"], strict=True):
+    assert c["image"] == f"rancher/{image}:" + pins[image]["tag"] + "@" + pins[image]["digest"]
+
+cm, ds = inventory["macvtap"]
+pod = ds["spec"]["template"]["spec"]
+for c in pod["containers"] + pod["initContainers"]:
+    original, digest = c["image"].split("@")
+    assert digest == pins["macvtap-cni"]["digest"]
+    c["image"] = original
+assert [cm, ds] == legacy["macvtap-cni"]
+assert inventory["guest-network"] == legacy["dev-machines-namespace"] + legacy["cluster-vlan51-nad"]
+assert inventory["kubevirt"] == legacy["kubevirt-cr"]
+upstream = tree / "bases/kubevirt-operator/kubevirt-operator.yaml"
+assert hashlib.sha256(upstream.read_bytes()).hexdigest() == "1281a4c500db8818c92da6e917411816ea795833f28de618f481d3ce3bfef7a9"
+assert sorted(map(identity, inventory["kubevirt-operator"])) == sorted(map(identity, yaml.safe_load_all(upstream.read_text())))
+operator, = [o for o in inventory["kubevirt-operator"] if o["kind"] == "Deployment"]
+container, = operator["spec"]["template"]["spec"]["containers"]
+assert container["image"] == pin("virt-operator")
+env = {e["name"]: e.get("value") for e in container["env"]}
+for name in ("operator", "api", "controller", "handler", "launcher"):
+    assert env["VIRT_" + name.upper() + "_IMAGE"] == pin("virt-" + name)
+
+# A still-healthy tag-based install can have matching generation and IDs.
+observed = {"virt" + part.title() + "Image": pin("virt-" + part) for part in ("operator", "api", "controller", "handler", "launcher")}
+conditions = {"Available": "True", "Progressing": "False", "Degraded": "False"}
+
+
+def healthy(images=observed, states=conditions, **changes):
+    status = {
+        "observedGeneration": 2,
+        "phase": "Deployed",
+        "targetDeploymentID": "new",
+        "observedDeploymentID": "new",
+        "observedDeploymentConfig": json.dumps(images),
+        "conditions": [{"type": k, "status": v} for k, v in states.items()],
+    }
+    cr = {"metadata": {"generation": 2}, "status": status | changes}
+    result = subprocess.run(["jq", "-e", "--argjson", "images", json.dumps(container["env"]), "-f", current],
+                            check=False, input=json.dumps(cr), text=True, capture_output=True)
+    assert result.returncode in (0, 1), result.stderr
+    return result.returncode == 0
+
+
+assert healthy()
+assert not healthy(observedGeneration=1)
+assert not healthy(observedDeploymentID="old")
+assert not healthy(observedDeploymentID="", targetDeploymentID="")
+assert not healthy(observedDeploymentConfig="")
+for key in observed:
+    assert not healthy(images=observed | {key: "legacy:v1.8.3"})
+for key, state in conditions.items():
+    assert not healthy(states=conditions | {key: "False" if state == "True" else "True"})
