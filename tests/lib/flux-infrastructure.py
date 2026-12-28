@@ -51,6 +51,7 @@ def verify(root, name, path, sources, gated):
 platform = verify(parent, "infrastructure", infra, **approved["infrastructure"])
 workers = verify(ci, "ci-workloads", infra / "ci", **approved["ci-workloads"])
 assert not platform.keys() & workers.keys()
+assert {path.name for path in (tree / "kubernetes").iterdir()}.isdisjoint({"clusters", "infrastructure", "bootstrap"})
 
 # The privileged parents own authorization and child roots exclusively.
 # No publisher can update the parent or its host-provided selection.
@@ -60,9 +61,15 @@ for (kind, namespace, name), obj in (platform | workers).items():
             assert not set(rule["resources"]) & {"kustomizations", "gitrepositories", "secrets", "*"}
             assert not set(rule["verbs"]) & {"impersonate", "*"}
     if kind == "Kustomization" and name != "ci-workloads":
-        assert obj["spec"]["serviceAccountName"].startswith("publish-")
-        if name in ("woodpecker-agent", "woodpecker-worker", "build-policies"):
-            account = obj["spec"]["serviceAccountName"]
+        # Apply the layout and source boundary to new host packages too.
+        spec = obj["spec"]
+        account = spec["serviceAccountName"]
+        assert account.startswith("publish-")
+        assert spec["path"] == f"./hosts/erebonia/kubernetes/workloads/{name}"
+        assert (tree / spec["path"] / "kustomization.yaml").is_file()
+        staged = (kind, namespace, name) in workers
+        assert spec["sourceRef"] == {"kind": "GitRepository", "name": "${ciSource}" if staged else "nixos"}
+        if staged:
             rule, = workers[("Role", "flux-system", account)]["rules"]
             assert rule == {"apiGroups": [""], "resources": ["configmaps"],
                             "verbs": ["get"], "resourceNames": ["${ciSource}"]}

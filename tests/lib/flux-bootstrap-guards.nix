@@ -22,6 +22,7 @@
       };
     };
   in {
+    manifests = builtins.attrNames system.config.services.k3s.manifests;
     charts = builtins.attrNames system.config.services.k3s.autoDeployCharts;
     failures = map (a: a.message) (lib.filter (a: !a.assertion) system.config.assertions);
   };
@@ -55,6 +56,15 @@
   bare = evaluate ../../modules/flux {};
   enabled = evaluate bootstrapModule;
   server = enabled {enable = true;};
+  sourceOnly = evaluate {
+    imports = [bootstrapModule];
+    services.flux.git = {
+      enable = true;
+      revision = rev;
+      caFile = pkgs.mmell.lib.data.pki.root;
+      url = "https://example.invalid/cluster.git";
+    };
+  } {enable = true;};
   serverRequired = ["Flux bootstrap requires an enabled k3s server."];
   app = import ../../apps/flux-preload-hashes.nix {
     inherit pkgs;
@@ -74,6 +84,7 @@ in
     inherit rev;
     dirtyRev = "${rev}-dirty";
   }).valid;
+  assert sourceOnly.failures == [] && sourceOnly.manifests == [];
   assert bare.failures == [] && bare.charts == [];
   assert server.failures == [] && server.charts == ["flux-operator"];
   assert (enabled {}).failures == serverRequired;
