@@ -22,7 +22,7 @@ spec:
     - name: network
       multus:
         default: true
-        networkName: cluster-vlan51
+        networkName: dev-machines/cluster-vlan51
   volumes:
     - name: disk
       containerDisk:
