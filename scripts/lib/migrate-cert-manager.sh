@@ -275,7 +275,6 @@ main() {
   test "$(stat -c %u:%a "$state")" = 0:700
   exec 8<"$state"
   flock -n 8 || stop "Another rollout is running"
-  test /run/current-system -ef "$profile"
   test "$(git symbolic-ref --short HEAD)" = main
   local dirty
   dirty=$(git status --porcelain)
@@ -288,6 +287,7 @@ main() {
     prepare
     return
   fi
+  test /run/current-system -ef "$profile" || stop "The running system differs from the selected profile after switching"
   test "$adopt_rev" = "$(<"$state/baseline/commit")" || stop "Use the prepared commit"
   case "$mode" in
   --apply) apply ;;

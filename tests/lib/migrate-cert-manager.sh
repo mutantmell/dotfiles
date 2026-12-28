@@ -62,7 +62,7 @@ state=$sandbox/state
 tmp=run
 roots=k3s/roots.yaml
 marker=$roots.skip
-profile=system
+profile=selected
 stat() { echo 0:700; }
 flock() { :; }
 git() {
@@ -95,13 +95,20 @@ if [[ $1 == --apply ]]; then
   touch retired
 fi
 SH
+# A pending boot generation must not change the running legacy baseline.
+mkdir selected
 reject env addon=published bash worker --prepare
 bash worker --prepare
+test "$(<state/baseline/original)" -ef legacy
 test -f k3s/roots.yaml.skip
 reject bash worker --prepare
 reject bash worker --apply
 unlink system
-mkdir system
+mkdir switched
+ln -s switched system
+cp run/roots k3s/roots.yaml
+reject bash worker --apply
+ln -sfn selected system
 echo wrong >k3s/roots.yaml
 reject bash worker --apply
 cp run/roots k3s/roots.yaml
