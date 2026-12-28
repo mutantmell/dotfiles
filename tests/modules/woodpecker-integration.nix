@@ -32,7 +32,7 @@
     ${python}/bin/python -m grpc_tools.protoc -I. --python_out="$out" --grpc_python_out="$out" woodpecker.proto
     cp ${./woodpecker-coordinator.py} "$out/server.py"
   '';
-  tree = ../../hosts/erebonia/kubernetes;
+  tree = import ../lib/flux-tree.nix {inherit lib;};
   chart = pkgs.mmell.lib.data.cluster.charts.kyverno;
   package = pkgs.fetchurl {
     url = "${chart.repo}/kyverno-${chart.version}.tgz";
@@ -43,8 +43,7 @@
     git init -b main
     git config user.name Test
     git config user.email test@example.org
-    mkdir -p hosts/erebonia
-    cp -r ${tree} hosts/erebonia/kubernetes
+    cp -r ${tree}/. .
     chmod -R u+w hosts
     # Exercise the Kubernetes backend without the separate KubeVirt worker.
     infra=hosts/erebonia/kubernetes/infrastructure
@@ -57,7 +56,7 @@
     # dockerTools.pullImage preserves the upstream pin but rewrites manifest
     # bytes on import. Use the corresponding offline tag inside this VM.
     sed -i -E 's/@sha256:[0-9a-f]{64}//g' "$root/kyverno/release.yaml"
-    git add hosts
+    git add hosts kubernetes
     git commit -m fixture
     mkdir "$out"
     git rev-parse HEAD >"$out/revision"

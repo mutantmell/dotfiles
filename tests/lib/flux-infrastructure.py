@@ -1,6 +1,7 @@
 """Check the actual privileged inventories against the independently tested declarations."""
 import subprocess
 import sys
+from graphlib import TopologicalSorter
 from pathlib import Path
 
 import yaml
@@ -48,6 +49,80 @@ def verify(root, name, path, sources, gated):
     return actual
 
 
+def dependencies(objects):
+    # Use the rendered CI parent, including its gate on infrastructure.
+    graph = {"infrastructure": set()}
+    for (kind, namespace, name), obj in objects.items():
+        if kind != "Kustomization":
+            continue
+        assert namespace == "flux-system" and name not in graph, identity(obj)
+        assert obj["apiVersion"] == "kustomize.toolkit.fluxcd.io/v1", name
+        graph[name] = set()
+        for ref in obj["spec"].get("dependsOn", []):
+            assert ref.get("namespace", namespace) == namespace, (name, ref)
+            graph[name].add(ref["name"])
+
+    for name, refs in graph.items():
+        missing = refs - graph.keys()
+        assert not missing, (name, "missing dependencies", missing)
+    ancestors = {}
+    # TopologicalSorter rejects cycles even on branches with a valid gate.
+    for name in TopologicalSorter(graph).static_order():
+        ancestors[name] = graph[name].union(*(ancestors[ref] for ref in graph[name]))
+    return ancestors
+
+
+def publisher_bindings(objects, account):
+    subject = {"kind": "ServiceAccount", "namespace": "flux-system", "name": account}
+    publisher = objects.get(("ServiceAccount", "flux-system", account))
+    assert publisher and publisher["apiVersion"] == "v1", ("missing publisher", account)
+    grants = {}
+    for (kind, namespace, name), binding in objects.items():
+        if kind not in ("RoleBinding", "ClusterRoleBinding") or subject not in binding.get("subjects", []):
+            continue
+        ref = binding["roleRef"]
+        assert ref["apiGroup"] == "rbac.authorization.k8s.io", name
+        assert ref["kind"] == "ClusterRole" or (kind == "RoleBinding" and ref["kind"] == "Role"), name
+        assert (namespace is None) == (kind == "ClusterRoleBinding"), name
+        key = ref["kind"], namespace if ref["kind"] == "Role" else None, ref["name"]
+        assert key in objects, (account, "unresolved role", key)
+        assert binding["apiVersion"] == objects[key]["apiVersion"] == "rbac.authorization.k8s.io/v1", name
+        grants[namespace, key] = objects[key]["rules"]
+    return grants
+
+
+def verify_package(name, spec, objects, staged):
+    account = spec["serviceAccountName"]
+    assert account.startswith("publish-"), name
+    assert spec["path"] == f"./hosts/erebonia/kubernetes/workloads/{name}"
+    assert spec["sourceRef"] == {"kind": "GitRepository", "name": "${ciSource}" if staged else "nixos"}
+    grants = publisher_bindings(objects, account)
+    if staged:
+        selector = ("flux-system", ("Role", "flux-system", account))
+        assert selector in grants, (account, "missing CI map binding")
+        rule, = grants[selector]
+        assert rule == {"apiGroups": [""], "resources": ["configmaps"],
+                        "verbs": ["get"], "resourceNames": ["${ciSource}"]}
+
+    path = tree / spec["path"]
+    assert (path / "kustomization.yaml").is_file(), path
+    rendered = subprocess.check_output(["kustomize", "build", path], text=True)
+    assert rendered.strip(), (name, "empty package")
+    # Check binding scope and exclude read-only grants (health or CI map).
+    # Full resource authorization and admission still require a live API.
+    for item in yaml.safe_load_all(rendered):
+        namespace = spec.get("targetNamespace", item["metadata"].get("namespace"))
+        group = item["apiVersion"].rpartition("/")[0]
+        assert any(
+            scope in (None, namespace)
+            and "patch" in rule["verbs"]
+            and group in rule["apiGroups"]
+            and (not rule.get("resourceNames") or item["metadata"]["name"] in rule["resourceNames"])
+            for (scope, _), rules in grants.items()
+            for rule in rules
+        ), (name, account, "missing publisher binding", identity(item))
+
+
 platform = verify(parent, "infrastructure", infra, **approved["infrastructure"])
 workers = verify(ci, "ci-workloads", infra / "ci", **approved["ci-workloads"])
 assert not platform.keys() & workers.keys()
@@ -55,21 +130,16 @@ assert {path.name for path in (tree / "kubernetes").iterdir()}.isdisjoint({"clus
 
 # The privileged parents own authorization and child roots exclusively.
 # No publisher can update the parent or its host-provided selection.
-for (kind, namespace, name), obj in (platform | workers).items():
+objects = platform | workers
+ancestors = dependencies(objects)
+for (kind, namespace, name), obj in objects.items():
     if kind in ("ClusterRole", "Role"):
         for rule in obj["rules"]:
             assert not set(rule["resources"]) & {"kustomizations", "gitrepositories", "secrets", "*"}
             assert not set(rule["verbs"]) & {"impersonate", "*"}
-    if kind == "Kustomization" and name != "ci-workloads":
-        # Apply the layout and source boundary to new host packages too.
-        spec = obj["spec"]
-        account = spec["serviceAccountName"]
-        assert account.startswith("publish-")
-        assert spec["path"] == f"./hosts/erebonia/kubernetes/workloads/{name}"
-        assert (tree / spec["path"] / "kustomization.yaml").is_file()
+    if kind == "Kustomization":
         staged = (kind, namespace, name) in workers
-        assert spec["sourceRef"] == {"kind": "GitRepository", "name": "${ciSource}" if staged else "nixos"}
-        if staged:
-            rule, = workers[("Role", "flux-system", account)]["rules"]
-            assert rule == {"apiGroups": [""], "resources": ["configmaps"],
-                            "verbs": ["get"], "resourceNames": ["${ciSource}"]}
+        gate = "ci-workloads" if staged else "infrastructure"
+        assert gate in ancestors[name], (name, "missing dependency on", gate)
+        if name != "ci-workloads":
+            verify_package(name, obj["spec"], workers if staged else platform, staged)

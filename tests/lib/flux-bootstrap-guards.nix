@@ -3,6 +3,7 @@
   erebonia,
 }: let
   inherit (pkgs) lib;
+  tree = import ./flux-tree.nix {inherit lib;};
   ciHosts =
     map (name: let
       inherit (pkgs.mmell.lib.data.network.forHost name) host;
@@ -108,9 +109,7 @@ in
       nativeBuildInputs = [pkgs.jq pkgs.kubernetes-helm pkgs.kustomize (pkgs.python3.withPackages (p: [p.pyyaml]))];
     } ''
       mkdir -p workstation/docs/operations
-      mkdir -p workstation/hosts/erebonia
-      cp -r ${../../hosts/erebonia/kubernetes} workstation/hosts/erebonia/kubernetes
-      cp -r ${../../kubernetes} workstation/kubernetes
+      cp -r ${tree}/. workstation/
       cp -r ${../../scripts} workstation/scripts
       cp ${../../docs/operations/retire-cert-manager.yaml} workstation/docs/operations/retire-cert-manager.yaml
       cp ${../../docs/operations/retire-multus.yaml} workstation/docs/operations/retire-multus.yaml
