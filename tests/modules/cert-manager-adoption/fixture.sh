@@ -20,6 +20,7 @@ if [[ ! -e proof.git ]]; then
   git config user.email test@example.org
   git config http.receivepack false
   cp -r "$tree" kubernetes
+  chmod u+w kubernetes/clusters/erebonia
   cp "$pilot"/*.yaml kubernetes/clusters/erebonia/
   chmod -R u+w kubernetes
   # The disposable cluster has no Internet route. Use k3s's bundled pause

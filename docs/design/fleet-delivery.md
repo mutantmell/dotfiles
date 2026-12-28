@@ -178,6 +178,9 @@ CA chain, anonymous read access and commit retention. Repair the
 failed dependency and observe the next retry. Keep private values out of logs.
 
 For maintenance, suspend the Kustomization before changing desired state.
+Use `--field-manager=flux-client-side-apply` when patching `spec.suspend`
+or requesting reconciliation on a Git-managed child. Ordinary kubectl
+edits may be discarded when the parent next applies its inventory.
 If the source must also pause, suspend it second. The host may still update
 the selected commit. Before resuming workloads, confirm the intended
 generation, source revision, image availability and prune scope. Resume the

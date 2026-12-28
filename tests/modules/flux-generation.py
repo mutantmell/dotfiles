@@ -46,7 +46,8 @@ def publish(version: str) -> None:
 
 def reconcile(resource: str, stamp: str) -> None:
     stamp += f"-{time.monotonic_ns()}"
-    machine.succeed(flux + f"annotate --overwrite {resource} reconcile.fluxcd.io/requestedAt={stamp}")
+    # A Git parent may reapply a child while its health check runs.
+    machine.succeed(flux + f"annotate --field-manager=flux-client-side-apply --overwrite {resource} reconcile.fluxcd.io/requestedAt={stamp}")
     machine.wait_until_succeeds(
         flux + f"get {resource} -o json | jq -e '.status.lastHandledReconcileAt == \"{stamp}\"'",
         timeout=limit,
@@ -102,7 +103,8 @@ def pulled(version: str) -> None:
 def blocked(commit: str, previous: str, ref: str, error: str) -> list[str]:
     reconcile(source, "fetch-" + commit)
     observed(commit, True)
-    reconcile(root, "health-" + commit)
+    # Assert the actual failure at the new commit. A manually requested
+    # refresh can race a parent apply or the automatic source notification.
     machine.wait_until_succeeds(
         flux + f"get {root} -o json | jq -e '"
         f'(.status.lastAppliedRevision // "" | endswith("{previous}")) and '
@@ -336,13 +338,14 @@ YAML""")
         reconcile(root, "active-root")
         assert set(check(a, image_a)) == {"a"}
     with subtest("Suspension preserves drift until resume"):
-        patch = flux + f"patch {root} --type=merge -p "
+        patch = flux + f"patch {root} --field-manager=flux-client-side-apply --type=merge -p "
         machine.succeed(
             patch + """'{"spec":{"suspend":true}}'""",
             pilot + "scale deploy/proof --replicas=0",
             pilot + "wait --for=delete pods -l app=proof --timeout=30s",
         )
-        machine.succeed(flux + f"annotate --overwrite {root} reconcile.fluxcd.io/requestedAt=paused")
+        reconcile("kustomization/infrastructure", "verify-suspension")
+        machine.succeed(flux + f"annotate --field-manager=flux-client-side-apply --overwrite {root} reconcile.fluxcd.io/requestedAt=paused")
         time.sleep(75)
         observed(a, True)
         machine.succeed(

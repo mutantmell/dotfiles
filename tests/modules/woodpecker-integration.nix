@@ -70,6 +70,7 @@
     git config user.name Test
     git config user.email test@example.org
     cp -r ${tree} kubernetes
+    chmod u+w kubernetes/clusters/erebonia
     cp ${./flux-pilot/workload}/*.yaml kubernetes/clusters/erebonia/
     chmod -R u+w kubernetes
     # This fixture supplies Kyverno and the Kubernetes agent. The worker
