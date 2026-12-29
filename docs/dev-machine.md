@@ -35,24 +35,27 @@ dev-machine down <name>
 dev-machine publish-base
 ```
 
-### Verify the VM’s SSH host key
+### Automatic SSH host key verification
 
-On first use of a VM instance, keep the launcher open. In another operator
-terminal run `dev-machine console <name>`. At the guest console run
-`cat /etc/ssh/ssh_host_ed25519_key.pub` and paste the complete public line
-into the launcher prompt. Disconnect the console with Ctrl+]. For unattended
-use, supply that same verified public line in `DEV_MACHINE_HOST_KEY` for
-the invocation. Never use an unauthenticated network scan as the source.
+On first use and after a VM instance replacement, the launcher reads
+`/etc/ssh/ssh_host_ed25519_key.pub` through the QEMU guest agent. It uses
+the operator’s Kubernetes login to select the running virt-launcher pod
+owned by the instance and run `virsh qemu-agent-command` in its compute
+container. This requires pod list and exec access. The launcher rechecks
+the instance UID and slot before saving the pin. No console step is needed.
+
+If enrollment fails, check that the guest agent is connected, the launcher
+is running and your Kubernetes login has pod exec access. Retry
+`dev-machine up` with the original arguments. The launcher keeps an existing
+pin on failure and never falls back to trusting a key from the network.
 
 The launcher configures a local DevPod command provider so workspace setup
 and credential delivery use the same strict OpenSSH options. The stock SSH
 provider sets `StrictHostKeyChecking=no` before its extra flags, and OpenSSH
 uses the first value. The launcher pins the key in local state and checks
-the VMI UID and slot before reuse. A replacement VMI needs a new pin, even
-when it inherits the same hostname. Run `dev-machine up` once for existing
-machines to update their DevPod SSH provider. If the host key changes
-unexpectedly, verify the VM identity and public key through the console
-before supplying a replacement.
+the VMI UID and slot before reuse. Run `dev-machine up` once for existing
+machines to update their DevPod SSH provider. An unexpected key change on the
+same instance still stops SSH. Investigate before recreating the machine.
 
 ## Runtime Contract
 
