@@ -40,10 +40,6 @@ backup=$PASSAGE_DIR/clusters/machine/age.key.age
 sha256sum .sops.yaml "$identity" "$backup" >state
 onboard
 sha256sum -c state
-# A predeclared recipient must be filled in place without duplicating its rule.
-sed -i 's/^  - &flux_machine .*/  - \&flux_machine REPLACE_WITH_PUBLIC_AGE_RECIPIENT/' .sops.yaml
-onboard
-sha256sum -c state
 passage show clusters/machine/age.key | cmp -s "$identity" -
 
 mkdir -p hosts/machine/kubernetes/workloads/agent

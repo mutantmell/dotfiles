@@ -147,7 +147,7 @@ if passage show "hosts/$HOSTNAME/age.key" >"$PQC_KEY" 2>/dev/null; then
   chmod 600 "$PQC_KEY"
   echo "Using existing PQC age identity from passage:hosts/$HOSTNAME/age.key"
 else
-  if grep -Fq "&flux_$HOSTNAME age1pq1" "$REPO_ROOT/.sops.yaml"; then
+  if grep -Fq "&flux_$HOSTNAME " "$REPO_ROOT/.sops.yaml"; then
     echo "Enrolled Flux host. Restore access to passage:hosts/$HOSTNAME/age.key before reinstalling." >&2
     exit 1
   fi

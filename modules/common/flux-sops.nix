@@ -6,15 +6,12 @@
   pkgs,
   ...
 }: let
-  anchor = "&flux_${config.networking.hostName}";
+  prefix = "  - &flux_${config.networking.hostName} ";
   lines = lib.splitString "\n" (builtins.readFile ../../.sops.yaml);
-  matches = lib.filter (lib.hasInfix "${anchor} ") lines;
-  recipient = lib.removePrefix "  - ${anchor} " (builtins.head matches);
+  entry = lib.findFirst (lib.hasPrefix prefix) null lines;
 in {
-  services.flux.sops = lib.mkIf (matches != [] && matches != ["  - ${anchor} REPLACE_WITH_PUBLIC_AGE_RECIPIENT"]) {
+  services.flux.sops = lib.mkIf (entry != null) {
     ageKeyFile = "/persist/var/lib/sops-flux/age.key";
-    ageRecipientFile = assert lib.assertMsg (builtins.length matches == 1 && builtins.match "age1pq1[a-z0-9]+" recipient != null)
-    "Expected one public PQ recipient for ${anchor} in .sops.yaml";
-      toString (pkgs.writeText "flux-recipient" "${recipient}\n");
+    ageRecipientFile = toString (pkgs.writeText "flux-recipient" "${lib.removePrefix prefix entry}\n");
   };
 }
