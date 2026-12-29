@@ -62,13 +62,35 @@ pkgs.testers.runNixOSTest {
           YAML
           grep -q 'ENC\[AES256_GCM' workload/proof.sops.yaml
           cat >infra/publisher.yaml <<'YAML'
+          apiVersion: v1
+          kind: ServiceAccount
+          metadata: {name: publish-proof, namespace: flux-system}
+          automountServiceAccountToken: false
+          ---
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: Role
+          metadata: {name: publish-proof, namespace: default}
+          rules:
+            - apiGroups: [""]
+              resources: [secrets]
+              resourceNames: [proof]
+              verbs: [get, patch, create]
+          ---
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: RoleBinding
+          metadata: {name: publish-proof, namespace: default}
+          roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: publish-proof}
+          subjects:
+            - {kind: ServiceAccount, name: publish-proof, namespace: flux-system}
+          ---
           apiVersion: kustomize.toolkit.fluxcd.io/v1
           kind: Kustomization
           metadata: {name: proof, namespace: flux-system}
           spec:
             interval: 1m
             retryInterval: 10s
-            prune: true
+            serviceAccountName: publish-proof
+            prune: false
             sourceRef: {kind: GitRepository, name: nixos}
             path: ./workload
             decryption:
@@ -93,6 +115,9 @@ pkgs.testers.runNixOSTest {
         flux + "wait --for=condition=Ready kustomization.kustomize.toolkit.fluxcd.io/proof --timeout=10s",
         timeout=timedelta(minutes=12),
     )
+    publisher = " --as=system:serviceaccount:flux-system:publish-proof"
+    machine.succeed("k3s kubectl -n default auth can-i get secret/proof" + publisher)
+    assert machine.fail(flux + "auth can-i get secret/sops-age" + publisher).strip().startswith("no")
     # A misplaced host identity must never replace the enrolled cluster key.
     machine.succeed(
         "mv /run/flux-test.age /run/expected.age",
@@ -106,6 +131,16 @@ pkgs.testers.runNixOSTest {
     machine.succeed(check_key + "/run/expected.age")
     machine.succeed(
         "mv /run/expected.age /run/flux-test.age",
+        flux + """patch secret sops-age --type=merge -p '{"data":{"extra.agekey":"dGVzdA=="}}'""",
+    )
+    machine.fail("systemctl restart flux-sops-age.service")
+    machine.succeed(
+        flux + "get secret sops-age -o jsonpath='{.data.extra\\.agekey}' | grep -qx dGVzdA==",
+        flux + "delete secret sops-age",
+        flux + "create secret generic sops-age --type=example.com/wrong --from-file=identity.agekey=/run/flux-test.age",
+    )
+    machine.fail("systemctl restart flux-sops-age.service")
+    machine.succeed(
         flux + "delete secret sops-age",
         "systemctl restart flux-sops-age.service",
         check_key + "/run/flux-test.age",

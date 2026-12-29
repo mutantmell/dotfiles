@@ -48,7 +48,7 @@ in {
       after = ["k3s.service"];
       wants = ["k3s.service"];
       environment.KUBECONFIG = "/etc/rancher/k3s/k3s.yaml";
-      path = [pkgs.age pkgs.diffutils pkgs.kubectl];
+      path = [pkgs.age pkgs.diffutils pkgs.jq pkgs.kubectl];
       script = ''
         set -euo pipefail
         key="$CREDENTIALS_DIRECTORY/identity.agekey"
@@ -58,12 +58,24 @@ in {
           echo "Flux identity must match the single registered PQ recipient" >&2
           exit 1
         fi
-        kubectl get namespace flux-system >/dev/null
-        # Keep key material off argv, disk and last-applied annotations.
-        if ! kubectl -n flux-system create secret generic sops-age \
-          --from-file=identity.agekey="$key" --dry-run=client -o json 2>/dev/null \
-          | kubectl apply --server-side --field-manager=flux-sops-bootstrap -f - 2>/dev/null; then
-          echo "Could not publish flux-system/sops-age" >&2
+        # Never merge with an existing Secret. Flux imports every recognized
+        # entry, including fields owned by another field manager.
+        publish() {
+          local name
+          name=$(kubectl -n flux-system get secret sops-age --ignore-not-found -o name) || return 1
+          if [[ -z $name ]]; then
+            kubectl -n flux-system create secret generic sops-age \
+              --from-file=identity.agekey="$key" -o name >/dev/null || return 1
+          fi
+          # Read back the persisted object, including any admission mutations.
+          kubectl -n flux-system get secret sops-age -o json |
+            jq -e --rawfile identity "$key" '
+              .type == "Opaque" and .data == {"identity.agekey": ($identity | @base64)}
+            ' >/dev/null
+        }
+        # Kubernetes errors may include the submitted object.
+        if ! publish 2>/dev/null; then
+          echo "Could not create or verify flux-system/sops-age. Check API availability, Secret type and exact identity." >&2
           exit 1
         fi
       '';
