@@ -148,7 +148,7 @@ Passage backup and public registry.
 
 The helper verifies the cluster recipient against `&flux_erebonia` in
 `.sops.yaml` or registers it on first enrollment. The rule for
-`hosts/erebonia/kubernetes/**/*.sops.yaml` encrypts `data` and `stringData`
+`hosts/erebonia/kubernetes/**/secrets/*.sops.yaml` encrypts `data` and `stringData`
 to the admin and cluster. Keep sensitive values out of metadata, which
 stays visible to Kustomize. Verify the effective rule for the workload's
 actual path, especially if another creation rule matches a subdirectory.
@@ -177,7 +177,9 @@ kubectl -n flux-system get secret sops-age -o json | jq -e '.type == "Opaque" an
 ### Enroll a workload
 
 Create an encrypted Kubernetes Secret with the `.sops.yaml` suffix inside
-the workload package. Use `sops edit` or pipe a Secret from a trusted source
+the workload package’s `secrets/` directory, for example
+`hosts/erebonia/kubernetes/workloads/woodpecker-agent/secrets/agent.sops.yaml`.
+Use `sops edit` or pipe a Secret from a trusted source
 to `sops encrypt --filename-override "$destination" --input-type yaml --output-type yaml /dev/stdin`
 so SOPS selects the workload rule. Save only ciphertext in the checkout.
 Include it in the native package. Grant the publisher access to the named

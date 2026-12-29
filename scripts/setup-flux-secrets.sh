@@ -68,7 +68,7 @@ else
   sed -i "/^keys:$/a\  - \&$anchor $recipient" "$tmp/.sops.yaml"
   cat >>"$tmp/.sops.yaml" <<RULE
 
-  - path_regex: ^$workloads/.*\.sops\.yaml$
+  - path_regex: ^$workloads/(.*/)?secrets/.*\.sops\.yaml$
     encrypted_regex: ^(data|stringData)$
     key_groups:
       - age:
@@ -91,10 +91,10 @@ probe_rule() (
       and (.data.probe | startswith("ENC[AES256_GCM,"))
       and (.stringData.other | startswith("ENC[AES256_GCM,"))' >/dev/null
 )
-probe_rule "$workloads/probe.sops.yaml" || fail "unexpected workload encryption policy"
+probe_rule "$workloads/secrets/probe.sops.yaml" || fail "unexpected workload encryption policy"
 for package in "$workloads"/workloads/*/; do
   [[ -d $package ]] || continue
-  probe_rule "${package}probe.sops.yaml" || fail "unexpected encryption policy for $package"
+  probe_rule "${package}secrets/probe.sops.yaml" || fail "unexpected encryption policy for $package"
 done
 find "$workloads" -name '*.sops.yaml' -print0 >"$tmp/paths"
 while IFS= read -r -d "" path; do

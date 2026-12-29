@@ -97,9 +97,9 @@ class Ownership(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
             tree = Path(tmp)
             package = tree / "hosts/example/kubernetes/workloads/agent"
-            package.mkdir(parents=True)
-            secret = package / "proof.sops.yaml"
-            (package / "kustomization.yaml").write_text("resources: [proof.sops.yaml]")
+            (package / "secrets").mkdir(parents=True)
+            secret = package / "secrets/proof.sops.yaml"
+            (package / "kustomization.yaml").write_text("resources: [secrets/proof.sops.yaml]")
             admin, cluster, host = recipient(), recipient(), recipient()
             rules = Path(".sops.yaml")
             rules.write_text(f"""keys:
@@ -107,7 +107,7 @@ class Ownership(unittest.TestCase):
   - &sv_example {host}
   - &flux_example {cluster}
 creation_rules:
-  - path_regex: ^hosts/example/kubernetes/.*
+  - path_regex: ^hosts/example/kubernetes/(.*/)?secrets/.*
     encrypted_regex: ^(data|stringData)$
     key_groups:
       - age: [*admin, *flux_example]

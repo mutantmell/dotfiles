@@ -132,7 +132,7 @@ def check_workload_secrets(tree, host, workloads):
     if cluster:
         assert cluster not in {keys["admin"], keys[f"sv_{host}"]}, ("reused age identity", host)
     for package in workloads:
-        probes = {package / "probe.sops.yaml"} if cluster else set()
+        probes = {package / "secrets/probe.sops.yaml"} if cluster else set()
         for path in package.rglob("*"):
             if path.suffix not in {".yaml", ".yml", ".json"} or not path.is_file():
                 continue

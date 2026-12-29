@@ -42,8 +42,8 @@ onboard
 sha256sum -c state
 passage show clusters/machine/age.key | cmp -s "$identity" -
 
-mkdir -p hosts/machine/kubernetes/workloads/agent
-workload=hosts/machine/kubernetes/workloads/agent/example.sops.yaml
+mkdir -p hosts/machine/kubernetes/workloads/agent/secrets
+workload=hosts/machine/kubernetes/workloads/agent/secrets/example.sops.yaml
 echo '{"kind":"Secret","data":{"value":"dGVzdA=="}}' |
   sops encrypt --filename-override "$workload" --input-type json --output-type yaml /dev/stdin >fixture.yaml
 mv fixture.yaml "$workload"

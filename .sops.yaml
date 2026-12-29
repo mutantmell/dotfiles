@@ -73,7 +73,7 @@ creation_rules:
       - age:
           - *admin
           - *sv_erebonia
-  - path_regex: ^hosts/erebonia/kubernetes/.*\.sops\.yaml$
+  - path_regex: ^hosts/erebonia/kubernetes/(.*/)?secrets/.*\.sops\.yaml$
     encrypted_regex: ^(data|stringData)$
     key_groups:
       - age:
