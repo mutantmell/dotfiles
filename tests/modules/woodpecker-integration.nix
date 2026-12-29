@@ -53,6 +53,10 @@
     yq -i '.resources = ["platform.yaml", "ci.yaml", "kyverno-root.yaml", "ci-workloads.yaml", "publisher-bindings.yaml"]' "$infra/kustomization.yaml"
     yq -i '.resources = ["build-policies-root.yaml", "woodpecker-agent-root.yaml"]' "$infra/ci/kustomization.yaml"
     root=hosts/erebonia/kubernetes/workloads
+    # Exercise adoption with synthetic data. The flux-sops VM covers PQ
+    # decryption separately, without making any test key a store input.
+    yq -i 'del(.spec.decryption)' "$infra/ci/woodpecker-agent-root.yaml"
+    yq -i 'del(.sops) | .data.WOODPECKER_AGENT_SECRET = ("test-only" | @base64)' "$root/woodpecker-agent/secrets/agent.sops.yaml"
     # A local RPC server, Git origin and chart mirror keep the VM offline.
     sed -i 's/saint-arkh.internal/192.0.2.1/' "$root/woodpecker-agent/agent.yaml"
     yq -i '.spec.url = "https://10.42.0.1/charts" | .spec.certSecretRef.name = "nixos-git-ca"' "$root/kyverno-chart/repository.yaml"
@@ -141,11 +145,18 @@ in
           flux = k + "-n flux-system "
           check = "PATH=${pkgs.jq}/bin:$PATH bash ${../../scripts/check-woodpecker-admission.sh}"
           with subtest("Bootstrap the agent and policies through Flux"):
+              # Reproduce the old host publisher before Flux takes ownership.
+              machine.wait_until_succeeds(k + "create namespace woodpecker-system", timeout=180)
+              system = k + "-n woodpecker-system "
+              machine.succeed(system + "create secret generic woodpecker-agent-secret --from-literal=WOODPECKER_AGENT_SECRET=test-only --dry-run=client -o yaml | " + system + "apply -f -")
+              uid = machine.succeed(system + "get secret woodpecker-agent-secret -o jsonpath='{.metadata.uid}'")
               machine.succeed("bash /etc/stage")
-              machine.wait_until_succeeds(k + "get namespace woodpecker-system", timeout=420)
-              machine.succeed(k + "-n woodpecker-system create secret generic woodpecker-agent-secret --from-literal=WOODPECKER_AGENT_SECRET=test-only")
               for name in ["infrastructure", "ci-workloads", "kyverno", "build-policies", "woodpecker-agent"]:
                   machine.wait_until_succeeds(flux + "wait --for=condition=Ready kustomization/" + name + " --timeout=10s", timeout=300)
+              adopted = json.loads(machine.succeed(system + "get secret woodpecker-agent-secret -o json"))
+              assert adopted["metadata"]["uid"] == uid
+              assert adopted["metadata"]["labels"]["kustomize.toolkit.fluxcd.io/name"] == "woodpecker-agent"
+              assert adopted["data"] == {"WOODPECKER_AGENT_SECRET": "dGVzdC1vbmx5"}
               machine.succeed(flux + "get kustomization/woodpecker-agent -o json | jq -e '.metadata.labels[\"kustomize.toolkit.fluxcd.io/name\"] == \"ci-workloads\"'")
               machine.succeed("helm history kyverno -n kyverno -o json | jq -e '.[-1].revision==1 and .[-1].status==\"deployed\"'")
               machine.fail(k + "-n kube-system get helmcharts.helm.cattle.io/kyverno")

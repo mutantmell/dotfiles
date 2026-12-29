@@ -203,14 +203,80 @@ kubectl -n flux-system auth can-i get secret/sops-age \
   --as=system:serviceaccount:flux-system:publish-woodpecker-worker
 ```
 
-Existing Woodpecker credentials continue to use their current delivery path
-until a separate migration.
-
 Run `./scripts/run-checks.sh kubernetes-ownership` before publishing. It
 checks workload Secret payloads and recipient metadata, renders the packages,
 and uses public keys to test SOPS rule selection. It cannot authenticate
 ciphertext or verify that a private key works. Confirm the owning
 Kustomization reconciles the intended revision after deployment.
+
+### Transfer Woodpecker credentials to Flux
+
+The Kubernetes agent and the KubeVirt worker share the existing Saint-Arkh
+agent token. The worker needs the entire cloud-init document. Preserve both
+live payloads byte for byte during adoption. Leave the server credentials
+on Saint-Arkh and the Flux identity on Erebonia unchanged.
+
+Before merging the migration, run this from the branch checkout on a trusted
+workstation with the admin SOPS identity and Erebonia kubeconfig. Confirm the
+context first. The commands replace **both encrypted placeholders** without
+printing the token or passing it in process arguments. Disable shell tracing.
+
+```bash
+kubectl config current-context
+```
+
+```bash
+(
+  set -euo pipefail
+  root=hosts/erebonia/kubernetes/workloads
+  agent=$root/woodpecker-agent/secrets/agent.sops.yaml
+  worker=$root/woodpecker-worker/secrets/cloud-init.sops.yaml
+  kubectl -n woodpecker-system get secret woodpecker-agent-secret -o json |
+    jq -er '.data.WOODPECKER_AGENT_SECRET | select(type == "string" and length > 0) | @json' |
+    sops set --value-stdin "$agent" '["data"]["WOODPECKER_AGENT_SECRET"]'
+  kubectl -n woodpecker-ci-workers get secret woodpecker-ci-worker-cloud-init -o json |
+    jq -er '.data.userdata | select(type == "string" and length > 0) | @json' |
+    sops set --value-stdin "$worker" '["data"]["userdata"]'
+)
+```
+
+Verify each encrypted file against the live payload before merging and again
+after switching. Both runs should print `true` twice.
+
+```bash
+(
+  set -euo pipefail
+  root=hosts/erebonia/kubernetes/workloads
+  verify_woodpecker_secret() {
+    {
+      sops decrypt --output-type json "$root/$1"
+      kubectl -n "$2" get secret "$3" -o json
+    } | jq -se 'length == 2 and .[0].data == .[1].data'
+  }
+  verify_woodpecker_secret woodpecker-agent/secrets/agent.sops.yaml \
+    woodpecker-system woodpecker-agent-secret
+  verify_woodpecker_secret woodpecker-worker/secrets/cloud-init.sops.yaml \
+    woodpecker-ci-workers woodpecker-ci-worker-cloud-init
+)
+```
+
+Commit both populated ciphertext files together. Deploy the merged revision
+through the wrapper flake with `nixos-rebuild switch`. The switch retires the
+host Secret publishers. It keeps the existing Secret names and consumers.
+Confirm both Flux roots report Ready at the merged revision and both Secrets
+carry their corresponding Kustomization labels.
+
+```bash
+kubectl -n flux-system get kustomizations woodpecker-agent woodpecker-worker
+kubectl -n woodpecker-system get secret woodpecker-agent-secret -L kustomize.toolkit.fluxcd.io/name
+kubectl -n woodpecker-ci-workers get secret woodpecker-ci-worker-cloud-init -L kustomize.toolkit.fluxcd.io/name
+```
+
+Check both [CI backends](ci-handoff.md#ongoing-checks). After acceptance,
+remove the obsolete Erebonia host copy in a follow-up commit with
+`sops unset hosts/erebonia/secrets/k3s-ca.yaml '["woodpecker-agent-secret"]'`.
+Keep the CA keys and server token. Removing this field does not erase its
+Git history. For a new credential, follow the [rotation procedure](ci-handoff.md#later-rotations).
 
 ### Recovery and verification
 

@@ -12,6 +12,10 @@ infra = tree / "hosts/erebonia/kubernetes/infrastructure"
 addresses = json.loads(sys.argv[2])
 namespaces = set()
 inventory = {}
+secrets = {
+    "woodpecker-agent": ("woodpecker-system", "woodpecker-agent-secret", "WOODPECKER_AGENT_SECRET"),
+    "woodpecker-worker": ("woodpecker-ci-workers", "woodpecker-ci-worker-cloud-init", "userdata"),
+}
 for name, filename, dependencies in [
     ("kyverno-chart", "ci.yaml", []),
     ("kyverno", "kyverno-root.yaml", ["kyverno-chart"]),
@@ -35,15 +39,26 @@ for name, filename, dependencies in [
         if item["kind"] == "Namespace":
             namespaces.add(item["metadata"]["name"])
         for rule in item.get("rules", []):
-            assert not (set(rule["resources"]) & {"*", "secrets", "gitrepositories", "kustomizations"})
+            assert not (set(rule["resources"]) & {"*", "gitrepositories", "kustomizations"})
             assert not (set(rule["verbs"]) & {"*", "delete", "impersonate"})
             if rule.get("resourceNames") is None:
                 assert rule["verbs"] == ["list"] and rule["resources"] in (["replicasets"], ["pods"])
-    docs = subprocess.check_output(["kustomize", "build", tree / spec["path"]])
+    docs = subprocess.check_output(["kustomize", "build", tree / spec["path"]], stderr=subprocess.PIPE)
+    payloads = []
     for item in yaml.safe_load_all(docs):
         key = item["kind"], item["metadata"]["name"]
-        assert key not in inventory and item["kind"] != "Secret"
+        assert key not in inventory
+        if item["kind"] == "Secret":
+            assert item["type"] == "Opaque" and "stringData" not in item
+            field, = item["data"]
+            payloads.append((item["metadata"]["namespace"], key[1], field))
         inventory[key] = item
+    assert payloads == ([secrets[name]] if name in secrets else [])
+    if name in secrets:
+        assert spec["serviceAccountName"] == "publish-" + name
+        assert spec["decryption"] == {"provider": "sops", "secretRef": {"name": "sops-age"}}
+    else:
+        assert "decryption" not in spec
 
 assert namespaces == {"woodpecker-builds", "woodpecker-system", "woodpecker-ci-workers"}
 chart = inventory["HelmChart", "kyverno-3-8-1"]["spec"]
@@ -60,6 +75,9 @@ assert deployment["replicas"] == 1 and deployment["strategy"] == {"type": "Recre
 agent, = deployment["template"]["spec"]["containers"]
 assert agent["image"] == "${agent}" and agent["imagePullPolicy"] == "Never"
 assert [v["value"] for v in agent["env"] if v["name"] == "WOODPECKER_MAX_WORKFLOWS"] == ["1"]
+assert [v["valueFrom"]["secretKeyRef"] for v in agent["env"] if v["name"] == "WOODPECKER_AGENT_SECRET"] == [
+    {"name": "woodpecker-agent-secret", "key": "WOODPECKER_AGENT_SECRET"}
+]
 egress = inventory["NetworkPolicy", "allow-required-egress"]["spec"]["egress"]
 for rule, host in zip(egress[2:], addresses, strict=True):
     assert [peer["ipBlock"]["cidr"] for peer in rule["to"]] == host

@@ -48,6 +48,16 @@ metadata:
   namespace: woodpecker-ci-workers
 rules:
   - apiGroups:
+      - ""
+    resources:
+      - secrets
+    verbs:
+      - get
+      - create
+      - patch
+    resourceNames:
+      - woodpecker-ci-worker-cloud-init
+  - apiGroups:
       - kubevirt.io
     resources:
       - virtualmachines
@@ -83,6 +93,10 @@ spec:
     name: ${ciSource}
   path: ./hosts/erebonia/kubernetes/workloads/woodpecker-worker
   serviceAccountName: publish-woodpecker-worker
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age
   interval: 5m
   timeout: 10m
   wait: true

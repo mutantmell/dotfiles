@@ -58,6 +58,16 @@ metadata:
   namespace: woodpecker-system
 rules:
   - apiGroups:
+      - ""
+    resources:
+      - secrets
+    verbs:
+      - get
+      - create
+      - patch
+    resourceNames:
+      - woodpecker-agent-secret
+  - apiGroups:
       - apps
     resources:
       - deployments
@@ -199,6 +209,10 @@ spec:
     name: ${ciSource}
   path: ./hosts/erebonia/kubernetes/workloads/woodpecker-agent
   serviceAccountName: publish-woodpecker-agent
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age
   interval: 5m
   timeout: 10m
   wait: true

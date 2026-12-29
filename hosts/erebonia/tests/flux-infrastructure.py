@@ -39,7 +39,7 @@ def verify(root, name, path, sources, gated):
     if root is ci:
         spec["postBuild"] = {"substituteFrom": [{"kind": "ConfigMap", "name": "ci-selection"}]}
     assert root["spec"] == spec
-    rendered = subprocess.check_output(["kustomize", "build", path], text=True)
+    rendered = subprocess.check_output(["kustomize", "build", path], text=True, stderr=subprocess.PIPE)
     expected = inventory([item for file in sources for item in yaml.safe_load_all((path / file).read_text())])
     for child in gated:
         child_spec = expected[("Kustomization", "flux-system", child)]["spec"]
@@ -106,7 +106,7 @@ def verify_package(name, spec, objects, staged):
 
     path = tree / spec["path"]
     assert (path / "kustomization.yaml").is_file(), path
-    rendered = subprocess.check_output(["kustomize", "build", path], text=True)
+    rendered = subprocess.check_output(["kustomize", "build", path], text=True, stderr=subprocess.PIPE)
     assert rendered.strip(), (name, "empty package")
     # Check binding scope and exclude read-only grants (health or CI map).
     # Full resource authorization and admission still require a live API.
@@ -119,6 +119,7 @@ def verify_package(name, spec, objects, staged):
             scope in (None, namespace)
             and "patch" in rule["verbs"]
             and group in rule["apiGroups"]
+            and (item["kind"] == "Secret") == ("secrets" in rule["resources"])
             and (not rule.get("resourceNames") or item["metadata"]["name"] in rule["resourceNames"])
             for (scope, _), rules in grants.items()
             for rule in rules
@@ -136,7 +137,16 @@ ancestors = dependencies(objects)
 for (kind, namespace, name), obj in objects.items():
     if kind in ("ClusterRole", "Role"):
         for rule in obj["rules"]:
-            assert not set(rule["resources"]) & {"kustomizations", "gitrepositories", "secrets", "*"}
+            assert not set(rule["resources"]) & {"kustomizations", "gitrepositories", "*"}
+            if "secrets" in rule["resources"]:
+                # Only the two CI Roles may reconcile a named workload Secret.
+                secret = {
+                    ("woodpecker-system", "publish-woodpecker-agent"): "woodpecker-agent-secret",
+                    ("woodpecker-ci-workers", "publish-woodpecker-worker"): "woodpecker-ci-worker-cloud-init",
+                }[namespace, name]
+                assert kind == "Role" and (kind, namespace, name) in workers
+                assert rule == {"apiGroups": [""], "resources": ["secrets"],
+                                "verbs": ["get", "create", "patch"], "resourceNames": [secret]}
             assert not set(rule["verbs"]) & {"impersonate", "*"}
     if kind == "Kustomization":
         staged = (kind, namespace, name) in workers

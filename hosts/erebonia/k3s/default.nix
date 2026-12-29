@@ -59,7 +59,6 @@ in {
     ./ca-adoption.nix
     ./flux.nix
     ./woodpecker-ci.nix
-    ./woodpecker-ci-worker-vm.nix
   ];
 
   services.flux.sops.ageKeyFile = "/persist/var/lib/sops-flux/age.key";
