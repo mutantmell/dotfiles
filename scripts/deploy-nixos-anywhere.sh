@@ -147,6 +147,11 @@ if passage show "hosts/$HOSTNAME/age.key" >"$PQC_KEY" 2>/dev/null; then
   chmod 600 "$PQC_KEY"
   echo "Using existing PQC age identity from passage:hosts/$HOSTNAME/age.key"
 else
+  if [[ -e "$REPO_ROOT/hosts/$HOSTNAME/secrets/flux.yaml" ]] ||
+    grep -Fq "&flux_$HOSTNAME " "$REPO_ROOT/.sops.yaml"; then
+    echo "Enrolled Flux host. Restore access to passage:hosts/$HOSTNAME/age.key before reinstalling." >&2
+    exit 1
+  fi
   rm -f "$PQC_KEY"
   echo "Generating new PQC age identity..."
   age-keygen -pq -o "$PQC_KEY" 2>/dev/null
@@ -232,6 +237,18 @@ fi
 if ! passage show "hosts/$HOSTNAME/age.key" >/dev/null 2>&1; then
   passage insert -m -f "hosts/$HOSTNAME/age.key" <"$PQC_KEY"
   echo "Stored PQC age identity in passage:hosts/$HOSTNAME/age.key"
+fi
+
+# Only a Flux bootstrap host needs a cluster identity. Do this before any
+# disk operation. Flux selects a published, clean revision even on install.
+FLUX_ENABLED=$(nix eval "$REPO_ROOT#nixosConfigurations.$HOSTNAME.config" \
+  --apply 'c: c.services.flux.operator.enable or false')
+if [[ $FLUX_ENABLED == true ]]; then
+  "$REPO_ROOT/scripts/setup-flux-secrets.sh" "$HOSTNAME"
+  if [[ -n $(git -C "$REPO_ROOT" status --porcelain -- .sops.yaml "hosts/$HOSTNAME/secrets/flux.yaml") ]]; then
+    echo "Commit and publish the reviewed Flux identity changes before installing, then rerun." >&2
+    exit 1
+  fi
 fi
 
 # --- Fleet enrollment key setup ---

@@ -97,7 +97,8 @@ def check_host(tree, host, bootstrap):
     assert {p.name for p in base.iterdir()} <= {"README.md", "infrastructure", "workloads"}
     for package in [infra, *workloads]:
         validate_inputs(package, tree / "kubernetes" / "bases")
-    owners = {}
+    # Reserve the runtime bootstrap identity even before cluster enrollment.
+    owners = {("", "Secret", "flux-system", "sops-age"): "flux-sops-age.service"}
     roots = []
     for file in bootstrap:
         for doc in yaml.safe_load_all(Path(file).read_text()):

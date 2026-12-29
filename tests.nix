@@ -22,6 +22,14 @@ in {
       inherit formatting;
     }
     // (lib.optionalAttrs isX86_64Linux {
+      flux-sops-onboarding =
+        pkgs.runCommand "flux-sops-onboarding" {
+          nativeBuildInputs = [pkgs.age pkgs.sops pkgs.passage pkgs.jq pkgs.gitMinimal];
+          SETUP = ./scripts/setup-flux-secrets.sh;
+        } ''
+          bash ${./tests/lib/flux-sops-onboarding.sh}
+          touch "$out"
+        '';
       kubernetes-ownership = import ./tests/lib/kubernetes-ownership.nix {inherit pkgs;};
       flux-bootstrap-guards = import ./tests/lib/flux-bootstrap-guards.nix {
         inherit pkgs;

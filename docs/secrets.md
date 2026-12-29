@@ -1,8 +1,8 @@
 # Secrets Management
 
-Secrets are managed with [sops-nix](https://github.com/Mic92/sops-nix). All secrets
-files are encrypted with [age](https://age-encryption.org/) and live at
-`hosts/*/secrets/secrets.yaml`. Decryption rules are in `.sops.yaml` at the repo root.
+Host secrets are managed with [sops-nix](https://github.com/Mic92/sops-nix). Host secret
+files are encrypted with [age](https://age-encryption.org/) and live under
+`hosts/*/secrets/` or the corresponding guest directory. Decryption rules are in `.sops.yaml` at the repo root.
 
 Recipients use age's **native hybrid post-quantum** scheme (ML-KEM-768 + X25519,
 recipient format `age1pq1…`, identity format `AGE-SECRET-KEY-PQ-1…`). This is
@@ -14,7 +14,7 @@ decrypted by stock sops (≥ 3.12, which vendors age ≥ 1.3) with no plugin. Se
 
 ## How It Works
 
-Each secrets file is encrypted to **two recipients**:
+Each host secrets file is encrypted to **two recipients**:
 
 1. **Admin key** (`admin`) — a personal PQC age identity held off-host, in `passage`
    at `sops/key`. It lets the operator edit any secret from the workstation without
@@ -90,13 +90,13 @@ sops updatekeys hosts/<host>/secrets/secrets.yaml
 it is not duplicated here (the PQC recipients are ~600-character `age1pq1…` strings).
 
 - The `keys:` section declares each anchor: `&admin` (the workstation/admin
-  identity) and one `&sv_<host>` per host.
-- Each `creation_rule` maps a secrets path to the authorized admin and host recipients.
+  identity), one `&sv_<host>` per host and `&flux_<host>` per enrolled cluster.
+- Each `creation_rule` maps a secrets path to the authorized admin and host or cluster recipients.
 
 To see the current set:
 
 ```bash
-grep -E '&(admin|sv_)' .sops.yaml      # anchors
+grep -E '&(admin|sv_|flux_)' .sops.yaml      # anchors
 grep path_regex .sops.yaml             # creation rules
 ```
 
@@ -118,3 +118,82 @@ are the source of truth for _what_ each host decrypts.
 - **No mixed-recipient files.** age refuses to encrypt one file to both classical
   X25519 and PQ recipients; every secrets file is fully PQ. This was the invariant
   that made the SSH-key → PQC migration safe.
+
+## Flux cluster identities
+
+Each enrolled cluster uses a separate PQ age identity. The host unlocks
+the bootstrap key through sops-nix. Flux decrypts Kubernetes Secrets from Git
+with its own identity. The cluster cannot use that identity to decrypt host
+files. Keep the Flux namespace, controllers, trusted Kustomizations and
+datastore backups restricted. SOPS protects Git contents, while Kubernetes
+stores decrypted Secrets and the cluster key.
+
+### Enroll an existing Erebonia
+
+Run on the operator workstation from a checkout with this support. Use
+a writable Passage store and the admin SOPS identity as above. This needs
+Linux tmpfs at `/dev/shm`, age with `-pq`, SOPS with PQ support, jq and Passage.
+
+```bash
+./scripts/setup-flux-secrets.sh erebonia
+git add .sops.yaml hosts/erebonia/secrets/flux.yaml
+git diff --cached -- .sops.yaml hosts/erebonia/secrets/flux.yaml
+```
+
+There are no plaintext fields to fill in. The script generates or reuses
+`clusters/erebonia/age.key` in Passage, verifies the admin can decrypt
+the result and prepares two files for review.
+
+- `.sops.yaml` registers the public `&flux_erebonia` recipient. The rule for
+  `hosts/erebonia/kubernetes/**/*.sops.yaml` encrypts `data` and `stringData`
+  to the admin and cluster, leaving metadata visible to Kustomize.
+- `hosts/erebonia/secrets/flux.yaml` holds `flux-age-key` encrypted to the
+  admin and host. This file enables bootstrap once tracked. For another
+  host, wire the file and restart unit as in [Erebonia](../hosts/erebonia/sops.nix).
+
+Publish both files together through review. Select the merged revision
+in the wrapper flake and run `nixos-rebuild switch` on Erebonia. Leave
+`/persist/var/lib/sops-nix/key.txt` unchanged. No manual key copy is needed.
+sops-nix writes `/run/secrets/flux-age-key` mode 0400. The bootstrap unit
+publishes it after the Operator namespace exists, retries failed delivery
+and checks every 15 minutes. A successful oneshot can appear inactive.
+
+```bash
+systemctl show flux-sops-age.service -p Result -p ExecMainStatus
+kubectl -n flux-system get secret sops-age -o json | jq -e '.data | keys == ["identity.agekey"]'
+```
+
+### Enroll a workload
+
+Create an encrypted Kubernetes Secret with the `.sops.yaml` suffix inside
+the workload package. Use `sops edit` or pipe a Secret from a trusted source
+to `sops encrypt --filename-override "$destination" --input-type yaml --output-type yaml /dev/stdin`
+so SOPS selects the workload rule. Save only ciphertext in the checkout.
+Include it in the native package, grant scoped Secret reconciliation and
+set the following on the owning Flux Kustomization in `flux-system`.
+
+```yaml
+spec:
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age
+```
+
+Keep decryption selection in trusted infrastructure. The publisher must
+never gain access to the bootstrap Secret. Existing Woodpecker credentials
+continue to use their current delivery path until a separate migration.
+
+### Recovery and verification
+
+Rerunning the helper checks the existing identity. If the Passage backup
+is missing, restore it before proceeding. With the admin identity, recover
+a missing entry from the **existing** encrypted bootstrap file after
+confirming the recipient matches the registry. Avoid terminal output of
+the private key. Restore the original identity when replacing a node.
+Changing the encrypted bootstrap key restarts the unit. Before rotating,
+plan recipient changes and re-encryption of every affected workload.
+Disabling the service leaves the Kubernetes Secret in place.
+
+Run `./scripts/run-checks.sh flux-sops-onboarding kubernetes-ownership flux-bootstrap-guards`
+and `nix build .#flux-sops` for disposable onboarding and VM decryption tests.

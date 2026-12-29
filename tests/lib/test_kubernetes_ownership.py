@@ -75,6 +75,11 @@ class Ownership(unittest.TestCase):
                 with self.subTest(field=field), self.assertRaisesRegex(AssertionError, field):
                     check(**{field: value})
 
+            package("infrastructure", [{"apiVersion": "v1", "kind": "Secret",
+                                        "metadata": {"name": "sops-age", "namespace": "flux-system"}}])
+            with self.assertRaisesRegex(AssertionError, "flux-sops-age.service"):
+                check_host(tree, "example", [bootstrap])
+
     def test_ownership(self):
         owners = {}
         source = {"kind": "GitRepository", "apiVersion": "source.toolkit.fluxcd.io/v1",

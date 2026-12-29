@@ -87,3 +87,13 @@ Commit public certificates and rebuild/redeploy as required, then verify actual
 fleet enrollment and guest startup. Keep the passage recovery material outside
 the target's failure domain. [Secrets](secrets.md), [router deployment](router-deployment.md)
 and [host identity](host-identity.md) cover related operator work.
+
+### Flux hosts
+
+For hosts with Flux Operator enabled, the wrapper also runs
+[cluster identity enrollment](secrets.md#flux-cluster-identities) after
+backing up the host keys. If enrollment changes the recipient registry or
+encrypted bootstrap file, it stops before partitioning. Review and publish
+those files alongside the other host changes, then rerun from a clean
+checkout of that revision. Use the standalone enrollment command on a
+running system. The installation wrapper erases the target disks.

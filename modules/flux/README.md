@@ -23,3 +23,9 @@ With Git enabled and a null infrastructure path, the module exposes
 Keep the bootstrap independent of host and shared manifest trees. The host's
 infrastructure root owns child reconciliations, grants and workload policy.
 See [cluster ownership](../../docs/design/cluster-ownership.md).
+
+For SOPS decryption set `services.flux.sops.ageKeyFile` to an absolute runtime
+path supplied by the host. The optional `flux-sops-age.service` loads the
+identity into `flux-system/sops-age` under `identity.agekey`. Reserve this
+Secret for bootstrap. Select it explicitly in the trusted child Kustomizations
+that need decryption. See [enrollment](../../docs/secrets.md#flux-cluster-identities).

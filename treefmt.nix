@@ -2,6 +2,7 @@
   projectRootFile = "flake.nix";
   settings.global.excludes = [
     "**/secrets/**"
+    "hosts/*/kubernetes/**/*.sops.yaml"
     "**/hardware-configuration.nix"
     "llm-notes/**"
     # Vendored upstream release, checksum-verified in flux-bootstrap-guards.
