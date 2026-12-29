@@ -34,6 +34,7 @@ done
 entry="clusters/$host/age.key"
 workloads="hosts/$host/kubernetes"
 anchor="flux_$host"
+stub="  - &$anchor REPLACE_WITH_PUBLIC_AGE_RECIPIENT"
 tmp=$(mktemp -d -p /dev/shm)
 trap 'rm -rf "$tmp"' EXIT
 [[ -d $workloads ]] || fail "check the host layout"
@@ -43,7 +44,7 @@ trap 'rm -rf "$tmp"' EXIT
 if ! passage show "$entry" >"$tmp/key" 2>/dev/null; then
   backup="${PASSAGE_DIR:-$HOME/.passage/store}/$entry.age"
   if [[ -e $backup || -L $backup ]] ||
-    grep -Fq "&$anchor " .sops.yaml ||
+    { grep -Fq "&$anchor " .sops.yaml && ! grep -Fqx "$stub" .sops.yaml; } ||
     [[ -n $(find "$workloads" -name '*.sops.yaml' -print -quit) ]]; then
     fail "restore access to passage:$entry before retrying"
   fi
@@ -62,7 +63,9 @@ server=$(awk -v key="&sv_$host" '$2 == key {print $3}' .sops.yaml)
 
 # Check a non-sensitive Secret against the proposed rules in tmpfs.
 cp .sops.yaml "$tmp/.sops.yaml"
-if grep -Fq "&$anchor " .sops.yaml; then
+if grep -Fqx "$stub" .sops.yaml; then
+  sed -i "s/^  - &$anchor REPLACE_WITH_PUBLIC_AGE_RECIPIENT$/  - \&$anchor $recipient/" "$tmp/.sops.yaml"
+elif grep -Fq "&$anchor " .sops.yaml; then
   grep -Fqx "  - &$anchor $recipient" .sops.yaml || fail "cluster recipient mismatch"
 else
   sed -i "/^keys:$/a\  - \&$anchor $recipient" "$tmp/.sops.yaml"
