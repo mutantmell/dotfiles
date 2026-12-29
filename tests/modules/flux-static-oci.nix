@@ -12,8 +12,8 @@
     tree = pkgs.runCommand "proof-tree" {nativeBuildInputs = [pkgs.kustomize pkgs.jq];} ''
       mkdir -p "$out/${infra}" "$out/hosts/erebonia/kubernetes/workloads/pilot"
       cd "$out/${infra}"
-      cp ${./flux-pilot}/pilot.yaml .
-      sed 's/kind: GitRepository/kind: OCIRepository/' ${./flux-pilot}/pilot-root.yaml >pilot-root.yaml
+      cp ${./flux-pilot}/{pilot,pilot-root}.yaml .
+      cp ${../../hosts/erebonia/kubernetes/infrastructure}/{platform,publisher-bindings}.yaml .
       kustomize create --autodetect
       kustomize build >/dev/null
       cd ../workloads/pilot
@@ -27,8 +27,6 @@
     '';
     bundle = import ../../lib/common/cluster/static-oci/bundle.nix {
       inherit pkgs tree;
-      # Simulate different image bytes for the same source revision.
-      revision = builtins.hashString "sha1" "fixture";
     };
   in {inherit image bundle;};
 in

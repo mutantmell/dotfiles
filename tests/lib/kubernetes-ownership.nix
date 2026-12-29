@@ -5,11 +5,7 @@
     (builtins.attrNames (builtins.readDir ../../hosts));
   checkHost = host: let
     tree = import ../../lib/common/cluster/flux-tree.nix {inherit lib host;};
-    # Use the host selection with a disposable clean commit, even in a dirty checkout.
-    fixture = import ./oci-fixture.nix {
-      inherit pkgs;
-      self.rev = builtins.hashString "sha1" "ownership-test";
-    };
+    fixture = import ./oci-fixture.nix {inherit pkgs;};
     k3s =
       (import (pkgs.path + "/nixos") {
         system = "x86_64-linux";
@@ -18,11 +14,7 @@
             (
               if host == "erebonia"
               then fixture.module
-              else
-                import (../../hosts + "/${host}/k3s/flux.nix") {
-                  inherit pkgs;
-                  self.rev = builtins.hashString "sha1" "ownership-test";
-                }
+              else import (../../hosts + "/${host}/k3s/flux.nix") {inherit pkgs;}
             )
           ];
           system.stateVersion = "26.05";

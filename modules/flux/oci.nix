@@ -34,8 +34,8 @@ in {
   config = lib.mkIf cfg.enable {
     assertions = [
       {
-        assertion = !config.services.flux.git.enable && operator.enable && lib.all (name: builtins.elem name operator.components) ["source-controller" "kustomize-controller"];
-        message = "Flux OCI requires the source and Kustomize controllers and exclusive ownership of the bootstrap source.";
+        assertion = operator.enable && lib.all (name: builtins.elem name operator.components) ["source-controller" "kustomize-controller"];
+        message = "Flux OCI requires the source and Kustomize controllers.";
       }
     ];
     services.k3s.manifests = {
@@ -47,7 +47,6 @@ in {
       '';
       flux-infrastructure.source = pkgs.writeText "flux-infrastructure.json" (builtins.toJSON (import ./kubernetes/infrastructure.nix {
         inherit (cfg) infrastructurePath;
-        sourceKind = "OCIRepository";
       }));
     };
   };

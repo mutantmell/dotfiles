@@ -1,4 +1,4 @@
-# Shared inputs for the Git preload and static OCI delivery fixtures.
+# Small versioned image and deployment for the generation rollback test.
 {
   pkgs,
   version,

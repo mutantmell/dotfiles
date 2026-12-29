@@ -3,7 +3,7 @@
 Erebonia runs the [NixOS-managed Flux Operator bootstrap](cluster-ownership.md).
 The [infrastructure root](../../modules/flux/oci.nix)
 enrolls the [privileged inventory](../../hosts/erebonia/kubernetes/infrastructure/)
-at the selected commit. The inventory defines child Kustomizations and their
+at the selected artifact digest. The inventory defines child Kustomizations and their
 permissions. Follow the [one-time transfer](#transfer-the-existing-erebonia-cluster)
 before the first switch from the earlier AddOn layout. Calvard has its own
 [bootstrap qualification](https://forgejo.internal/mutantmell-net/dotfiles/issues/256).
@@ -24,10 +24,9 @@ shared module can still affect an enrolled guest at its next poll.
 
 ## Selecting a commit
 
-The [Erebonia configuration](../../hosts/erebonia/k3s/flux.nix) takes the
-full dotfiles `self.rev` from the flake that builds the system. The build
-records that revision in a Flux OCI artifact containing the
-host and shared Kubernetes trees. It resolves CI image references from the
+The [Erebonia configuration](../../hosts/erebonia/k3s/flux.nix) builds a
+Flux OCI artifact from the host and shared Kubernetes trees. It resolves
+CI image references from the
 final Skopeo layouts before packaging. The [OCI module](../../modules/flux/oci.nix)
 publishes the resulting manifest digest in OCIRepository `flux-system/nixos`
 through the `flux-root` AddOn. The `flux-infrastructure` AddOn points Flux at
@@ -49,27 +48,24 @@ An invalid CI image blocks the generation build. After publication,
 unrelated chains can reconcile independently of a failed CI workload.
 Check the children individually. Root readiness only confirms publication.
 
-Build releases from a clean published commit reachable on the internal
-Forgejo remote. The enabled configuration rejects missing, dirty and malformed
-revisions. Pure evaluation cannot establish publication or continued access.
-Check both on the release builder. For example, before building Erebonia
-from the current reviewed checkout, run these checks.
+The artifact depends on the packaged files and resolved image references.
+Local builds work from dirty checkouts and path inputs without a Git
+revision. Include new files in the flake source before building. An
+unrelated commit alone does not change the manifest digest.
+
+For an operator release, record the reviewed dotfiles commit, the activated
+NixOS generation and the resulting OCI digest together in the deployment
+record. Verify the checkout and read the built source pin before activation.
+When using a wrapper flake, verify its selected dotfiles input and use the
+wrapper's host output. For a direct build from this repository, these commands print both identifiers.
 
 ```sh
 set -eu
 test -z "$(git status --porcelain)"
-rev=$(git rev-parse HEAD)
-test "$(nix flake metadata --json | jq -r .revision)" = "$rev"
-git fetch https://forgejo.internal/mutantmell-net/dotfiles.git refs/heads/main
-git merge-base --is-ancestor "$rev" FETCH_HEAD
-git cat-file -e "$rev:hosts/erebonia/kubernetes/infrastructure/kustomization.yaml"
-git cat-file -e "$rev:hosts/erebonia/kubernetes/workloads"
+git rev-parse HEAD
+root=$(nix build --no-link --print-out-paths .#nixosConfigurations.erebonia.config.services.k3s.manifests.flux-root.source)
+jq -er '.spec.ref.digest' "$root"
 ```
-
-For development, run the quick checks from a working tree. Commit changes
-on the topic branch before running full preflight. The Erebonia system
-and `host-eval-erebonia` require a clean Git checkout with a revision.
-A local commit suffices for evaluation. Publish it before deployment.
 
 Keep the review history reachable for audit. Retain the complete Nix closure
 of each rollback generation. The same Git revision can produce different
@@ -227,61 +223,19 @@ resources. Deleting a pruning Kustomization can delete its workloads.
    pruning is disabled. Check workload disposition and clean up unused
    permissions separately. Keep isolation until the last consumer is gone.
 
-## Disposable Git proof
-
-Run `nix build -L --no-link .#flux-generation` on x86_64 Linux with KVM.
-The [VM](../../tests/modules/flux-generation.nix) boots a GRUB disk and
-uses the [shared bootstrap archives](../../lib/common/cluster/flux-images.nix).
-It enrolls a restricted test workload from Git without any additional
-k3s AddOn. It serves A with the earlier paths, B with the host layout and a deliberately broken A-layout commit over anonymous HTTPS. Their manifests
-contain build-derived image digests, so the VM substitutes the fixture SHAs
-and a disposable public certificate at activation. The TLS private key
-stays in the VM. The [evaluation check](../../tests/lib/flux-bootstrap-guards.nix)
-separately exercises the production `self.rev` binding.
-
-The [driver](../../tests/modules/flux-generation.py) controls Git and a
-separate, read-only subset of the Distribution v2 API on loopback HTTP.
-Kubelet pulls the workload by digest. The [fixture renderer](../../tests/modules/flux-render.sh)
-requires a complete digest for that repository and rejects missing or
-unresolved inputs before emitting the Deployment. This guard covers only
-the disposable manifests. Production consumers need their own validation.
-
-The test covers startup without Git, an untrusted certificate, advancing
-main, suspension and drift repair, a missing commit, switch, reboot, GRUB
-rollback and reactivation. With Git online it distinguishes a healthy
-source from a failed rollout. A wrong pin requires selecting a retained
-commit. Late publication and a registry outage require only restoring the
-selected bytes. The driver checks fresh Flux status, pod image ID, live
-output and PVC history. It checks eviction of each fixture's manifest,
-config, unique layer and snapshot before reuse and requires fresh registry
-GETs. The fixture keeps registry bytes in the test closure. Recovery in
-service depends on the remote retaining and serving those exact bytes.
-This does not qualify production registry access, Forgejo permissions,
-host-local imports, CSI or off-host recovery.
-
-**Rolling back a generation restores the selected desired state only.**
-The persisted k3s database, CRD storage versions, application data, VM disks and
-guest OS generations have independent lifecycles. Check compatibility before
-reactivating an older generation. Suspend reconciliation during incompatible
-transitions and follow the [cluster recovery procedure](cluster-ownership.md#bootstrap-and-recovery).
-Keep a fresh consistent SQLite checkpoint, matching server token and identity
-material, off-host copies and an isolated restore rehearsal before risky changes.
-Back up persistent data separately. Follow supported sequential k3s upgrades and
-verify API, node, core pods, networking and KubeVirt health.
-
 ## Disposable local OCI proof
 
 Run `./scripts/run-checks.sh static-oci` for the build checks. Run
 `nix build -L --no-link .#flux-static-oci` on x86_64 Linux with KVM for the
-[isolated VM](../../tests/modules/flux-static-oci.nix). The VM uses the Erebonia registry module
+[isolated VM](../../tests/modules/flux-static-oci.nix). The equivalent `flux-generation` target runs the same VM.
+It uses the Erebonia registry module
 without a Git server and exercises a
 small Deployment with a persistent volume and a restricted publisher.
 
 [The builder](../../lib/common/cluster/static-oci/bundle.nix) packages an
-already resolved source tree with Flux CLI and ORAS. Its revision annotation
-records provenance. The digest of the final OCI manifest selects the exact
-bytes. The fixture uses the same synthetic revision for two different image
-builds and binds each configuration to its matching image digest.
+already resolved source tree with Flux CLI and ORAS. The fixture binds two
+different image builds to their matching configurations. It also exercises
+publisher access boundaries and the platform admission policies.
 
 [The image converter](../../lib/common/cluster/static-oci/image.nix) accepts
 one local dockerTools archive or executable stream and its expected source

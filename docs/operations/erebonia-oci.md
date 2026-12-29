@@ -15,7 +15,8 @@ and agree on the availability tradeoff before deploying.
    the recovery path.
 2. Check free space for both closures, Skopeo staging, compressed layers,
    unpacked snapshots and the replacement worker disk. Verify the new source
-   digest and all six image references against the built outputs. Review
+   digest and all six image references against the built outputs. Record
+   the reviewed commit and digest alongside the generation for audit. Review
    the rendered infrastructure, publisher grants and workload manifests.
    Check that the source contains only intended Kubernetes trees with
    encrypted workload Secrets. Keep private keys outside the store.

@@ -153,7 +153,7 @@ stringData: {other: test}
 
     def test_ownership(self):
         owners = {}
-        source = {"kind": "GitRepository", "apiVersion": "source.toolkit.fluxcd.io/v1",
+        source = {"kind": "OCIRepository", "apiVersion": "source.toolkit.fluxcd.io/v1",
                   "metadata": {"name": "nixos", "namespace": "flux-system"}}
         claim(owners, "bootstrap", source)
         claim(owners, "independent", source, "other")

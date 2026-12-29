@@ -4,11 +4,11 @@ Erebonia runs Flux Operator. [Live acceptance and historical tests](https://forg
 
 ## Ownership rule
 
-NixOS owns the minimum bootstrap needed to recover independently. Keep k3s, host storage and networking, core PKI, Forgejo and everything required to bring it back available when Git reconciliation and CI are down. Include the Flux Operator bootstrap, its pinned local inputs, the exact `self.rev` source, and reconciliation trust boundaries in that foundation. Prove the recovery path before moving any dependency across it.
+NixOS owns the minimum bootstrap needed to recover independently. Keep k3s, host storage and networking, core PKI, Forgejo and everything required to bring it back available when Git reconciliation and CI are down. Include the Flux Operator bootstrap, its pinned local inputs, the digest-pinned source, and reconciliation trust boundaries in that foundation. Prove the recovery path before moving any dependency across it.
 
 Flux owns the complete declared lifecycle of everything that can safely wait for reconciliation. This includes platform software, its configuration and custom resources, workloads and their policies. Put reviewed artifact pins, Helm values, installation, upgrades, dependencies and health checks together in Git. Use the same declarations for fresh installation and adoption. Plan retirement explicitly, with safeguards for persistent resources. Keep migration procedures out of steady-state permissions and manifests.
 
-For single-host Kubernetes clusters the operator selects both sets of inputs by activating a NixOS generation. The pin selects a revision. Verify its review, publication and artifact provenance separately. Keep each cluster independent.
+For single-host Kubernetes clusters the operator selects both sets of inputs by activating a NixOS generation. The pin selects an artifact digest. Verify its review, publication and artifact provenance separately. Keep each cluster independent.
 
 ## Three-layer repository layout
 
@@ -194,8 +194,7 @@ Treat the entire platform publisher as cluster administration. It can select arb
 
 NixOS owns the Operator bootstrap, root OCIRepository and infrastructure
 Kustomization outside their pruning inventory. Keep FluxInstance sync unset.
-The source manifest records the exact dotfiles `self.rev` and Flux selects
-its digest. Keep the host, Forgejo and the Flux control plane independently
+Flux selects the configuration by its OCI manifest digest. Keep the host, Forgejo and the Flux control plane independently
 recoverable. Verify cold reconciliation without Forgejo on Erebonia.
 
 The [generation delivery contract](fleet-delivery.md) pairs an immutable workload source with verified runtime artifacts. Test the transition and recovery as a unit. Flux health checks do not order host activation. Edith’s in-guest Comin will independently follow reviewed `main`. Reassess Git and CI promotion before expanding a cluster to multiple hosts.
@@ -242,7 +241,7 @@ The first build needs access to the pinned chart and image artifacts or a popula
 
 ### Testing the bootstrap in a VM
 
-Run `./scripts/run-checks.sh flux-bootstrap` on an x86_64 Linux builder with KVM. The [VM test](../../tests/modules/flux-bootstrap.nix) boots an empty k3s node with [Erebonia’s Flux module](../../hosts/erebonia/k3s/flux.nix). Importing `nixosModules.flux` leaves both `services.flux.operator` and `services.flux.git` disabled. The Operator can run without the Git source. The [configured module](../../lib/common/cluster/flux-bootstrap.nix) enables it with the selected pins. The module declares the chart through `services.k3s.autoDeployCharts` and the FluxInstance through `extraDeploy`. NixOS fetches the pinned Helm chart and supplies the local chart and manifests to k3s. Enabling the bootstrap requires an enabled k3s server. The module rejects agent nodes and configurations that also declare the community `flux2` chart.
+Run `./scripts/run-checks.sh flux-bootstrap` on an x86_64 Linux builder with KVM. The [VM test](../../tests/modules/flux-bootstrap.nix) boots an empty k3s node with [Erebonia’s bootstrap pins](../../hosts/erebonia/k3s/flux-bootstrap.nix). Importing `nixosModules.flux` leaves both `services.flux.operator` and `services.flux.oci` disabled. The Operator can run without registering an OCI source. The [configured module](../../lib/common/cluster/flux-bootstrap.nix) enables it with the selected pins. The module declares the chart through `services.k3s.autoDeployCharts` and the FluxInstance through `extraDeploy`. NixOS fetches the pinned Helm chart and supplies the local chart and manifests to k3s. Enabling the bootstrap requires an enabled k3s server. The module rejects agent nodes and configurations that also declare the community `flux2` chart.
 
 [Erebonia’s k3s configuration](../../hosts/erebonia/k3s/default.nix) and the VM each load the upstream air-gap bundle from the selected k3s package. The Flux module adds only the [Operator and four controller images](../../lib/common/cluster/flux-images.nix). Skopeo copies the pinned Linux amd64 content while preserving upstream digests. The archive builder adds the containerd import name and archives the layout for k3s. This exercises the native bootstrap offline. It does not test registry connectivity from a production node.
 

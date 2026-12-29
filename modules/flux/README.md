@@ -16,14 +16,11 @@ from explicit inputs so they can render with the module alone.
   `layout`, `certSecretName` and `infrastructurePath`. The host serves the
   layout and provides TLS credentials in the named `flux-system` Secret.
   Resolve artifact references before packaging the tree.
-- [Git source](kubernetes/git-source.nix) pairs the pinned GitRepository with
-  a Secret containing only the public CA.
 - [Infrastructure root](kubernetes/infrastructure.nix) delegates to one
   repository path. The root does not wait for dependent children or prune
   administrative resources.
 
-Choose only one source. With Git enabled and a null infrastructure path, the module exposes
-`services.flux.git.source` without registering either AddOn.
+Leave `services.flux.oci.enable` off to bootstrap the Operator alone.
 
 Keep the bootstrap independent of host and shared manifest trees. The host's
 infrastructure root owns child reconciliations, grants and workload policy.

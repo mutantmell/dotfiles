@@ -1,5 +1,7 @@
 # The NixOS driver provides machine and subtest.
 # ruff: noqa: F821
+import json
+import shlex
 import time
 from datetime import timedelta
 
@@ -118,8 +120,10 @@ YAML""")
         status, output = machine.execute("curl -fsS " + url)
         assert status == 60, (status, output)  # CURLE_PEER_FAILED_VERIFICATION
         machine.succeed(curl + url, authenticated + source)
-        machine.fail(trusted + url, trusted + source, curl + source, authenticated + url)
-        machine.fail(pilot + "exec deploy/proof -- wget --no-check-certificate -O- " + source)
+        for denied in (trusted + url, trusted + source, curl + source, authenticated + url):
+            machine.succeed(denied.replace("-fsS", "-sS") + " -o /dev/null -w '%{http_code}' | grep -Fx 400")
+        denied = machine.fail(pilot + "exec deploy/proof -- wget --no-check-certificate -O- " + source + " 2>&1")
+        assert "Connection refused" in denied or "400 Bad Request" in denied, denied
         machine.succeed(
             manifest(a) + f" -I | grep -Fi 'docker-content-digest: {a}'",
             manifest(a) + " -I | grep -Fi 'content-type: application/vnd.oci.image.manifest.v1+json'",
@@ -143,8 +147,84 @@ YAML""")
             "clusters/other/manifests/" + ca,
         ):
             assert_missing(path)
+    with subtest("Platform admission and separation from the workload publisher"):
+        publisher = k + "--as=system:serviceaccount:flux-system:publish-platform "
+        workload = k + "--as=system:serviceaccount:flux-system:nixos "
+        machine.succeed(workload + "auth can-i patch deployments -n flux-pilot")
+        assert "no" in machine.fail(workload + "auth can-i patch deployments -n default").split()
+        issuer = k + "--as=system:serviceaccount:flux-system:publish-issuers "
+        for client in (publisher, workload, issuer):
+            for action in (
+                "patch ocirepositories.source.toolkit.fluxcd.io/nixos -n flux-system",
+                "create kustomizations.kustomize.toolkit.fluxcd.io -n flux-system",
+                "patch kustomizations.kustomize.toolkit.fluxcd.io/infrastructure -n flux-system",
+                "impersonate serviceaccounts/kustomize-controller -n flux-system",
+                "impersonate serviceaccounts/install-platform -n flux-platform",
+                "create clusterrolebindings.rbac.authorization.k8s.io",
+                "get secrets/nixos-oci-tls -n flux-system",
+                "patch validatingadmissionpolicies/publish-platform",
+                "create pods -n flux-platform",
+                "create serviceaccounts/install-platform --subresource=token -n flux-platform",
+            ):
+                assert "no" in machine.fail(client + "auth can-i " + action).split()
+        for client in (workload, issuer):
+            for resource in ("helmreleases", "ocirepositories"):
+                for verb in ("create", "patch"):
+                    action = f"auth can-i {verb} {resource} -n flux-platform"
+                    assert "no" in machine.fail(client + action).split()
+
+        # Probe admission with the real publisher, without persisting a release.
+        def probe(**changes: object) -> str:
+            release = {
+                "apiVersion": "helm.toolkit.fluxcd.io/v2",
+                "kind": "HelmRelease",
+                "metadata": {"name": "example", "namespace": "flux-platform"},
+                "spec": {
+                    "interval": "5m",
+                    "serviceAccountName": "install-platform",
+                    "releaseName": "example",
+                    "targetNamespace": "example",
+                    "storageNamespace": "example",
+                    "chartRef": {"kind": "OCIRepository", "name": "example"},
+                    **changes,
+                },
+            }
+            return "echo " + shlex.quote(json.dumps(release)) + " | " + publisher + "create --dry-run=server -f - 2>&1"
+
+        machine.wait_until_succeeds(probe(), timeout=30)
+        # API servers pick up new admission bindings asynchronously.
+        remote = probe(kubeConfig={"secretRef": {"name": "other"}})
+        other = probe(serviceAccountName="other")
+        machine.wait_until_succeeds(f"if {other}; then exit 1; fi", timeout=30)
+        for invalid in (
+            remote,
+            other,
+            probe(chartRef={"kind": "OCIRepository", "name": "example", "namespace": "other"}),
+        ):
+            denial = machine.fail(invalid)
+            assert "Use the platform installer" in denial, denial
+        machine.succeed(probe())
+
+        # Use admin credentials and a restricted-profile Pod to isolate the admission decision.
+        pod = {
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {"name": "probe", "namespace": "flux-platform"},
+            "spec": {
+                "serviceAccountName": "install-platform",
+                "securityContext": {"runAsNonRoot": True, "seccompProfile": {"type": "RuntimeDefault"}},
+                "containers": [{
+                    "name": "probe",
+                    "image": "registry.k8s.io/pause:3.10",
+                    "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}},
+                }],
+            },
+        }
+        denial = machine.fail("echo " + shlex.quote(json.dumps(pod)) + " | " + k + "create --dry-run=server -f - 2>&1")
+        assert "isolate-platform" in denial, denial
+
     with subtest("Hold the child on A while only B is served"):
-        # Like the Git proof, preserve this field across the parent's SSA.
+        # Preserve this field across the parent's SSA.
         patch = flux + f"patch {root} --field-manager=flux-client-side-apply --type=merge -p "
         machine.succeed(
             patch + """'{"spec":{"suspend":true}}'""",

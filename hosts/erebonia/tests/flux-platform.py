@@ -12,7 +12,6 @@ import yaml
 tree, root_ca, intermediate, oci_root = map(pathlib.Path, sys.argv[1:5])
 nix_files = sorted(path.relative_to(tree) for path in tree.rglob("*.nix"))
 assert not nix_files, f"Move Nix code out of kubernetes/: {nix_files}"
-revision = sys.argv[5]
 path = tree / "hosts/erebonia/kubernetes/workloads"
 infra = tree / "hosts/erebonia/kubernetes/infrastructure"
 boundary = list(yaml.safe_load_all((infra / "platform.yaml").read_text()))
@@ -21,11 +20,11 @@ roots = list(yaml.safe_load_all((infra / "roots.yaml").read_text()))
 
 # Check the actual flux-root AddOn, including its host-selected source.
 source = json.loads(oci_root.read_text())
-layout = pathlib.Path(sys.argv[6])
+layout = pathlib.Path(sys.argv[5])
 descriptor, = json.loads((layout / "index.json").read_text())["manifests"]
 assert re.fullmatch("sha256:[a-f0-9]{64}", descriptor["digest"])
 manifest = json.loads((layout / "blobs/sha256" / descriptor["digest"][7:]).read_text())
-assert manifest["annotations"]["org.opencontainers.image.revision"] == revision
+assert "org.opencontainers.image.revision" not in manifest["annotations"]
 assert source["kind"] == "OCIRepository" and source["metadata"] == {"namespace": "flux-system", "name": "nixos"}
 assert source["spec"] == {
     "interval": "1m",
@@ -39,7 +38,7 @@ assert source["spec"] == {
 # declared slots. Check the source annotation, full paths and encrypted bytes.
 layer, = manifest["layers"]
 assert layer["mediaType"] == "application/vnd.cncf.flux.content.v1.tar+gzip"
-refs = {key: pathlib.Path(file).read_bytes().strip() for key, file in json.loads(sys.argv[7]).items()}
+refs = {key: pathlib.Path(file).read_bytes().strip() for key, file in json.loads(sys.argv[6]).items()}
 assert len(refs) == 6
 assert all(re.fullmatch(rb"localhost:5000/[a-z0-9./-]+@sha256:[0-9a-f]{64}", ref) for ref in refs.values())
 with tarfile.open(layout / "blobs/sha256" / layer["digest"][7:], "r:gz") as archive:

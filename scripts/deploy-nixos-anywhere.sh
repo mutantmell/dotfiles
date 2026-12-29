@@ -239,7 +239,7 @@ if ! passage show "hosts/$HOSTNAME/age.key" >/dev/null 2>&1; then
 fi
 
 # Only a Flux bootstrap host needs a cluster identity. Do this before any
-# disk operation. Flux selects a published, clean revision even on install.
+# disk operation. Commit identity changes before installing the cluster.
 FLUX_ENABLED=$(nix eval "$REPO_ROOT#nixosConfigurations.$HOSTNAME.config" \
   --apply 'c: c.services.flux.operator.enable or false')
 if [[ $FLUX_ENABLED == true ]]; then

@@ -1,8 +1,7 @@
 {pkgs}: let
   static = ../../lib/common/cluster/static-oci;
-  revision = builtins.hashString "sha1" "fixture";
   layout = import (static + "/bundle.nix") {
-    inherit pkgs revision;
+    inherit pkgs;
     tree = pkgs.writeTextDir "infra/kustomization.yaml" "resources: []";
   };
   locations = repositories: (import static {inherit pkgs repositories;}).locations;
@@ -79,7 +78,7 @@ in
       cd ${layout}
       digest=$(jq -r '.manifests[0].digest' index.json)
       manifest=blobs/sha256/''${digest#*:}
-      jq -e '.annotations["org.opencontainers.image.revision"] == "${revision}"' "$manifest"
+      jq -e '.annotations | has("org.opencontainers.image.revision") | not' "$manifest"
       repo=${tree}/v2/clusters/test.v1
       test "$(readlink "$repo/manifests/$digest")" = "${extraBlob}/$manifest"
       jq -r '.config.digest,.layers[].digest' "$manifest" | while read -r blob; do

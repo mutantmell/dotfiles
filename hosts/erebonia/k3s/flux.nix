@@ -1,11 +1,10 @@
 {
   pkgs,
   inputs,
-  self,
   ...
 }:
 import ./delivery.nix {
-  inherit pkgs self;
+  inherit pkgs;
   images = import ./woodpecker-images.nix {
     inherit pkgs;
     inherit (inputs) nixpkgs;

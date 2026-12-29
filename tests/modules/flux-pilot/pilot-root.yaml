@@ -46,7 +46,7 @@ spec:
   targetNamespace: flux-pilot
   serviceAccountName: nixos
   sourceRef:
-    kind: GitRepository
+    kind: OCIRepository
     name: nixos
   prune: true
   wait: true

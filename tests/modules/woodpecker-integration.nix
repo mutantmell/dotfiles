@@ -72,7 +72,6 @@
   '';
   bundle = import ../../lib/common/cluster/static-oci/bundle.nix {
     inherit pkgs tree;
-    revision = builtins.hashString "sha1" "fixture";
   };
 in
   pkgs.testers.runNixOSTest {

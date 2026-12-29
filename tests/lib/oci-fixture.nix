@@ -1,8 +1,5 @@
 # Use the host delivery module without building the multi-GB worker disk.
-{
-  pkgs,
-  self,
-}: let
+{pkgs}: let
   inherit (pkgs.mmell.lib.data.cluster) woodpecker localTags;
   archive = name: tag:
     pkgs.dockerTools.buildImage {
@@ -22,6 +19,6 @@
       };
     };
 in {
-  module = import ../../hosts/erebonia/k3s/delivery.nix {inherit pkgs images self;};
+  module = import ../../hosts/erebonia/k3s/delivery.nix {inherit pkgs images;};
   inherit (import ../../hosts/erebonia/k3s/woodpecker-oci.nix {inherit pkgs images;}) refs;
 }
