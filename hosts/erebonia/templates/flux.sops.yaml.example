@@ -1,0 +1,16 @@
+# Reference for the repository root .sops.yaml. The enrollment helper adds
+# these entries automatically. For manual registration, merge the two list
+# items into the existing sections and keep the existing &admin recipient.
+# Replace the placeholder with the PUBLIC recipient from age-keygen -y.
+# Never paste an AGE-SECRET-KEY here.
+keys:
+  - &admin KEEP_EXISTING_ADMIN_RECIPIENT
+  - &flux_erebonia REPLACE_WITH_PUBLIC_AGE1PQ1_RECIPIENT
+
+creation_rules:
+  - path_regex: ^hosts/erebonia/kubernetes/.*\.sops\.yaml$
+    encrypted_regex: ^(data|stringData)$
+    key_groups:
+      - age:
+          - *admin
+          - *flux_erebonia

@@ -146,7 +146,9 @@ and persistent mount, then installs the key directly as root at
 the command checks the same key. Omitting `--target` prepares only the
 Passage backup and public registry.
 
-The only repository change is `.sops.yaml`. The new `&flux_erebonia`
+The helper fills in the [Erebonia recipient and rule template](../hosts/erebonia/templates/flux.sops.yaml.example)
+in the root `.sops.yaml`. For manual registration, merge the two list items
+as shown in the template. Preserve the existing admin recipient. The new `&flux_erebonia`
 public recipient enables bootstrap. The rule for
 `hosts/erebonia/kubernetes/**/*.sops.yaml` encrypts `data` and `stringData`
 to the admin and cluster. Keep sensitive values out of metadata, which
@@ -170,8 +172,21 @@ kubectl -n flux-system get secret sops-age -o json | jq -e '.type == "Opaque" an
 
 ### Enroll a workload
 
-Create an encrypted Kubernetes Secret with the `.sops.yaml` suffix inside
-the workload package. Use `sops edit` or pipe a Secret from a trusted source
+After enrollment, choose a new destination in the workload package.
+Encrypt the [placeholder manifest](../hosts/erebonia/templates/workload-secret.sops.yaml.example)
+before entering any secret values. From the repository root, replace the
+example package and file name as needed.
+
+```bash
+dest=hosts/erebonia/kubernetes/workloads/woodpecker-agent/example.sops.yaml
+(set -o noclobber
+ sops encrypt --filename-override "$dest" --input-type yaml --output-type yaml \
+   hosts/erebonia/templates/workload-secret.sops.yaml.example > "$dest") &&
+  sops edit "$dest"
+```
+
+In the editor, set the name, namespace and `stringData` entries. Leave
+the tracked template unchanged. Alternatively, pipe a Secret from a trusted source
 to `sops encrypt --filename-override "$destination" --input-type yaml --output-type yaml /dev/stdin`
 so SOPS selects the workload rule. Save only ciphertext in the checkout.
 Include it in the native package. Grant the publisher access to the named
