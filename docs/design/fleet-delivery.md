@@ -291,11 +291,18 @@ digest from `index.json` when resolving workload references. Conversion
 changes the digest from the existing preload path. Keep the Git pilot and
 Erebonia on their existing pins until consumers migrate together.
 
-[The Nginx include](../../lib/common/cluster/static-oci/default.nix) takes
-a mapping from repository names to whole immutable OCI layout outputs.
-Each layout must contain one SHA-256 image manifest. The renderer checks
-sizes and digests before generating exact routes to its manifest, config and
-layers. Use a dedicated TLS virtual host restricted to trusted readers. Every
+[The Nginx configuration](../../lib/common/cluster/static-oci/default.nix)
+maps each declared repository to a whole immutable OCI layout output. Nix
+evaluation generates two NixOS locations per repository, one for manifests
+and one for blobs. Both accept only SHA-256 digest paths. A separate
+[build step](../../lib/common/cluster/static-oci/link.py) per repository
+verifies the size and digest of its single OCI image manifest, config and
+layers. Only `application/vnd.oci.image.manifest.v1+json` is accepted. Both
+ORAS and Skopeo produce that type here. The builder links only verified
+files into a dedicated static root. Nginx serves the links directly.
+Evaluation never reads a built layout.
+
+Use a dedicated TLS virtual host restricted to trusted readers. Every
 export is readable without authentication by clients that can reach it.
 The server supports digest pulls only. It has no tag discovery, uploads,
 deletion, independent data store or global containerd mirror. Bootstrap

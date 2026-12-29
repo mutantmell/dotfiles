@@ -34,7 +34,7 @@
       inherit pkgs;
       repositories = {
         proof = image;
-        "clusters/test" = bundle;
+        "clusters/test.v1" = bundle;
       };
     };
   in {inherit image bundle routes;};
@@ -110,28 +110,28 @@ in
             {apiVersion:"v1",kind:"Secret",metadata:{name:"test-ca",namespace:"flux-system"},stringData:{"ca.crt":$ca}},
             {apiVersion:"source.toolkit.fluxcd.io/v1",kind:"OCIRepository",
              metadata:{name:"nixos",namespace:"flux-system"},
-             spec:{interval:"30s",url:"oci://${registry}/clusters/test",ref:{digest:.manifests[0].digest},certSecretRef:{name:"test-ca"}}}
+             spec:{interval:"30s",url:"oci://${registry}/clusters/test.v1",ref:{digest:.manifests[0].digest},certSecretRef:{name:"test-ca"}}}
           ]}' ${bundle}/index.json >${source}.tmp
         mv ${source}.tmp ${source}
       '';
       services.nginx = {
         enable = true;
-        virtualHosts.proof = {
-          onlySSL = true;
-          listen = [
-            {
-              addr = "0.0.0.0";
-              port = 5000;
-              ssl = true;
-            }
-          ];
-          sslCertificate = "/run/test-oci/ca.crt";
-          sslCertificateKey = "/run/test-oci/server.key";
-          extraConfig = ''
-            access_log /var/log/nginx/registry.log;
-            include ${routes};
-          '';
-        };
+        virtualHosts.proof = pkgs.lib.mkMerge [
+          routes
+          {
+            onlySSL = true;
+            listen = [
+              {
+                addr = "0.0.0.0";
+                port = 5000;
+                ssl = true;
+              }
+            ];
+            sslCertificate = "/run/test-oci/ca.crt";
+            sslCertificateKey = "/run/test-oci/server.key";
+            extraConfig = "access_log /var/log/nginx/registry.log;";
+          }
+        ];
       };
     };
     testScript = builtins.readFile ./flux-static-oci.py;

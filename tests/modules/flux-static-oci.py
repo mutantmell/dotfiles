@@ -132,7 +132,11 @@ YAML""")
         )
         for method in ("PUT", "POST", "PATCH", "DELETE"):
             machine.succeed(f"curl -sS --cacert /run/test-oci/ca.crt -X {method} {url}proof/blobs/{layer} -o /dev/null -w '%{{http_code}}' | grep -Fx 405")
-        for path in ("proof/index.json", "proof/manifests/latest", "clusters/test/blobs/" + layer, "proof/blobs/" + a):
+        for path in (
+            "proof/index.json", "proof/manifests/latest", "proof/blobs/" + a,
+            "clusters/test.v1/blobs/" + layer, "proof/manifests/" + ca,
+            "clusters/testXv1/manifests/" + ca,
+        ):
             assert_missing(path)
     with subtest("Hold the child on A while only B is served"):
         # Like the Git proof, preserve this field across the parent's SSA.
@@ -150,7 +154,7 @@ YAML""")
         )
         machine.succeed(flux + f"""get {root} -o json | jq -e '.spec.suspend and (.status.lastAppliedRevision | endswith("{ca}"))'""")
         assert_missing("proof/manifests/" + a)
-        assert_missing("clusters/test/manifests/" + ca)
+        assert_missing("clusters/test.v1/manifests/" + ca)
         machine.succeed(pilot + "delete pods -l app=proof --wait=true")
         machine.wait_until_succeeds(pilot + "exec deploy/proof -- cat /version | grep -Fx a", timeout=90)
     with subtest("Cold replacement fails until reconciliation advances"):
@@ -167,7 +171,7 @@ YAML""")
         assert a != b and cb == selected
         config_b, layer_b, snapshot_b = image_digests(b)
         source_layer_b = machine.succeed(
-            request("clusters/test/manifests/" + cb)
+            request("clusters/test.v1/manifests/" + cb)
             + """ | jq -er '.layers | select(length == 1) | .[0]
               | select(.mediaType == "application/vnd.cncf.flux.content.v1.tar+gzip") | .digest'"""
         ).strip()
@@ -186,7 +190,7 @@ YAML""")
         machine.start()
         machine.wait_for_unit("nginx.service")
         assert check("b") == (b, cb)
-        for path in ("clusters/test/manifests/" + cb, "clusters/test/blobs/" + source_layer_b, "proof/blobs/" + layer_b):
-            machine.succeed(f"grep -E 'GET /v2/{path} HTTP/.* 200 ' /var/log/nginx/registry.log")
+        for path in ("clusters/test.v1/manifests/" + cb, "clusters/test.v1/blobs/" + source_layer_b, "proof/blobs/" + layer_b):
+            machine.succeed(f"grep -F 'GET /v2/{path} HTTP/' /var/log/nginx/registry.log | grep -F ' 200 '")
 finally:
     print(machine.execute("tail -50 /var/log/nginx/registry.log; " + flux + "get ocirepository,kustomization -o yaml; " + pilot + "get events; journalctl -u nginx | tail"))
