@@ -22,6 +22,14 @@ in {
       inherit formatting;
     }
     // (lib.optionalAttrs isX86_64Linux {
+      dev-machine-host-key =
+        pkgs.runCommand "dev-machine-host-key" {
+          nativeBuildInputs = [pkgs.openssh pkgs.jq];
+          HOST_KEY = ./packages/dev-machine/host-key.sh;
+        } ''
+          bash ${./tests/lib/dev-machine-host-key.sh}
+          touch "$out"
+        '';
       flux-sops-onboarding =
         pkgs.runCommand "flux-sops-onboarding" {
           nativeBuildInputs = [pkgs.age pkgs.sops pkgs.passage pkgs.jq pkgs.gitMinimal];
@@ -36,6 +44,15 @@ in {
         erebonia = nixosConfigurations.erebonia.config.services.k3s;
       };
       flux-bootstrap = (import ./tests/lib/cluster-dependencies.nix {inherit pkgs;}).bootstrapTest;
+      dev-machine-credentials =
+        pkgs.runCommand "dev-machine-credentials" {
+          nativeBuildInputs = [pkgs.gitMinimal pkgs.jq];
+          DEV_MACHINE_BODY = ./packages/dev-machine/dev-machine-body.sh;
+          INSTALLER = ./packages/dev-machine/install-credentials.sh;
+        } ''
+          bash ${./tests/lib/dev-machine-credentials.sh}
+          touch "$out"
+        '';
       woodpecker-integration = import ./tests/modules/woodpecker-integration.nix {inherit pkgs;};
       woodpecker-worker = import ./tests/lib/woodpecker-worker.nix {inherit pkgs;};
       woodpecker-admission = import ./tests/lib/woodpecker-admission.nix {
