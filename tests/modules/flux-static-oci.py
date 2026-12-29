@@ -97,7 +97,9 @@ spec:
 YAML""")
         a, ca = check("a")
     with subtest("Digest-only routes, TLS, ranges and isolation"):
-        machine.fail("curl -fsS " + url)
+        status, output = machine.execute("curl -fsS " + url)
+        assert status == 60, (status, output)  # CURLE_PEER_FAILED_VERIFICATION
+        machine.succeed(curl + url)
         machine.succeed(
             manifest(a) + f" -I | grep -Fi 'docker-content-digest: {a}'",
             manifest(a) + " -I | grep -Fi 'content-type: application/vnd.docker.distribution.manifest.v2+json'",
@@ -149,6 +151,11 @@ YAML""")
         b, selected = check("b")
         assert a != b and cb == selected
         config_b, layer_b = machine.succeed(manifest(b) + " | jq -r '.config.digest,.layers[0].digest'").split()
+        source_layer_b = machine.succeed(
+            request("clusters/test/manifests/" + cb)
+            + """ | jq -er '.layers | select(length == 1) | .[0]
+              | select(.mediaType == "application/vnd.cncf.flux.content.v1.tar+gzip") | .digest'"""
+        ).strip()
     with subtest("Cold rollback without Git or CI"):
         machine.succeed(f"nix-env -p {profile} --rollback", f"{profile}/bin/switch-to-configuration switch")
         assert check("a") == (a, ca)
@@ -156,14 +163,15 @@ YAML""")
         assert machine.succeed(pilot + "exec deploy/proof -- cat /data/history").splitlines() == ["a", "a", "b", "a"]
     with subtest("Boot retained B after image eviction and refetch the source"):
         evict(b, config_b, layer_b)
+        # Stop the writer before clearing the log so only post-boot GETs count.
         machine.succeed(f"nix-env -p {profile} --set $(readlink -f /run/current-system/specialisation/b)",
                         f"{profile}/bin/switch-to-configuration boot",
-                        ": >/var/log/nginx/registry.log", "sync")
+                        "systemctl stop nginx", ": >/var/log/nginx/registry.log", "sync")
         machine.crash()
         machine.start()
         machine.wait_for_unit("nginx.service")
         assert check("b") == (b, cb)
-        for path in ("clusters/test/manifests/" + cb, "proof/blobs/" + layer_b):
+        for path in ("clusters/test/manifests/" + cb, "clusters/test/blobs/" + source_layer_b, "proof/blobs/" + layer_b):
             machine.succeed(f"grep -E 'GET /v2/{path} HTTP/.* 200 ' /var/log/nginx/registry.log")
 finally:
     print(machine.execute("tail -50 /var/log/nginx/registry.log; " + flux + "get ocirepository,kustomization -o yaml; " + pilot + "get events; journalctl -u nginx | tail"))
