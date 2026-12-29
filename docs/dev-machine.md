@@ -233,11 +233,18 @@ dotfiles and running processes. Project metadata cannot request a grant.
 These checks control delivery. The bot's server permissions still determine
 which repos it can access.
 
-`up --no-push-cred` disables both credentials and clears the previous grant.
-`refresh` reapplies a successful grant after recreation, rechecking the
-allowlist for automatic grants. Recovery never injects tokens. A running
-container can retain its grant until cleared or stopped. A fresh container
-or reboot loses its tmpfs credentials. Run `up` again to restore them.
+Before DevPod runs setup or dotfiles again, the launcher withdraws the
+previous credentials from the running container. `up --no-push-cred`
+leaves both credentials disabled. `refresh` reapplies a successful grant
+after recreation, rechecking the allowlist for automatic grants. Recovery
+and rescue with revival discard the grant. Run `up` again to restore it.
+A stopped container loses its tmpfs credentials.
+
+A failed withdrawal can leave the previous credentials in the running
+container. The launcher keeps a local `credential-pending` record, blocks
+setup and prevents automatic regrant. Retry `up --no-push-cred` with the
+correct DevPod context. If the launcher still cannot confirm cleanup, use
+`rescue --no-revive` to preserve work, then retire and recreate the VM.
 Removing an allowlist entry cannot revoke copies already made by a workspace.
 Revoke the token at its issuer if necessary.
 
@@ -311,7 +318,7 @@ both credentials. Use a non-admin identity scoped to CI inspection.
 profile = "default"
 
 [dotfiles]
-url = "ssh://forgejo@forgejo.internal/mutantmell/agents.git"
+url = "https://forgejo.internal/mutantmell/agents.git"
 script = "install.sh"
 
 [plugins]
@@ -323,11 +330,20 @@ enable = [
 When `dotfiles.url` is present, the wrapper passes that repository to DevPod as dotfiles:
 
 ```bash
-devpod up ... --dotfiles ssh://forgejo@forgejo.internal/mutantmell/agents.git --dotfiles-script install.sh
+devpod up ... --dotfiles https://forgejo.internal/mutantmell/agents.git --dotfiles-script install.sh
 ```
 
 The agents repository is a catalog and installer, not a checked-in home directory. Each target repo chooses its own profile source, plugins, and marketplaces with `.net.mutantmell/agents.toml`; this repo currently enables the shared `mutantmell-dev` plugin, which provides the Nix flake, NixOS VM test, Forgejo fork-and-pull PR, and dev-machine skills. The manifest is intentionally under a private hidden namespace to avoid colliding with future generic agent standards.
 
+The launcher persists six settings as false in the **active DevPod context**
+before setup and SSH sessions. These disable SSH agent forwarding, automatic
+private key loading, GPG forwarding, Git SSH signing and injection of Git
+and Docker credentials. They also apply to other workspaces in that context.
+Use a separate DevPod context if other workspaces need forwarding. A failed
+settings write stops the operation.
+
+Use anonymous HTTPS for the shared agents profile. The launcher translates
+its previous Forgejo SSH URL in saved workspace state and older manifests.
 The agents dotfiles repository must be readable during `devpod up`. That happens
 before `dev-machine up` injects the Forgejo token into the devcontainer, so the
 agent credential cannot bootstrap access to the profile repository. Keep the

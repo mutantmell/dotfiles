@@ -1,10 +1,31 @@
 # shellcheck shell=bash
 
+# DevPod 0.6.15 opens its own ssh --agent-forwarding=true session for
+# dotfiles. The active context gates this session too, even under "if !".
+lock_devpod_context() {
+  devpod context set-options \
+    -o SSH_AGENT_FORWARDING=false -o SSH_ADD_PRIVATE_KEYS=false \
+    -o GPG_AGENT_FORWARDING=false -o GIT_SSH_SIGNATURE_FORWARDING=false \
+    -o SSH_INJECT_GIT_CREDENTIALS=false -o SSH_INJECT_DOCKER_CREDENTIALS=false >/dev/null || {
+      echo "Cannot disable credential forwarding in the active DevPod context" >&2
+      return 1
+    }
+}
+
+devpod_ssh() {
+  lock_devpod_context || return 1
+  devpod ssh "$@"
+}
+
 devpod_up() {
+  local name=$1 host=$2 mode=$3
+  shift 3
   local args=("$@")
-  devpod context set-options default \
-    -o SSH_INJECT_GIT_CREDENTIALS=false \
-    -o SSH_INJECT_DOCKER_CREDENTIALS=false >/dev/null
+  lock_devpod_context || return 1
+  withdraw_credentials "$name" "$host" || return 1
+  if [[ $mode == enroll ]]; then
+    configure_ssh_provider "$name" "$host" || return 1
+  fi
   if [[ $AGENTS_DOTFILES_ENABLE == "true" && -n $AGENTS_DOTFILES_URL ]]; then
     args+=(--dotfiles "$AGENTS_DOTFILES_URL")
     if [[ -n $AGENTS_DOTFILES_SCRIPT ]]; then
@@ -85,11 +106,19 @@ save_agents_dotfiles_state() {
   printf '%s\n' "$AGENTS_DOTFILES_SCRIPT" >"$statedir/agents_dotfiles_script"
 }
 
+# Old workspace state and manifests used the workstation SSH URL.
+normalize_agents_url() {
+  if [[ $AGENTS_DOTFILES_URL == ssh://forgejo@forgejo.internal/mutantmell/agents.git ]]; then
+    AGENTS_DOTFILES_URL=https://forgejo.internal/mutantmell/agents.git
+  fi
+}
+
 load_agents_dotfiles_state() {
   local statedir=$1
   [[ -f "$statedir/agents_dotfiles_enable" ]] && AGENTS_DOTFILES_ENABLE=$(cat "$statedir/agents_dotfiles_enable")
   [[ -f "$statedir/agents_dotfiles_url" ]] && AGENTS_DOTFILES_URL=$(cat "$statedir/agents_dotfiles_url")
   [[ -f "$statedir/agents_dotfiles_script" ]] && AGENTS_DOTFILES_SCRIPT=$(cat "$statedir/agents_dotfiles_script")
+  normalize_agents_url
 }
 
 # DNS-1123-safe machine name derived from a repo/path basename.
@@ -195,7 +224,7 @@ require_agents_dotfiles_access() {
   if [[ $AGENTS_DOTFILES_ENABLE != "true" || -z $AGENTS_DOTFILES_URL ]]; then
     return 0
   fi
-  if ! git ls-remote "$AGENTS_DOTFILES_URL" HEAD >/dev/null 2>&1; then
+  if ! GIT_TERMINAL_PROMPT=0 git -c credential.helper= ls-remote "$AGENTS_DOTFILES_URL" HEAD >/dev/null 2>&1; then
     echo "agents dotfiles repository is not readable from this workstation:" >&2
     echo "  $AGENTS_DOTFILES_URL" >&2
     echo "DevPod must be able to clone it during 'devpod up', before the" >&2
@@ -286,6 +315,42 @@ provision_credentials() {
     ssh_dev "$name" "$host" "podman-rootful exec -i --user agent $cid /bin/dev-machine-install-credentials install $(shell_quote "$name") $(shell_quote "$repo")"
 }
 
+# A failed operation must never leave a grant eligible for automatic refresh.
+# Pending state records that the live workspace may still hold credentials.
+suspend_grant() {
+  local dir=$1
+  if [[ -f $dir/credential-grant ]]; then
+    mv -f "$dir/credential-grant" "$dir/credential-pending" || return 1
+  fi
+}
+
+withdraw_credentials() {
+  local name=$1 host=$2 dir="$STATE/$1" running
+  if [[ -e $dir/repo ]]; then
+    echo "Legacy credential state found. Rescue your changes and retire $name before reuse." >&2
+    return 1
+  fi
+  # A stopped or replaced container has already lost its tmpfs. If any
+  # workspace is live, require the exact active-context match before clearing.
+  running=$(ssh_dev "$name" "$host" "podman-rootful ps --no-trunc -q --filter label=dev.containers.id") || return 1
+  if [[ -n $running ]]; then
+    if [[ ! $running =~ ^[a-f0-9]{64}$ ]] || ! provision_credentials "$name" "$host" ""; then
+      echo "Cannot verify credential withdrawal. Rescue your work and retire $name before reuse." >&2
+      return 1
+    fi
+  fi
+  rm -f "$dir/credential-pending"
+}
+
+deliver_grant() {
+  local name=$1 host=$2 repo=$3 explicit=$4 dir="$STATE/$1"
+  [[ -n $repo ]] || return 0
+  # Even an interrupted SSH response can leave installed credentials.
+  printf '%s\n%s\n' "$repo" "$explicit" >"$dir/credential-pending" || return 1
+  provision_credentials "$name" "$host" "$repo" || return 1
+  mv "$dir/credential-pending" "$dir/credential-grant"
+}
+
 # ── rescue: extract uncommitted work from a still-alive dev machine ────────
 # The in-container extraction script, delivered through devpod. It
 # finds the git workspace under /workspaces, packs a bundle of ALL refs (so
@@ -321,7 +386,7 @@ extract_script() {
 extract_via_devpod() {
   local name=$1 script
   script=$(extract_script)
-  devpod ssh "$name" --user agent --start-services=false --agent-forwarding=false \
+  devpod_ssh "$name" --user agent --start-services=false --agent-forwarding=false \
     --command "$script"
 }
 
@@ -489,7 +554,6 @@ cmd_up() {
       return 1
     fi
   fi
-  resolve_agents_manifest "$source" "$manifest_hint" || return 1
   if [[ -z $name ]]; then
     name=$(basename "$source")
     name="${name%.git}"
@@ -497,10 +561,11 @@ cmd_up() {
   name=$(sanitize "$name")
   local vm="dm-$name" provider="dm-$name" slot host statedir
   statedir="$STATE/$name"
-  save_agents_dotfiles_state "$statedir"
+  suspend_grant "$statedir" || return 1
+  resolve_agents_manifest "$source" "$manifest_hint" || return 1
+  normalize_agents_url
 
   local explicit=$repo
-  rm -f "$statedir/credential-grant" "$statedir/repo"
   repo=""
   if [[ $push_cred -eq 1 ]]; then
     repo=$(grant_repo "$source" "$explicit") || return 1
@@ -585,15 +650,10 @@ cmd_up() {
     return 1
   }
 
-  configure_ssh_provider "$name" "$host" || return 1
-
   echo "==> bringing the workspace up (devcontainer.json inside the VM)"
-  devpod_up "$source" --id "$name" --provider "$provider" --ide none
-
-  provision_credentials "$name" "$host" "$repo" || return 1
-  if [[ -n $repo ]]; then
-    printf '%s\n%s\n' "$repo" "$explicit" >"$statedir/credential-grant"
-  fi
+  devpod_up "$name" "$host" enroll "$source" --id "$name" --provider "$provider" --ide none || return 1
+  save_agents_dotfiles_state "$statedir"
+  deliver_grant "$name" "$host" "$repo" "$explicit" || return 1
 
   echo
   echo "dev machine '$name' is up. Connect with:  dev-machine ssh $name"
@@ -632,6 +692,7 @@ cmd_ssh() {
     echo "no such dev machine: $name" >&2
     return 1
   }
+  if [[ $recover -eq 1 ]]; then suspend_grant "$statedir" || return 1; fi
   dm_login || return 1
 
   local host
@@ -650,7 +711,7 @@ cmd_ssh() {
   if [[ $recover -eq 1 ]]; then
     echo "==> --recover: restarting the devcontainer agent (devpod up)"
     load_agents_dotfiles_state "$statedir"
-    devpod_up "$name" --provider "dm-$name" --ide none || {
+    devpod_up "$name" "$host" reuse "$name" --provider "dm-$name" --ide none || {
       echo "recover failed — the VM itself may be down/looping." >&2
       echo "check 'dev-machine list' and 'dev-machine console $name'." >&2
       return 1
@@ -666,7 +727,7 @@ cmd_ssh() {
   # error on logout (the forwarded-agent channel closing without a clean
   # exit-status). Trade-off: start-services=false also forgoes devpod
   # port-forwarding; run `devpod ssh <name>` directly if you need that.
-  devpod ssh "$name" --user agent --start-services=false --agent-forwarding=false
+  devpod_ssh "$name" --user agent --start-services=false --agent-forwarding=false
 }
 
 # Pull one explicitly named file or directory out of the devcontainer. The
@@ -758,7 +819,7 @@ cmd_pull() {
   trap 'rm -rf -- "$stage"; trap - RETURN' RETURN
 
   echo "==> pulling $remote_path from '$name'"
-  if ! devpod ssh "$name" --user agent --start-services=false --agent-forwarding=false \
+  if ! devpod_ssh "$name" --user agent --start-services=false --agent-forwarding=false \
     --command "$command" | base64 -d >"$archive"; then
     echo "pull failed; no destination was created" >&2
     return 1
@@ -820,6 +881,12 @@ cmd_refresh() {
     echo "no such dev machine: $name" >&2
     return 1
   }
+  local repo="" grant=()
+  if [[ -f $statedir/credential-grant ]]; then
+    mapfile -t grant <"$statedir/credential-grant" || return 1
+    suspend_grant "$statedir" || return 1
+    repo=$(grant_repo "https://forgejo.internal/${grant[0]}.git" "${grant[1]}") || return 1
+  fi
   dm_login || return 1
   host=$(host_for_machine "$name") || {
     echo "cannot resolve $name's slot; was it created by 'dev-machine up'?" >&2
@@ -831,16 +898,11 @@ cmd_refresh() {
   # devpod talks straight to the slot host via the provider pinned at `up`
   # (D.6 — no port-forward to re-establish).
   echo "==> recreating the devcontainer (devpod up --recreate; VM untouched)"
-  devpod_up "$name" --provider "dm-$name" --ide none --recreate || {
+  devpod_up "$name" "$host" reuse "$name" --provider "dm-$name" --ide none --recreate || {
     echo "refresh failed; inspect with 'dev-machine list' / 'dev-machine console $name'." >&2
     return 1
   }
-  local repo="" grant=()
-  if [[ -f $statedir/credential-grant ]]; then
-    mapfile -t grant <"$statedir/credential-grant"
-    repo=$(grant_repo "https://forgejo.internal/${grant[0]}.git" "${grant[1]}") || return 1
-  fi
-  provision_credentials "$name" "$host" "$repo" || return 1
+  deliver_grant "$name" "$host" "$repo" "${grant[1]:-}" || return 1
   echo
   echo "dev machine '$name' refreshed. Connect with:  dev-machine ssh $name"
 }
@@ -916,6 +978,7 @@ cmd_rescue() {
     echo "no such dev machine: $name" >&2
     return 1
   }
+  if [[ $revive -eq 1 ]]; then suspend_grant "$statedir" || return 1; fi
   load_agents_dotfiles_state "$statedir"
   dm_login || return 1
 
@@ -1018,7 +1081,7 @@ cmd_rescue() {
   # agent over the (re-established) tunnel. Stage 0 proved scratch wasn't
   # wiped, so the workspace persists across this — no work is lost.
   echo "==> recovering the devcontainer (devpod up)"
-  if ! devpod_up "$name" --provider "dm-$name" --ide none; then
+  if ! devpod_up "$name" "$host" reuse "$name" --provider "dm-$name" --ide none; then
     echo >&2
     echo "could not restore a working devcontainer." >&2
     if [[ $backed_up -eq 1 ]]; then

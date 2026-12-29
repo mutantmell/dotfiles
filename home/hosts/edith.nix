@@ -62,7 +62,7 @@
     # profile source into `.net.mutantmell/agents.toml`. The generic package and
     # module default stay empty so the agents repository is not hard-coded in the
     # launcher itself.
-    agentsDotfiles.url = "ssh://forgejo@forgejo.internal/mutantmell/agents.git";
+    agentsDotfiles.url = "https://forgejo.internal/mutantmell/agents.git";
   };
 
   # skopeo (dev-machine's image pushes) refuses to `copy` without a containers
