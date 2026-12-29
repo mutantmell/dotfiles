@@ -37,6 +37,7 @@ pkgs.testers.runNixOSTest {
         };
         services.flux = {
           sops.ageKeyFile = key;
+          sops.ageRecipientFile = "/run/flux-test.pub";
           git = {
             revision = builtins.hashString "sha1" "fixture";
             url = "https://10.42.0.1/proof.git";
@@ -50,6 +51,7 @@ pkgs.testers.runNixOSTest {
           cd ${remote}/repo
           ${pkgs.age}/bin/age-keygen -pq -o ${key} 2>/dev/null
           recipient=$(${pkgs.age}/bin/age-keygen -y ${key})
+          echo "$recipient" >/run/flux-test.pub
           case "$recipient" in age1pq1*) ;; *) exit 1 ;; esac
           ${pkgs.sops}/bin/sops encrypt --age "$recipient" --encrypted-regex '^(data|stringData)$' \
             --input-type yaml --output-type yaml /dev/stdin >workload/proof.sops.yaml <<'YAML'
@@ -91,10 +93,22 @@ pkgs.testers.runNixOSTest {
         flux + "wait --for=condition=Ready kustomization.kustomize.toolkit.fluxcd.io/proof --timeout=10s",
         timeout=timedelta(minutes=12),
     )
-    machine.succeed(flux + "delete secret sops-age", "systemctl restart flux-sops-age.service")
+    # A misplaced host identity must never replace the enrolled cluster key.
     machine.succeed(
+        "mv /run/flux-test.age /run/expected.age",
+        "${pkgs.age}/bin/age-keygen -pq -o /run/flux-test.age 2>/dev/null",
+    )
+    machine.fail("systemctl restart flux-sops-age.service")
+    check_key = (
         flux + "get secret sops-age -o jsonpath='{.data.identity\\.agekey}' "
-        "| base64 -d | cmp -s - /run/flux-test.age"
+        "| base64 -d | cmp -s - "
+    )
+    machine.succeed(check_key + "/run/expected.age")
+    machine.succeed(
+        "mv /run/expected.age /run/flux-test.age",
+        flux + "delete secret sops-age",
+        "systemctl restart flux-sops-age.service",
+        check_key + "/run/flux-test.age",
     )
     machine.succeed("k3s kubectl -n default get secret proof -o jsonpath='{.data.value}' | base64 -d | grep -qx proof")
   '';
