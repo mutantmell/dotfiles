@@ -15,12 +15,12 @@ for policy in json.loads(Path(source).read_text())["items"]:
     if name == "restrict-image-registry-in-builds":
         validation = policy["spec"]["rules"][0]["validate"]
         allowed = validation["foreach"][0]["deny"]["conditions"]["all"][0]["value"]
-        workspace, = [ref for ref in allowed if ref.startswith("127.0.0.1:5000/woodpecker-workspace-init@sha256:")]
-        clone, = [ref for ref in allowed if ref.startswith("127.0.0.1:5000/woodpecker-plugin-git@sha256:")]
+        workspace, = [ref for ref in allowed if ref.startswith("localhost:5000/woodpecker-workspace-init@sha256:")]
+        clone, = [ref for ref in allowed if ref.startswith("localhost:5000/woodpecker-plugin-git@sha256:")]
 
 # The manual probe must exercise the CA-enabled plugin and the actual CI toolchain.
 smoke = yaml.safe_load(Path(workflow).read_text())
-toolchain, = [ref for ref in allowed if ref.startswith("127.0.0.1:5000/dotfiles-ci-nix@sha256:")]
+toolchain, = [ref for ref in allowed if ref.startswith("localhost:5000/dotfiles-ci-nix@sha256:")]
 assert [step["image"] for step in smoke["clone"]] == [clone]
 assert [step["image"] for step in smoke["steps"]] == [toolchain]
 
@@ -65,10 +65,10 @@ assert admit([init], namespace="default")["initContainers"] == [init]
 admit([])
 admit([dict(init, name="unrelated")], reject="validate-registry")
 admit([dict(init, image="busybox:latest")], reject="validate-registry")
-admit([dict(pinned, image="127.0.0.1:5000/woodpecker-workspace-init:1")], reject="validate-registry")
+admit([dict(pinned, image="localhost:5000/woodpecker-workspace-init:1")], reject="validate-registry")
 admit([dict(init, imagePullPolicy="IfNotPresent")], reject="validate-registry")
 admit([init], image=init["image"], reject="validate-registry")
-admit([], image=clone.replace("127.0.0.1:5000/", "localhost/"), reject="validate-registry")
+admit([], image=clone.replace("localhost:5000/", "localhost/"), reject="validate-registry")
 admit([], runtimeClassName="runc-kvm", reject="require-runsc")
 admit([], serviceAccountName="default", reject="require-build-identity")
 admit([], automountServiceAccountToken=True, reject="require-build-identity")

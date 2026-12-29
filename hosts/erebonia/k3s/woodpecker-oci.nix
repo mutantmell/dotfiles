@@ -5,6 +5,7 @@
 }: let
   inherit (pkgs) lib;
   inherit (pkgs.mmell.lib.data.cluster) woodpecker localTags;
+  endpoints = import ./registry-endpoints.nix;
   tags =
     {
       workspaceInit = "localhost/woodpecker-workspace-init:${localTags.workspaceInit}";
@@ -32,7 +33,7 @@ in {
       pkgs.runCommand "${name}-oci-reference" {} ''
         ${pkgs.jq}/bin/jq -er '
           .manifests | select(length == 1) | .[0].digest |
-          select(test("^sha256:[0-9a-f]{64}$")) | "127.0.0.1:5000/${repository name}@" + .
+          select(test("^sha256:[0-9a-f]{64}$")) | "${endpoints.images}/${repository name}@" + .
         ' ${layout}/index.json > "$out"
       '')
     layouts;

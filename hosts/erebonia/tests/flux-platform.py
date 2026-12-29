@@ -41,7 +41,7 @@ layer, = manifest["layers"]
 assert layer["mediaType"] == "application/vnd.cncf.flux.content.v1.tar+gzip"
 refs = {key: pathlib.Path(file).read_bytes().strip() for key, file in json.loads(sys.argv[7]).items()}
 assert len(refs) == 6
-assert all(re.fullmatch(rb"127[.]0[.]0[.]1:5000/[a-z0-9./-]+@sha256:[0-9a-f]{64}", ref) for ref in refs.values())
+assert all(re.fullmatch(rb"localhost:5000/[a-z0-9./-]+@sha256:[0-9a-f]{64}", ref) for ref in refs.values())
 with tarfile.open(layout / "blobs/sha256" / layer["digest"][7:], "r:gz") as archive:
     members = [member for member in archive if not member.isdir()]
     expected = {str(p.relative_to(tree)) for root in ("hosts", "kubernetes") for p in (tree / root).rglob("*") if p.is_file()}

@@ -54,8 +54,8 @@ deny() {
 }
 images=$(k3s kubectl get clusterpolicy.kyverno.io restrict-image-registry-in-builds -o json |
   jq -ec '.spec.rules[] | select(.name=="validate-registry").validate.foreach[0].deny.conditions.all[0].value')
-clone=$(jq -er '.[] | select(startswith("127.0.0.1:5000/woodpecker-plugin-git@sha256:"))' <<<"$images")
-init=$(jq -er '.[] | select(startswith("127.0.0.1:5000/woodpecker-workspace-init@sha256:"))' <<<"$images")
+clone=$(jq -er '.[] | select(startswith("localhost:5000/woodpecker-plugin-git@sha256:"))' <<<"$images")
+init=$(jq -er '.[] | select(startswith("localhost:5000/woodpecker-workspace-init@sha256:"))' <<<"$images")
 pod=$(jq -cn --arg clone "$clone" '
   {allowPrivilegeEscalation:false,capabilities:{drop:["ALL"]}} as $security |
   {apiVersion:"v1",kind:"Pod",metadata:{name:"ci-admission-probe"},spec:{

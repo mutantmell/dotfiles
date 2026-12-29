@@ -10,7 +10,7 @@ workspace:
 
 clone:
   - name: git
-    image: 127.0.0.1:5000/woodpecker-plugin-git@sha256:bce2e7e4c383f753b5c826674ed7eeb1ce818a3329a35c1e39de8b3cfa66ecf2
+    image: localhost:5000/woodpecker-plugin-git@sha256:bce2e7e4c383f753b5c826674ed7eeb1ce818a3329a35c1e39de8b3cfa66ecf2
     settings:
       depth: 0
       home: /tmp
@@ -38,7 +38,7 @@ clone:
 
 steps:
   - name: verify-workspace
-    image: 127.0.0.1:5000/dotfiles-ci-nix@sha256:112dd63ff13eded354bf279c4f1d61535b197a68d6b927bbe2de3d9f7d5bc62b
+    image: localhost:5000/dotfiles-ci-nix@sha256:112dd63ff13eded354bf279c4f1d61535b197a68d6b927bbe2de3d9f7d5bc62b
     backend_options: *restricted
     commands:
       - |

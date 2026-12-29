@@ -1,5 +1,5 @@
 {pkgs}: let
-  registry = "127.0.0.1:5000";
+  registry = "localhost:5000";
   infra = "./hosts/erebonia/kubernetes/infrastructure";
   inherit (import ../../hosts/erebonia/k3s/flux-bootstrap.nix {inherit pkgs;}) bootstrapModule archives;
   release = version: let
@@ -19,7 +19,9 @@
       cd ../workloads/pilot
       ${fixture.writeTemplate}
       digest=$(jq -er '.manifests | select(length == 1) | .[0].digest' ${image}/index.json)
-      IMAGE="${fixture.name}@$digest" bash ${./flux-render.sh} template >deployment.yaml
+      # The shared Docker archive has a temporary tag. The workload uses
+      # the same registry name as the host's Woodpecker consumers.
+      substitute template deployment.yaml --replace-fail '@IMAGE@' "${registry}/proof@$digest"
       unlink template
       grep -F "${registry}/proof@$digest" deployment.yaml
     '';

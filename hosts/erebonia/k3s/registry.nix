@@ -7,9 +7,10 @@
 }: {config, ...}: let
   inherit (pkgs) lib;
   dir = "/run/static-oci";
-  registry = "127.0.0.1:5000";
+  endpoints = import ./registry-endpoints.nix;
+  registry = endpoints.images;
   certSecretName = "nixos-oci-tls";
-  vhost = addr: port: client: exports:
+  vhost = addresses: port: client: exports:
     lib.mkMerge [
       (import ../../../lib/common/cluster/static-oci {
         inherit pkgs;
@@ -17,12 +18,12 @@
       })
       {
         onlySSL = true;
-        listen = [
-          {
+        listen =
+          map (addr: {
             inherit addr port;
             ssl = true;
-          }
-        ];
+          })
+          addresses;
         sslCertificate = "${dir}/server.crt";
         sslCertificateKey = "${dir}/server.key";
         extraConfig = ''
@@ -39,15 +40,15 @@ in {
   services.flux.oci = {
     enable = true;
     inherit certSecretName;
-    url = "oci://10.42.0.1:5001/clusters/erebonia";
+    url = endpoints.source;
     layout = bundle;
     infrastructurePath = "./hosts/erebonia/kubernetes/infrastructure";
   };
   services.nginx = {
     enable = true;
     virtualHosts = {
-      flux-source = vhost "0.0.0.0" 5001 "client" {"clusters/erebonia" = bundle;};
-      local-images = vhost "127.0.0.1" 5000 "runtime" repositories;
+      flux-source = vhost ["0.0.0.0"] endpoints.sourcePort "client" {"clusters/erebonia" = bundle;};
+      local-images = vhost (["127.0.0.1"] ++ lib.optional config.networking.enableIPv6 "[::1]") endpoints.imagePort "runtime" repositories;
     };
   };
   environment.etc."rancher/k3s/registries.yaml".text = builtins.toJSON {
@@ -77,7 +78,7 @@ in {
         cd "$tmp"
         for name in server client runtime; do
           ext=extendedKeyUsage=clientAuth
-          if test "$name" = server; then ext=subjectAltName=IP:10.42.0.1,IP:127.0.0.1; fi
+          if test "$name" = server; then ext=subjectAltName=IP:${endpoints.gateway},DNS:localhost; fi
           openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
             -keyout "$name.key" -out "$name.crt" -subj "/CN=$name" -addext "$ext"
         done
