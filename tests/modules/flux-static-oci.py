@@ -118,9 +118,11 @@ YAML""")
         for path in ("proof/index.json", "proof/manifests/latest", "clusters/test/blobs/" + layer, "proof/blobs/" + a):
             assert_missing(path)
     with subtest("Hold the child on A while only B is served"):
+        # Like the Git proof, preserve this field across the parent's SSA.
+        patch = flux + f"patch {root} --field-manager=flux-client-side-apply --type=merge -p "
         machine.succeed(
-            flux + "patch " + root + """ --type=merge -p '{"spec":{"suspend":true}}'""",
-            f"nix-env -p {profile} --set /run/current-system/specialisation/b",
+            patch + """'{"spec":{"suspend":true}}'""",
+            f"nix-env -p {profile} --set $(readlink -f /run/current-system/specialisation/b)",
             f"{profile}/bin/switch-to-configuration switch",
         )
         cb = digest("bundle")
@@ -129,6 +131,7 @@ YAML""")
             flux + "get kustomization.kustomize.toolkit.fluxcd.io/infrastructure -o json "
             + f"""| jq -e '.status.lastAppliedRevision | endswith("{cb}")'""", timeout=limit,
         )
+        machine.succeed(flux + f"""get {root} -o json | jq -e '.spec.suspend and (.status.lastAppliedRevision | endswith("{ca}"))'""")
         assert_missing("proof/manifests/" + a)
         assert_missing("clusters/test/manifests/" + ca)
         machine.succeed(pilot + "delete pods -l app=proof --wait=true")
@@ -142,7 +145,7 @@ YAML""")
         machine.wait_until_succeeds(
             pilot + "get pods -l app=proof -o jsonpath='{.items[0].status.containerStatuses[0].state.waiting.reason}' | grep -E 'ErrImagePull|ImagePullBackOff'", timeout=90,
         )
-        machine.succeed(flux + "patch " + root + """ --type=merge -p '{"spec":{"suspend":false}}'""")
+        machine.succeed(patch + """'{"spec":{"suspend":false}}'""")
         b, selected = check("b")
         assert a != b and cb == selected
         config_b, layer_b = machine.succeed(manifest(b) + " | jq -r '.config.digest,.layers[0].digest'").split()
@@ -153,7 +156,7 @@ YAML""")
         assert machine.succeed(pilot + "exec deploy/proof -- cat /data/history").splitlines() == ["a", "a", "b", "a"]
     with subtest("Boot retained B after image eviction and refetch the source"):
         evict(b, config_b, layer_b)
-        machine.succeed(f"nix-env -p {profile} --set /run/current-system/specialisation/b",
+        machine.succeed(f"nix-env -p {profile} --set $(readlink -f /run/current-system/specialisation/b)",
                         f"{profile}/bin/switch-to-configuration boot",
                         ": >/var/log/nginx/registry.log", "sync")
         machine.crash()
