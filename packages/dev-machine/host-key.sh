@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Slots are reused. Trust a host key read through the authenticated KubeVirt
 # console, and bind that pin to the current instance, not just its DNS name.
 ensure_host_pin() {
@@ -11,9 +12,9 @@ ensure_host_pin() {
     jq -er --arg host "$host" '
       select((.metadata.labels["dev-machine-slot"] + ".internal") == $host)
       | .metadata.uid | select(type == "string" and length > 0)') || {
-    echo "cannot confirm VMI for $name at $host" >&2
-    return 1
-  }
+      echo "cannot confirm VMI for $name at $host" >&2
+      return 1
+    }
   if [[ ! -s $pins && $action != enroll ]]; then
     echo "run dev-machine up for $name to configure verified SSH first" >&2
     return 1
@@ -54,4 +55,25 @@ ssh_dev() {
   shift 2
   dev_ssh_options "$name"
   ssh "${SSH_DEV_OPTIONS[@]}" -o ConnectTimeout=5 "dev@$host" "$@"
+}
+
+# The stock provider prepends StrictHostKeyChecking=no before EXTRA_FLAGS.
+# Use DevPod's command provider so both paths execute the same OpenSSH policy.
+configure_ssh_provider() {
+  local name=$1 host=$2 provider="dm-$1" file="$STATE/$1/provider.yaml"
+  dev_ssh_options "$name"
+  # DevPod passes the guest command in COMMAND. Keep it one SSH argument.
+  # shellcheck disable=SC2016
+  jq -n --args '{
+    name: "verified-ssh",
+    version: "1.0.0",
+    agent: {
+      path: "/home/dev/.devpod/bin/agent",
+      injectGitCredentials: "false", injectDockerCredentials: "false",
+      docker: {path: "/run/current-system/sw/bin/podman-rootful", install: false}
+    },
+    exec: {command: ("exec ssh " + ($ARGS.positional | @sh) + " \"$COMMAND\"")}
+  }' -- "${SSH_DEV_OPTIONS[@]}" "dev@$host" >"$file" || return 1
+  devpod provider delete "$provider" 2>/dev/null || true
+  devpod provider add "$file" --name "$provider" --use
 }

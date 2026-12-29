@@ -585,19 +585,7 @@ cmd_up() {
     return 1
   }
 
-  # Use external OpenSSH to enforce the same VM pin.
-  # The SSH provider still uses DevPod's Docker driver,
-  # but points it at the VM's absolute `podman-rootful` wrapper, which
-  # talks to /run/podman/podman.sock. Invoking plain `podman` as dev would
-  # create a rootless workspace, which is not the validation target for Nix
-  # uid-range builds.
-  devpod provider delete "$provider" 2>/dev/null || true
-  dev_ssh_options "$name"
-  devpod provider add ssh --name "$provider" --use \
-    -o HOST="dev@$host" \
-    -o DOCKER_PATH=/run/current-system/sw/bin/podman-rootful \
-    -o USE_BUILTIN_SSH=false \
-    -o EXTRA_FLAGS="${SSH_DEV_OPTIONS[*]}"
+  configure_ssh_provider "$name" "$host" || return 1
 
   echo "==> bringing the workspace up (devcontainer.json inside the VM)"
   devpod_up "$source" --id "$name" --provider "$provider" --ide none

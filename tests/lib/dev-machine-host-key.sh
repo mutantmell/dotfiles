@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# shellcheck source=/dev/null
 source "$HOST_KEY"
 
-STATE=$PWD
-NAMESPACE=dev-machines
+export STATE=$PWD
+export NAMESPACE=dev-machines
 mkdir example
-instance=instance-1
+instance="instance-1"
 kubectl() {
   jq -n --arg uid "$instance" '{metadata: {uid: $uid, labels: {"dev-machine-slot": "dev-3"}}}'
 }
@@ -18,7 +19,7 @@ reject() {
 
 ssh-keygen -q -t ed25519 -N "" -f test-key
 reject dev-3.internal enroll
-DEV_MACHINE_HOST_KEY="ssh-ed25519 malformed"
+export DEV_MACHINE_HOST_KEY="ssh-ed25519 malformed"
 reject dev-3.internal enroll
 DEV_MACHINE_HOST_KEY=$(cat test-key.pub)
 reject dev-3.internal
@@ -33,9 +34,24 @@ ssh() {
   [[ " $* " == *" -o ForwardAgent=no "* ]]
 }
 ssh_dev example dev-3.internal true
-instance=instance-2
+instance="instance-2"
 reject dev-3.internal
 ssh-keygen -q -t ed25519 -N "" -f new-key
+export DEV_MACHINE_HOST_KEY
 DEV_MACHINE_HOST_KEY=$(cat new-key.pub)
 ensure_host_pin example dev-3.internal
 grep -Fq "$(cut -d' ' -f2 new-key.pub)" example/known_hosts
+
+# Parse the real provider with the pinned CLI, then inspect the effective
+# OpenSSH policy without making a network connection.
+export HOME=$PWD/home DEVPOD_HOME=$PWD/devpod
+mkdir -p "$HOME"
+configure_ssh_provider example dev-3.internal
+command_line=$(devpod provider list --output json | jq -er '
+  .["dm-example"].config |
+  select(.agent.injectGitCredentials == "false" and .agent.injectDockerCredentials == "false") |
+  .exec.command[0]')
+policy=$(COMMAND=true bash -c "${command_line/exec ssh /exec ssh -G }" 2>/dev/null)
+grep -qx 'stricthostkeychecking true' <<<"$policy"
+grep -Fxq "userknownhostsfile $PWD/example/known_hosts" <<<"$policy"
+grep -qx 'forwardagent no' <<<"$policy"

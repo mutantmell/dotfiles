@@ -44,7 +44,10 @@ into the launcher prompt. Disconnect the console with Ctrl+]. For unattended
 use, supply that same verified public line in `DEV_MACHINE_HOST_KEY` for
 the invocation. Never use an unauthenticated network scan as the source.
 
-The launcher pins the key in the machine’s local state directory and checks
+The launcher configures a local DevPod command provider so workspace setup
+and credential delivery use the same strict OpenSSH options. The stock SSH
+provider sets `StrictHostKeyChecking=no` before its extra flags, and OpenSSH
+uses the first value. The launcher pins the key in local state and checks
 the VMI UID and slot before reuse. A replacement VMI needs a new pin, even
 when it inherits the same hostname. Run `dev-machine up` once for existing
 machines to update their DevPod SSH provider. If the host key changes

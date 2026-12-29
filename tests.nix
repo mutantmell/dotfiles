@@ -24,7 +24,7 @@ in {
     // (lib.optionalAttrs isX86_64Linux {
       dev-machine-host-key =
         pkgs.runCommand "dev-machine-host-key" {
-          nativeBuildInputs = [pkgs.openssh pkgs.jq];
+          nativeBuildInputs = [pkgs.openssh pkgs.jq pkgs.devpod];
           HOST_KEY = ./packages/dev-machine/host-key.sh;
         } ''
           bash ${./tests/lib/dev-machine-host-key.sh}
