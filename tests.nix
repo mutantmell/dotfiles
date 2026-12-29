@@ -38,6 +38,7 @@ in {
           bash ${./tests/lib/flux-sops-onboarding.sh}
           touch "$out"
         '';
+      static-oci = import ./tests/lib/static-oci.nix {inherit pkgs;};
       kubernetes-ownership = import ./tests/lib/kubernetes-ownership.nix {inherit pkgs;};
       flux-bootstrap-guards = import ./tests/lib/flux-bootstrap-guards.nix {
         inherit pkgs;

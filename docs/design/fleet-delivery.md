@@ -269,6 +269,40 @@ material, off-host copies and an isolated restore rehearsal before risky changes
 Back up persistent data separately. Follow supported sequential k3s upgrades and
 verify API, node, core pods, networking and KubeVirt health.
 
+## Disposable local OCI proof
+
+Run `./scripts/run-checks.sh static-oci` for the build checks. Run
+`nix build -L --no-link .#flux-static-oci` on x86_64 Linux with KVM for the
+[isolated VM](../../tests/modules/flux-static-oci.nix). Erebonia retains its
+Git source and verified CI preloads. The VM uses no Git server and exercises a
+small Deployment with a persistent volume and a restricted publisher.
+
+[The builder](../../lib/common/cluster/static-oci/bundle.nix) packages an
+already resolved source tree with Flux CLI and ORAS. Its revision annotation
+records provenance. The digest of the final OCI manifest selects the exact
+bytes. The fixture uses the same synthetic revision for two different image
+builds and binds each configuration to its matching image digest.
+
+[The Nginx include](../../lib/common/cluster/static-oci/default.nix) takes
+a mapping from repository names to whole immutable OCI layout outputs.
+Each layout must contain one SHA-256 image manifest. The renderer checks
+sizes and digests before generating exact routes to its manifest, config and
+layers. Use a dedicated TLS virtual host restricted to trusted readers. Every
+export is readable without authentication by clients that can reach it.
+The server supports digest pulls only. It has no tag discovery, uploads,
+deletion, independent data store or global containerd mirror. Bootstrap
+images are preloaded separately.
+
+[The driver](../../tests/modules/flux-static-oci.py) pauses the child while
+the trusted root advances. It checks a warm restart, removes the old image
+and layers, and expects the old digest to fail until the child reconciles.
+A retained closure supports rollback but does not keep old digests online.
+The driver checks the child revision and running image separately from
+source readiness, then tests rollback and reboot into the retained generation.
+This exercise does not qualify the Woodpecker or KubeVirt workloads for
+migration. See [#429](https://forgejo.internal/mutantmell-net/dotfiles/issues/429)
+for the remaining gates.
+
 ## When to reconsider shared delivery
 
 Erebonia runs a single-host cluster. Calvard’s planned cluster will be

@@ -1,0 +1,166 @@
+# The NixOS driver provides machine and subtest.
+# ruff: noqa: F821
+import time
+from datetime import timedelta
+
+k = "k3s kubectl "
+flux = k + "-n flux-system "
+pilot = k + "-n flux-pilot "
+root = "kustomization.kustomize.toolkit.fluxcd.io/nixos"
+profile = "/nix/var/nix/profiles/system"
+registry = "10.42.0.1:5000"
+url = "https://" + registry + "/v2/"
+curl = "curl -fsS --cacert /run/test-oci/ca.crt "
+limit = timedelta(minutes=6)
+
+
+def digest(index: str) -> str:
+    return machine.succeed("jq -r '.manifests[0].digest' /etc/proof/" + index + ".json").strip()
+
+
+def check(version: str) -> tuple[str, str]:
+    start = time.monotonic()
+    image = digest("index")
+    bundle = digest("bundle")
+    ref = registry + "/proof@" + image
+    for obj, field in [
+        ("ocirepository/nixos", "artifact.revision"),
+        ("kustomization.kustomize.toolkit.fluxcd.io/infrastructure", "lastAppliedRevision"),
+        (root, "lastAppliedRevision"),
+    ]:
+        machine.wait_until_succeeds(
+            flux + f"get {obj} -o json | jq -e '"
+            f'(.status.{field} // "" | endswith("{bundle}")) and '
+            'any(.status.conditions[]; .type == "Ready" and .status == "True")\'',
+            timeout=limit,
+        )
+    machine.wait_until_succeeds(
+        pilot + "get pods -l app=proof -o json | jq -e '"
+        f'.items | length == 1 and (.[0].status.containerStatuses[0] | .ready and .imageID == "{ref}")\'',
+        timeout=limit,
+    )
+    machine.wait_until_succeeds(pilot + f"exec deploy/proof -- cat /version | grep -Fx {version}", timeout=90)
+    print("Verified", version, bundle, ref, "in", time.monotonic() - start)
+    return image, bundle
+
+
+def request(path: str) -> str:
+    return curl + url + path
+
+
+def manifest(image: str) -> str:
+    return request("proof/manifests/" + image)
+
+
+def assert_missing(path: str) -> None:
+    machine.succeed(request(path).replace("-fsS", "-sS") + " -o /dev/null -w '%{http_code}' | grep -Fx 404")
+
+
+def evict(image: str, config: str, layer: str) -> None:
+    machine.succeed(
+        "k3s crictl ps -a --state Exited --name '^proof$' -q | xargs -r k3s crictl rm",
+        f"k3s crictl --timeout 60s rmi {registry}/proof@{image}",
+    )
+    machine.wait_until_succeeds(
+        "set -eo pipefail; k3s ctr images ls >/tmp/images; k3s ctr content ls >/tmp/content; "
+        "k3s ctr snapshots ls >/tmp/snapshots; "
+        f"! grep -E '{image}|{config}|{layer}' /tmp/{{images,content,snapshots}}",
+        timeout=90,
+    )
+    machine.fail(f"k3s crictl inspecti {registry}/proof@{image}")
+
+
+machine.start()
+try:
+    with subtest("Bootstrap Flux and a cold workload without Git"):
+        machine.wait_for_unit("nginx.service")
+        machine.wait_until_succeeds(curl + url, timeout=limit)
+        machine.wait_until_succeeds(k + "get ns flux-pilot", timeout=limit)
+        machine.succeed("install -d -o 1000 /var/lib/proof")
+        machine.succeed(pilot + """apply -f - <<'YAML'
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: proof}
+spec:
+  storageClassName: ""
+  capacity: {storage: 1Mi}
+  accessModes: [ReadWriteOnce]
+  hostPath: {path: /var/lib/proof, type: DirectoryOrCreate}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: proof, namespace: flux-pilot}
+spec:
+  storageClassName: ""
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 1Mi}}
+YAML""")
+        a, ca = check("a")
+    with subtest("Digest-only routes, TLS, ranges and isolation"):
+        machine.fail("curl -fsS " + url)
+        machine.succeed(
+            manifest(a) + f" -I | grep -Fi 'docker-content-digest: {a}'",
+            manifest(a) + " -I | grep -Fi 'content-type: application/vnd.docker.distribution.manifest.v2+json'",
+            manifest(a) + f" | sha256sum | grep '^{a[7:]}'",
+        )
+        config, layer = machine.succeed(manifest(a) + " | jq -r '.config.digest,.layers[0].digest'").split()
+        blob = request("proof/blobs/" + layer)
+        machine.succeed(
+            blob + " -I | grep -Fi 'content-type: application/octet-stream'",
+            blob + f" -I | grep -Fi 'docker-content-digest: {layer}'",
+            blob + " --range 0-1023 -o /tmp/part",
+            "test $(stat -c %s /tmp/part) = 1024",
+            blob + " --continue-at - -o /tmp/part",
+            f"sha256sum /tmp/part | grep '^{layer[7:]}'",
+        )
+        for method in ("PUT", "POST", "PATCH", "DELETE"):
+            machine.succeed(f"curl -sS --cacert /run/test-oci/ca.crt -X {method} {url}proof/blobs/{layer} -o /dev/null -w '%{{http_code}}' | grep -Fx 405")
+        for path in ("proof/index.json", "proof/manifests/latest", "clusters/test/blobs/" + layer, "proof/blobs/" + a):
+            assert_missing(path)
+    with subtest("Hold the child on A while only B is served"):
+        machine.succeed(
+            flux + "patch " + root + """ --type=merge -p '{"spec":{"suspend":true}}'""",
+            f"nix-env -p {profile} --set /run/current-system/specialisation/b",
+            f"{profile}/bin/switch-to-configuration switch",
+        )
+        cb = digest("bundle")
+        assert ca != cb
+        machine.wait_until_succeeds(
+            flux + "get kustomization.kustomize.toolkit.fluxcd.io/infrastructure -o json "
+            + f"""| jq -e '.status.lastAppliedRevision | endswith("{cb}")'""", timeout=limit,
+        )
+        assert_missing("proof/manifests/" + a)
+        assert_missing("clusters/test/manifests/" + ca)
+        machine.succeed(pilot + "delete pods -l app=proof --wait=true")
+        machine.wait_until_succeeds(pilot + "exec deploy/proof -- cat /version | grep -Fx a", timeout=90)
+    with subtest("Cold replacement fails until reconciliation advances"):
+        machine.succeed(pilot + "scale deploy/proof --replicas=0")
+        machine.wait_until_succeeds(pilot + "get pods -l app=proof -o json | jq -e '.items|length==0'", timeout=90)
+        evict(a, config, layer)
+        machine.succeed(pilot + "scale deploy/proof --replicas=1")
+        machine.wait_until_succeeds(f"grep -E 'HEAD /v2/proof/manifests/{a} HTTP/.* 404 .*containerd' /var/log/nginx/registry.log", timeout=90)
+        machine.wait_until_succeeds(
+            pilot + "get pods -l app=proof -o jsonpath='{.items[0].status.containerStatuses[0].state.waiting.reason}' | grep -E 'ErrImagePull|ImagePullBackOff'", timeout=90,
+        )
+        machine.succeed(flux + "patch " + root + """ --type=merge -p '{"spec":{"suspend":false}}'""")
+        b, selected = check("b")
+        assert a != b and cb == selected
+        config_b, layer_b = machine.succeed(manifest(b) + " | jq -r '.config.digest,.layers[0].digest'").split()
+    with subtest("Cold rollback without Git or CI"):
+        machine.succeed(f"nix-env -p {profile} --rollback", f"{profile}/bin/switch-to-configuration switch")
+        assert check("a") == (a, ca)
+        assert_missing("proof/manifests/" + b)
+        assert machine.succeed(pilot + "exec deploy/proof -- cat /data/history").splitlines() == ["a", "a", "b", "a"]
+    with subtest("Boot retained B after image eviction and refetch the source"):
+        evict(b, config_b, layer_b)
+        machine.succeed(f"nix-env -p {profile} --set /run/current-system/specialisation/b",
+                        f"{profile}/bin/switch-to-configuration boot",
+                        ": >/var/log/nginx/registry.log", "sync")
+        machine.crash()
+        machine.start()
+        machine.wait_for_unit("nginx.service")
+        assert check("b") == (b, cb)
+        for path in ("clusters/test/manifests/" + cb, "proof/blobs/" + layer_b):
+            machine.succeed(f"grep -E 'GET /v2/{path} HTTP/.* 200 ' /var/log/nginx/registry.log")
+finally:
+    print(machine.execute("tail -50 /var/log/nginx/registry.log; " + flux + "get ocirepository,kustomization -o yaml; " + pilot + "get events; journalctl -u nginx | tail"))
