@@ -84,7 +84,9 @@ does not restore workload volumes or CI server data.
 A Secret change does not update a running VMI’s disk. Drain both lanes before
 rotating the shared agent credential. Update Saint-Arkh and both
 [Flux Secrets](secrets.md#transfer-woodpecker-credentials-to-flux) together.
-Use `sops edit` to set the plain token in `stringData.WOODPECKER_AGENT_SECRET`
+For a rotation, use a fresh random single-line token such as 32 bytes encoded
+as hexadecimal, without whitespace or shell quoting. Use `sops edit` to set
+the plain token in `stringData.WOODPECKER_AGENT_SECRET`
 on the agent. In the worker Secret, set `stringData["agent.env"]` to the line
 `WOODPECKER_AGENT_SECRET=<token>` ending with a newline.
 After both roots reconcile the new revision, restart the agent and replace
