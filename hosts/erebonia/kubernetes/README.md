@@ -7,6 +7,12 @@ Keep the separately gated [CI parent](infrastructure/ci-workloads.yaml) under
 the same review. Record intentional changes to administrative inputs in the
 [independent inventory](../tests/flux-inventory.yaml).
 
+Flux reads the generation's `OCIRepository/nixos` for both parents and all
+children. Keep the six image placeholders in quoted YAML string values.
+[The host build](../k3s/cluster-tree.nix) replaces only declared slots with
+digest references before packaging. The encrypted workload Secrets remain
+unchanged. See the [cutover runbook](../../../docs/operations/erebonia-oci.md).
+
 Give each ordinary child its own `workloads/<child-name>/kustomization.yaml`.
 Use local files and [shared bases](../../../kubernetes/) only. Select the
 installer in the host package and authorize it in infrastructure. For example,

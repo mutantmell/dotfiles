@@ -57,8 +57,6 @@ in {
 
   dotfilesCiNix = pkgs.dockerTools.buildLayeredImageWithNixDb {
     name = "localhost/dotfiles-ci-nix";
-    # Bump this tag whenever the image runtime contents or filesystem metadata
-    # change; k3s/containerd may keep serving an existing node-local tag.
     tag = pkgs.mmell.lib.data.cluster.localTags.ci;
 
     contents = with pkgs; [

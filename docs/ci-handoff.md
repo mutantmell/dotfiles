@@ -1,6 +1,8 @@
 # Hand Erebonia CI to Flux
 
-> This one-time procedure targets the former k3s AddOn layout. For the
+> For the current [OCI rollout and recovery](operations/erebonia-oci.md), use the
+> registry runbook. This historical procedure requires the Git-based checkout
+> and targets the former k3s AddOn layout. For the
 > [infrastructure transfer](design/fleet-delivery.md#transfer-the-existing-erebonia-cluster)
 > or a new cluster, skip these migration commands.
 
@@ -52,7 +54,7 @@ scheduling and let running jobs on **both** agents finish.
    probe and VM-backed checks to pass. Confirm workspace cleanup, normal
    tenant health and no pending VM restart before reopening scheduling.
 
-## If interrupted
+## If interrupted during the historical Git handoff
 
 Keep both lanes drained. Correct the reported problem and rerun the same
 transfer command. The script tolerates removed old manifest links, a

@@ -8,9 +8,12 @@ flux = k + "-n flux-system "
 pilot = k + "-n flux-pilot "
 root = "kustomization.kustomize.toolkit.fluxcd.io/nixos"
 profile = "/nix/var/nix/profiles/system"
-registry = "10.42.0.1:5000"
+registry = "127.0.0.1:5000"
 url = "https://" + registry + "/v2/"
-curl = "curl -fsS --cacert /run/test-oci/ca.crt "
+trusted = "curl -fsS --cacert /run/static-oci/server.crt "
+curl = trusted + "--cert /run/static-oci/runtime.crt --key /run/static-oci/runtime.key "
+source = "https://10.42.0.1:5001/v2/"
+authenticated = trusted + "--cert /run/static-oci/client.crt --key /run/static-oci/client.key "
 limit = timedelta(minutes=6)
 
 
@@ -45,7 +48,7 @@ def check(version: str) -> tuple[str, str]:
 
 
 def request(path: str) -> str:
-    return curl + url + path
+    return (authenticated + source if path.startswith("clusters/") else curl + url) + path
 
 
 def manifest(image: str) -> str:
@@ -114,7 +117,9 @@ YAML""")
     with subtest("Digest-only routes, TLS, ranges and isolation"):
         status, output = machine.execute("curl -fsS " + url)
         assert status == 60, (status, output)  # CURLE_PEER_FAILED_VERIFICATION
-        machine.succeed(curl + url)
+        machine.succeed(curl + url, authenticated + source)
+        machine.fail(trusted + url, trusted + source, curl + source, authenticated + url)
+        machine.fail(pilot + "exec deploy/proof -- wget --no-check-certificate -O- " + source)
         machine.succeed(
             manifest(a) + f" -I | grep -Fi 'docker-content-digest: {a}'",
             manifest(a) + " -I | grep -Fi 'content-type: application/vnd.oci.image.manifest.v1+json'",
@@ -131,11 +136,11 @@ YAML""")
             f"sha256sum /tmp/part | grep '^{layer[7:]}'",
         )
         for method in ("PUT", "POST", "PATCH", "DELETE"):
-            machine.succeed(f"curl -sS --cacert /run/test-oci/ca.crt -X {method} {url}proof/blobs/{layer} -o /dev/null -w '%{{http_code}}' | grep -Fx 405")
+            machine.succeed(curl.replace("-fsS", "-sS") + f" -X {method} {url}proof/blobs/{layer} -o /dev/null -w '%{{http_code}}' | grep -Fx 405")
         for path in (
             "proof/index.json", "proof/manifests/latest", "proof/blobs/" + a,
-            "clusters/test.v1/blobs/" + layer, "proof/manifests/" + ca,
-            "clusters/testXv1/manifests/" + ca,
+            "clusters/erebonia/blobs/" + layer, "proof/manifests/" + ca,
+            "clusters/other/manifests/" + ca,
         ):
             assert_missing(path)
     with subtest("Hold the child on A while only B is served"):
@@ -154,7 +159,7 @@ YAML""")
         )
         machine.succeed(flux + f"""get {root} -o json | jq -e '.spec.suspend and (.status.lastAppliedRevision | endswith("{ca}"))'""")
         assert_missing("proof/manifests/" + a)
-        assert_missing("clusters/test.v1/manifests/" + ca)
+        assert_missing("clusters/erebonia/manifests/" + ca)
         machine.succeed(pilot + "delete pods -l app=proof --wait=true")
         machine.wait_until_succeeds(pilot + "exec deploy/proof -- cat /version | grep -Fx a", timeout=90)
     with subtest("Cold replacement fails until reconciliation advances"):
@@ -171,7 +176,7 @@ YAML""")
         assert a != b and cb == selected
         config_b, layer_b, snapshot_b = image_digests(b)
         source_layer_b = machine.succeed(
-            request("clusters/test.v1/manifests/" + cb)
+            request("clusters/erebonia/manifests/" + cb)
             + """ | jq -er '.layers | select(length == 1) | .[0]
               | select(.mediaType == "application/vnd.cncf.flux.content.v1.tar+gzip") | .digest'"""
         ).strip()
@@ -190,7 +195,7 @@ YAML""")
         machine.start()
         machine.wait_for_unit("nginx.service")
         assert check("b") == (b, cb)
-        for path in ("clusters/test.v1/manifests/" + cb, "clusters/test.v1/blobs/" + source_layer_b, "proof/blobs/" + layer_b):
+        for path in ("clusters/erebonia/manifests/" + cb, "clusters/erebonia/blobs/" + source_layer_b, "proof/blobs/" + layer_b):
             machine.succeed(f"grep -F 'GET /v2/{path} HTTP/' /var/log/nginx/registry.log | grep -F ' 200 '")
 finally:
     print(machine.execute("tail -50 /var/log/nginx/registry.log; " + flux + "get ocirepository,kustomization -o yaml; " + pilot + "get events; journalctl -u nginx | tail"))

@@ -5,7 +5,7 @@ metadata:
   namespace: flux-system
 spec:
   sourceRef:
-    kind: GitRepository
+    kind: OCIRepository
     name: nixos
   path: ./hosts/erebonia/kubernetes/workloads/cert-manager
   serviceAccountName: publish-platform
@@ -22,7 +22,7 @@ metadata:
   namespace: flux-system
 spec:
   sourceRef:
-    kind: GitRepository
+    kind: OCIRepository
     name: nixos
   path: ./hosts/erebonia/kubernetes/workloads/issuers
   serviceAccountName: publish-issuers

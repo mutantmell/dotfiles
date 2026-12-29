@@ -3,7 +3,7 @@
   erebonia,
 }: let
   inherit (pkgs) lib;
-  tree = import ./flux-tree.nix {
+  tree = import ../../lib/common/cluster/flux-tree.nix {
     inherit lib;
     host = "erebonia";
   };
@@ -31,15 +31,14 @@
     charts = builtins.attrNames system.config.services.k3s.autoDeployCharts;
     failures = map (a: a.message) (lib.filter (a: !a.assertion) system.config.assertions);
   };
-  # Production uses the flake revision. Exercise that binding independently
-  # of the disposable Git remote's build-time commit substitution.
+  # Production uses the flake revision as OCI provenance.
   git = withK3s {};
   withK3s = k3s: self: let
     cfg =
       (import (pkgs.path + "/nixos") {
         system = "x86_64-linux";
         configuration = {
-          imports = [({config, ...}: import ../../hosts/erebonia/k3s/flux.nix {inherit pkgs config self;})];
+          imports = [(import ./oci-fixture.nix {inherit pkgs self;}).module];
           system.stateVersion = "26.05";
           boot.isContainer = true;
           services.k3s =
@@ -53,10 +52,15 @@
     failures = map (a: a.message) (lib.filter (a: !a.assertion) cfg.assertions);
   in {
     inherit failures;
+    inherit (cfg.services.flux.oci) layout;
     valid = failures == [];
     inherit (cfg.services.k3s) manifests;
   };
   rev = builtins.hashString "sha1" "git-test";
+  inherit (import ./oci-fixture.nix {
+    inherit pkgs;
+    self = {inherit rev;};
+  }) refs;
   clean = git {inherit rev;};
   bare = evaluate ../../modules/flux {};
   enabled = evaluate bootstrapModule;
@@ -153,7 +157,7 @@ in
       bash ${./migrate-cert-manager.sh} "$PWD/workstation"
       python ${../../hosts/erebonia/tests/flux-platform.py} workstation \
         ${pkgs.mmell.lib.data.pki.root} ${pkgs.mmell.lib.data.pki.intermediate} \
-        ${clean.manifests.flux-root.source} ${rev}
+        ${clean.manifests.flux-root.source} ${rev} ${clean.layout} '${builtins.toJSON refs}'
       export XDG_CONFIG_HOME=$PWD
       mkdir containers
       ln -s missing system-policy.json

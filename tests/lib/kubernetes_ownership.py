@@ -161,6 +161,7 @@ def check_host(tree, host, bootstrap):
     recipients = check_workload_secrets(tree, host, workloads)
     # Reserve the runtime bootstrap identity even before cluster enrollment.
     owners = {("", "Secret", "flux-system", "sops-age"): "flux-sops-age.service"}
+    owners["", "Secret", "flux-system", "nixos-oci-tls"] = "flux-oci-tls.service"
     roots = []
     for file in bootstrap:
         for doc in yaml.safe_load_all(Path(file).read_text()):

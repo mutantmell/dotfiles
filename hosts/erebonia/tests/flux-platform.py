@@ -1,13 +1,15 @@
 """Check native Erebonia delivery inputs with Python, PyYAML and Kustomize."""
 import base64
+import json
 import pathlib
 import re
 import subprocess
 import sys
+import tarfile
 
 import yaml
 
-tree, root_ca, intermediate, git_root = map(pathlib.Path, sys.argv[1:5])
+tree, root_ca, intermediate, oci_root = map(pathlib.Path, sys.argv[1:5])
 nix_files = sorted(path.relative_to(tree) for path in tree.rglob("*.nix"))
 assert not nix_files, f"Move Nix code out of kubernetes/: {nix_files}"
 revision = sys.argv[5]
@@ -18,19 +20,40 @@ roots = list(yaml.safe_load_all((infra / "roots.yaml").read_text()))
 
 
 # Check the actual flux-root AddOn, including its host-selected source.
-bundle = yaml.safe_load(git_root.read_text())
-assert bundle["apiVersion"] == "v1" and bundle["kind"] == "List"
-trust, source = bundle["items"]
-assert trust["kind"] == "Secret" and trust["metadata"] == {"namespace": "flux-system", "name": "nixos-git-ca"}
-assert trust["stringData"] == {"ca.crt": root_ca.read_text()} and "data" not in trust
-identity = {"namespace": "flux-system", "name": "nixos"}
-assert source["kind"] == "GitRepository" and source["metadata"] == identity
+source = json.loads(oci_root.read_text())
+layout = pathlib.Path(sys.argv[6])
+descriptor, = json.loads((layout / "index.json").read_text())["manifests"]
+assert re.fullmatch("sha256:[a-f0-9]{64}", descriptor["digest"])
+manifest = json.loads((layout / "blobs/sha256" / descriptor["digest"][7:]).read_text())
+assert manifest["annotations"]["org.opencontainers.image.revision"] == revision
+assert source["kind"] == "OCIRepository" and source["metadata"] == {"namespace": "flux-system", "name": "nixos"}
 assert source["spec"] == {
     "interval": "1m",
-    "url": "https://forgejo.internal/mutantmell-net/dotfiles.git",
-    "ref": {"commit": revision},
-    "secretRef": {"name": trust["metadata"]["name"]},
+    "url": "oci://10.42.0.1:5001/clusters/erebonia",
+    "ref": {"digest": descriptor["digest"]},
+    "certSecretRef": {"name": "nixos-oci-tls"},
 }
+
+
+# The packaged tree must differ from the reviewed native files *only* at
+# declared slots. Check the source annotation, full paths and encrypted bytes.
+layer, = manifest["layers"]
+assert layer["mediaType"] == "application/vnd.cncf.flux.content.v1.tar+gzip"
+refs = {key: pathlib.Path(file).read_bytes().strip() for key, file in json.loads(sys.argv[7]).items()}
+assert len(refs) == 6
+assert all(re.fullmatch(rb"127[.]0[.]0[.]1:5000/[a-z0-9./-]+@sha256:[0-9a-f]{64}", ref) for ref in refs.values())
+with tarfile.open(layout / "blobs/sha256" / layer["digest"][7:], "r:gz") as archive:
+    members = [member for member in archive if not member.isdir()]
+    expected = {str(p.relative_to(tree)) for root in ("hosts", "kubernetes") for p in (tree / root).rglob("*") if p.is_file()}
+    assert len(members) == len(expected) and {member.name for member in members} == expected
+    for member in members:
+        assert member.isfile(), member.name
+        raw = (tree / member.name).read_bytes()
+        for key, ref in refs.items():
+            raw = raw.replace(("${" + key + "}").encode(), ref)
+        assert archive.extractfile(member).read() == raw, member.name
+
+
 def find(kind, name):
     obj, = [item for item in boundary if item["kind"] == kind and item["metadata"]["name"] == name]
     return obj
@@ -46,7 +69,7 @@ def render(name):
     common = {"sourceRef", "path", "serviceAccountName", "interval", "timeout", "wait", "prune"}
     extra = {"targetNamespace"} if name == "cert-manager" else {"dependsOn", "healthCheckExprs"}
     assert set(spec) == common | extra, (name, set(spec) ^ (common | extra))
-    assert spec["sourceRef"] == {"kind": "GitRepository", "name": "nixos"}
+    assert spec["sourceRef"] == {"kind": "OCIRepository", "name": "nixos"}
     assert spec["path"] == f"./hosts/erebonia/kubernetes/workloads/{name}"
     assert spec["serviceAccountName"] == ("publish-platform" if name == "cert-manager" else "publish-issuers")
     assert spec["wait"] is True and spec["prune"] is False

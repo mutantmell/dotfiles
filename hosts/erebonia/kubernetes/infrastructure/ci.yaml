@@ -53,7 +53,7 @@ metadata:
   namespace: flux-system
 spec:
   sourceRef:
-    kind: GitRepository
+    kind: OCIRepository
     name: nixos
   path: ./hosts/erebonia/kubernetes/workloads/kyverno-chart
   serviceAccountName: publish-ci-chart

@@ -16,35 +16,6 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: publish-woodpecker-worker
-  namespace: flux-system
-rules:
-  - apiGroups:
-      - ""
-    resources:
-      - configmaps
-    verbs:
-      - get
-    resourceNames:
-      - ${ciSource}
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: publish-woodpecker-worker
-  namespace: flux-system
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: publish-woodpecker-worker
-subjects:
-  - kind: ServiceAccount
-    name: publish-woodpecker-worker
-    namespace: flux-system
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: publish-woodpecker-worker
   namespace: woodpecker-ci-workers
 rules:
   - apiGroups:
@@ -89,8 +60,8 @@ metadata:
   namespace: flux-system
 spec:
   sourceRef:
-    kind: GitRepository
-    name: ${ciSource}
+    kind: OCIRepository
+    name: nixos
   path: ./hosts/erebonia/kubernetes/workloads/woodpecker-worker
   serviceAccountName: publish-woodpecker-worker
   decryption:
@@ -104,10 +75,6 @@ spec:
   dependsOn:
     - name: woodpecker-agent
     - name: kubevirt
-  postBuild:
-    substituteFrom:
-      - kind: ConfigMap
-        name: ${ciSource}
   healthCheckExprs:
     - apiVersion: kubevirt.io/v1
       kind: VirtualMachine

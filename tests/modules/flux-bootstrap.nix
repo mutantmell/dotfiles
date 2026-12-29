@@ -27,8 +27,7 @@ in
   pkgs.testers.runNixOSTest {
     name = "flux-bootstrap";
     nodes.machine = {config, ...}: {
-      imports = [../lib/test-minimal-base.nix ../../hosts/erebonia/k3s/flux.nix];
-      _module.args.self = {};
+      imports = [../lib/test-minimal-base.nix ./flux-standalone.nix];
       # Exercise the bootstrap alone, without a Git source or selected revision.
       services.flux.git.enable = false;
       virtualisation = {

@@ -62,7 +62,7 @@ spec:
               spec:
                 initContainers:
                   - image: "${workspaceInit}"
-                    imagePullPolicy: Never
+                    imagePullPolicy: IfNotPresent
                     name: "{{ element.name }}"
             preconditions:
               all:
@@ -107,4 +107,4 @@ spec:
                       - "${workspaceInit}"
                       - "${dotfilesCiNix}"
             list: request.object.spec.[ephemeralContainers, initContainers, containers][]
-        message: Images in woodpecker-builds must be one of the approved preloaded Woodpecker CI images.
+        message: Images in woodpecker-builds must be one of the approved Woodpecker CI images.

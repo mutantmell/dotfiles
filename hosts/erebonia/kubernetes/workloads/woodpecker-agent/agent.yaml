@@ -49,7 +49,7 @@ spec:
                   key: WOODPECKER_AGENT_SECRET
                   name: woodpecker-agent-secret
           image: "${agent}"
-          imagePullPolicy: Never
+          imagePullPolicy: IfNotPresent
           name: agent
           resources:
             limits:

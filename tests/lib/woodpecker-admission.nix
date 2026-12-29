@@ -13,9 +13,6 @@ in
   } ''
     export HOME=$TMPDIR
     tar -xzf ${cli} kyverno
-    python ${./test-admission.py} ${policies}
-    sed -n 's/^[[:space:]]*image: //p' ${../../.woodpecker/k8s-workspace-smoke.yml} | while read -r image; do
-      grep -F "$image" ${policies} >/dev/null
-    done
+    python ${./test-admission.py} ${policies} ${../../.woodpecker/k8s-workspace-smoke.yml}
     touch "$out"
   ''

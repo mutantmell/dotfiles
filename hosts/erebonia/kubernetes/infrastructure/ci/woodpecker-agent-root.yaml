@@ -26,35 +26,6 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: publish-woodpecker-agent
-  namespace: flux-system
-rules:
-  - apiGroups:
-      - ""
-    resources:
-      - configmaps
-    verbs:
-      - get
-    resourceNames:
-      - ${ciSource}
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: publish-woodpecker-agent
-  namespace: flux-system
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: publish-woodpecker-agent
-subjects:
-  - kind: ServiceAccount
-    name: publish-woodpecker-agent
-    namespace: flux-system
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: publish-woodpecker-agent
   namespace: woodpecker-system
 rules:
   - apiGroups:
@@ -205,8 +176,8 @@ metadata:
   namespace: flux-system
 spec:
   sourceRef:
-    kind: GitRepository
-    name: ${ciSource}
+    kind: OCIRepository
+    name: nixos
   path: ./hosts/erebonia/kubernetes/workloads/woodpecker-agent
   serviceAccountName: publish-woodpecker-agent
   decryption:
@@ -219,7 +190,3 @@ spec:
   prune: false
   dependsOn:
     - name: build-policies
-  postBuild:
-    substituteFrom:
-      - kind: ConfigMap
-        name: ${ciSource}

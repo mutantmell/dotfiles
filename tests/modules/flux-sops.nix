@@ -16,11 +16,10 @@ pkgs.testers.runNixOSTest {
       template = config.services.flux.git.source;
     };
   in {
-    imports = [../lib/test-minimal-base.nix ../../hosts/erebonia/k3s/flux.nix];
+    imports = [../lib/test-minimal-base.nix ./flux-standalone.nix];
     config = lib.mkMerge [
       fixture
       {
-        _module.args.self = {};
         virtualisation = {
           memorySize = 4096;
           cores = 2;

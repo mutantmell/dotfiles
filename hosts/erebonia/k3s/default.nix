@@ -58,7 +58,6 @@ in {
     # seeded into server/tls if absent so a rebuild reproduces the same trust).
     ./ca-adoption.nix
     ./flux.nix
-    ./woodpecker-ci.nix
   ];
 
   services.flux.sops.ageKeyFile = "/persist/var/lib/sops-flux/age.key";

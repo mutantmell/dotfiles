@@ -1,5 +1,3 @@
-# A failed import must not hold up unrelated roots. The host publishes
-# ciSource only after verifying the immutable map and source inputs.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
@@ -7,7 +5,7 @@ metadata:
   namespace: flux-system
 spec:
   sourceRef:
-    kind: GitRepository
+    kind: OCIRepository
     name: nixos
   path: ./hosts/erebonia/kubernetes/infrastructure/ci
   serviceAccountName: kustomize-controller
@@ -16,7 +14,3 @@ spec:
   wait: false
   prune: false
   deletionPolicy: Orphan
-  postBuild:
-    substituteFrom:
-      - kind: ConfigMap
-        name: ci-selection

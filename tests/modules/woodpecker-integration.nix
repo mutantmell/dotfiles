@@ -6,14 +6,15 @@
       nixpkgs = null;
     })
     // {
-      # The common import script also expects a KubeVirt disk.
+      # The cluster artifact also expects a KubeVirt disk.
       ciWorker = pkgs.dockerTools.streamLayeredImage {
         name = "localhost/ci-worker-base";
         tag = "latest";
         contents = [pkgs.hello];
       };
     };
-  inherit (import ../../lib/common/cluster/local-images {inherit pkgs images;}) refs;
+  inherit (import ../../hosts/erebonia/k3s/woodpecker-oci.nix {inherit pkgs images;}) refs repositories;
+  inherit (import ../../hosts/erebonia/k3s/flux-bootstrap.nix {inherit pkgs;}) bootstrapModule archives;
   kyvernoImage = name: imageDigest: hash:
     pkgs.dockerTools.pullImage {
       imageName = "reg.kyverno.io/kyverno/${name}";
@@ -32,21 +33,26 @@
     ${python}/bin/python -m grpc_tools.protoc -I. --python_out="$out" --grpc_python_out="$out" woodpecker.proto
     cp ${./woodpecker-coordinator.py} "$out/server.py"
   '';
-  tree = import ../lib/flux-tree.nix {
-    inherit lib;
-    host = "erebonia";
+  resolved = import ../../hosts/erebonia/k3s/cluster-tree.nix {inherit pkgs refs;};
+  # Independent registry outside the two configured listeners. No k3s
+  # credentials, mirror or routing entry for this origin.
+  outside = import ../../lib/common/cluster/static-oci/image.nix {
+    inherit pkgs;
+    sourceTag = "localhost/outside:v1";
+    archive = pkgs.dockerTools.buildImage {
+      name = "localhost/outside";
+      tag = "v1";
+      copyToRoot = pkgs.writeTextDir "marker" "outside";
+    };
   };
   chart = pkgs.mmell.lib.data.cluster.charts.kyverno;
   package = pkgs.fetchurl {
     url = "${chart.repo}/kyverno-${chart.version}.tgz";
     inherit (chart) hash;
   };
-  remote = pkgs.runCommand "ci-fixture" {nativeBuildInputs = [pkgs.gitMinimal pkgs.yq-go];} ''
-    export HOME=$TMPDIR
-    git init -b main
-    git config user.name Test
-    git config user.email test@example.org
-    cp -r ${tree}/. .
+  tree = pkgs.runCommand "ci-fixture" {nativeBuildInputs = [pkgs.yq-go];} ''
+    cp -r ${resolved} "$out"
+    cd "$out"
     chmod -R u+w hosts
     # Exercise the Kubernetes backend without the separate KubeVirt worker.
     infra=hosts/erebonia/kubernetes/infrastructure
@@ -57,18 +63,17 @@
     # decryption separately, without making any test key a store input.
     yq -i 'del(.spec.decryption)' "$infra/ci/woodpecker-agent-root.yaml"
     yq -i 'del(.sops) | .stringData.WOODPECKER_AGENT_SECRET = "test-only"' "$root/woodpecker-agent/secrets/agent.sops.yaml"
-    # A local RPC server, Git origin and chart mirror keep the VM offline.
+    # A local RPC server and isolated chart mirror keep the VM offline.
     sed -i 's/saint-arkh.internal/192.0.2.1/' "$root/woodpecker-agent/agent.yaml"
-    yq -i '.spec.url = "https://10.42.0.1/charts" | .spec.certSecretRef.name = "nixos-git-ca"' "$root/kyverno-chart/repository.yaml"
+    yq -i '.spec.url = "http://10.42.0.1:8080/charts"' "$root/kyverno-chart/repository.yaml"
     # dockerTools.pullImage preserves the upstream pin but rewrites manifest
     # bytes on import. Use the corresponding offline tag inside this VM.
     sed -i -E 's/@sha256:[0-9a-f]{64}//g' "$root/kyverno/release.yaml"
-    git add hosts kubernetes
-    git commit -m fixture
-    mkdir "$out"
-    git rev-parse HEAD >"$out/revision"
-    mv .git "$out/proof.git"
   '';
+  bundle = import ../../lib/common/cluster/static-oci/bundle.nix {
+    inherit pkgs tree;
+    revision = builtins.hashString "sha1" "fixture";
+  };
 in
   pkgs.testers.runNixOSTest {
     name = "woodpecker-integration";
@@ -78,56 +83,62 @@ in
         cp ${package} "$out/kyverno-${chart.version}.tgz"
         helm repo index "$out"
       '';
-      git = config.services.flux.git;
-      template = git.source;
-      # The VM's actual commit exists only after building the Git mirror.
-      stage = let
-        delivery = import ../../lib/common/cluster/local-images/delivery.nix {
-          inherit pkgs images;
-          git.source = pkgs.runCommand "test-git.json" {} ''
-            substitute ${git.source} "$out" --replace-fail ${git.revision} "$(cat ${remote}/revision)"
-          '';
-        };
-      in
-        pkgs.writeShellScript "stage-ci" ''
-          set -euo pipefail
-          ${delivery.publish}
-        '';
     in {
-      config = lib.mkMerge [
-        (import ./flux-git-server.nix {inherit pkgs remote chartRepo template;})
+      imports = [
+        ../lib/test-minimal-base.nix
+        ../../hosts/erebonia/k3s/runtimes.nix
+        bootstrapModule
+        (import ../../hosts/erebonia/k3s/registry.nix {inherit pkgs bundle repositories;})
+      ];
+      services.nginx.virtualHosts.outside = lib.mkMerge [
+        (import ../../lib/common/cluster/static-oci {
+          inherit pkgs;
+          repositories."outside.v1" = outside;
+        })
         {
-          _module.args.self = {};
-          services.flux.git = {
-            revision = builtins.hashString "sha1" "fixture";
-            url = "https://10.42.0.1/proof.git";
-          };
-          environment.systemPackages = [pkgs.jq pkgs.kubernetes-helm];
-          environment.variables.KUBECONFIG = "/etc/rancher/k3s/k3s.yaml";
-          environment.etc.stage.source = stage;
-
-          systemd.tmpfiles.rules = ["L+ /var/lib/rancher/k3s - - - - /persist/k3s"];
-          virtualisation = {
-            memorySize = 5120;
-            cores = 4;
-            diskSize = 16384;
-          };
-          networking.firewall.trustedInterfaces = ["cni0" "flannel.1"];
-          networking.dhcpcd.denyInterfaces = ["cni0" "flannel.*" "veth*"];
-          services.k3s = {
-            enable = true;
-            package = pkgs.mmell.k3s;
-            disable = ["traefik" "servicelb" "metrics-server"];
-            images = [
-              config.services.k3s.package.airgap-images
-              (kyvernoImage "kyverno" "sha256:dcd8cf6de2158cd8334fc728f9c4eb521e2c006320a59d69a9b91af87ac8f41c" "sha256-YPo68cHZna4LLP2m9n2OzxlBHXhBZ/nK4xQcjCRUU1o=")
-              (kyvernoImage "kyvernopre" "sha256:e72b2309cde1d77de494c17e519dfe1dff9c1ee4d64327e80298a018bb612628" "sha256-ML8q1jDmZG+FwZZ36ZMCh+fI0mkfInQMMklKT+keTWQ=")
-            ];
-            manifests.flux-root.source = lib.mkForce "/run/proof/root.json";
-          };
+          listen = [
+            {
+              addr = "127.0.0.1";
+              port = 5002;
+            }
+          ];
         }
       ];
-      imports = [../lib/test-minimal-base.nix ../../hosts/erebonia/k3s/runtimes.nix ../../hosts/erebonia/k3s/flux.nix];
+      services.nginx.virtualHosts.charts = {
+        listen = [
+          {
+            addr = "0.0.0.0";
+            port = 8080;
+          }
+        ];
+        locations."/charts/".alias = "${chartRepo}/";
+      };
+      # Allow creation of the pre-existing Secret before the first reconciliation.
+      systemd.services.flux-oci-tls.wantedBy = lib.mkForce [];
+      systemd.timers.flux-oci-tls.wantedBy = lib.mkForce [];
+      environment.systemPackages = [pkgs.jq pkgs.kubernetes-helm];
+      environment.variables.KUBECONFIG = "/etc/rancher/k3s/k3s.yaml";
+
+      systemd.tmpfiles.rules = ["L+ /var/lib/rancher/k3s - - - - /persist/k3s"];
+      virtualisation = {
+        memorySize = 5120;
+        cores = 4;
+        diskSize = 16384;
+      };
+      networking.firewall.trustedInterfaces = ["cni0" "flannel.1"];
+      networking.dhcpcd.denyInterfaces = ["cni0" "flannel.*" "veth*"];
+      services.k3s = {
+        enable = true;
+        package = pkgs.mmell.k3s;
+        disable = ["traefik" "servicelb" "metrics-server"];
+        images =
+          archives
+          ++ [
+            config.services.k3s.package.airgap-images
+            (kyvernoImage "kyverno" "sha256:dcd8cf6de2158cd8334fc728f9c4eb521e2c006320a59d69a9b91af87ac8f41c" "sha256-YPo68cHZna4LLP2m9n2OzxlBHXhBZ/nK4xQcjCRUU1o=")
+            (kyvernoImage "kyvernopre" "sha256:e72b2309cde1d77de494c17e519dfe1dff9c1ee4d64327e80298a018bb612628" "sha256-ML8q1jDmZG+FwZZ36ZMCh+fI0mkfInQMMklKT+keTWQ=")
+          ];
+      };
     };
     testScript = ''
       import copy
@@ -140,8 +151,14 @@ in
       policies = "require-runsc-in-builds pin-woodpecker-workspace-init restrict-image-registry-in-builds"
       try:
           machine.wait_until_succeeds("k3s crictl images", timeout=180)
+          with subtest("Unrelated registry pulls bypass the host OCI endpoint"):
+              machine.wait_for_unit("nginx.service")
+              digest = machine.succeed("jq -er '.manifests[0].digest' ${outside}/index.json").strip()
+              ref = "127.0.0.1:5002/outside.v1@" + digest
+              machine.fail("k3s crictl inspecti " + ref)
+              machine.succeed("k3s crictl pull " + ref, "k3s crictl inspecti " + ref)
           machine.succeed("ip addr add 192.0.2.1/32 dev lo")
-          machine.succeed("${python}/bin/python -u ${coordinator}/server.py ${refs.dotfilesCiNix} >/tmp/rpc.log 2>&1 &")
+          machine.succeed("${python}/bin/python -u ${coordinator}/server.py ${refs.dotfilesCiNix} ${refs.pluginGitInternalCa} >/tmp/rpc.log 2>&1 &")
           flux = k + "-n flux-system "
           check = "PATH=${pkgs.jq}/bin:$PATH bash ${../../scripts/check-woodpecker-admission.sh}"
           with subtest("Bootstrap the agent and policies through Flux"):
@@ -150,7 +167,9 @@ in
               system = k + "-n woodpecker-system "
               machine.succeed(system + "create secret generic woodpecker-agent-secret --from-literal=WOODPECKER_AGENT_SECRET=test-only --dry-run=client -o yaml | " + system + "apply -f -")
               uid = machine.succeed(system + "get secret woodpecker-agent-secret -o jsonpath='{.metadata.uid}'")
-              machine.succeed("bash /etc/stage")
+              machine.succeed("systemctl start --no-block flux-oci-tls")
+              machine.wait_until_succeeds(flux + "wait --for=condition=Ready ocirepository/nixos --timeout=10s", timeout=300)
+              machine.succeed(flux + "get gitrepositories -o json | jq -e '.items == []'")
               for name in ["infrastructure", "ci-workloads", "kyverno", "build-policies", "woodpecker-agent"]:
                   machine.wait_until_succeeds(flux + "wait --for=condition=Ready kustomization/" + name + " --timeout=10s", timeout=300)
               adopted = json.loads(machine.succeed(system + "get secret woodpecker-agent-secret -o json"))
@@ -172,7 +191,8 @@ in
           pod = json.loads(machine.succeed(builds + "get pod wp-prepare -o json"))
           spec = pod["spec"]
           init, = spec["initContainers"]
-          assert init["image"] == machine.succeed("cat ${refs.workspaceInit}").strip() and init["imagePullPolicy"] == "Never", init
+          assert init["image"] == machine.succeed("cat ${refs.workspaceInit}").strip() and init["imagePullPolicy"] == "IfNotPresent", init
+          assert spec["containers"][0]["image"] == machine.succeed("cat ${refs.dotfilesCiNix}").strip()
           assert pod["status"]["initContainerStatuses"][0]["state"]["terminated"]["exitCode"] == 0
           assert spec["serviceAccountName"] == "woodpecker-build-step" and spec["runtimeClassName"] == "runsc"
           assert spec["containers"][0]["resources"]["limits"] == {"cpu": "250m", "memory": "256Mi", "ephemeral-storage": "256Mi"}
@@ -207,7 +227,7 @@ in
           reject("require-runsc", runtimeClassName="runc-kvm")
           reject("validate-registry", image="localhost/unapproved:latest")
       finally:
-          for cmd in ["cat /tmp/rpc.log", k + "get kustomization,gitrepository,helmrepository,helmrelease,helmcharts.source.toolkit.fluxcd.io -A", k + "-n flux-system logs deploy/kustomize-controller --tail=12", k + "get pods -A", k + "get clusterpolicies", k + "-n woodpecker-system logs deploy/woodpecker-agent --tail=30 --pod-running-timeout=2s", builds + "get events", k + "-n kyverno get events"]:
+          for cmd in ["cat /tmp/rpc.log", k + "get kustomization,ocirepository,helmrepository,helmrelease,helmcharts.source.toolkit.fluxcd.io -A", k + "-n flux-system logs deploy/kustomize-controller --tail=12", k + "get pods -A", k + "get clusterpolicies", k + "-n woodpecker-system logs deploy/woodpecker-agent --tail=30 --pod-running-timeout=2s", builds + "get events", k + "-n kyverno get events"]:
               print(machine.execute(cmd))
     '';
   }

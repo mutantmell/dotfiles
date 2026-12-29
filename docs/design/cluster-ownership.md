@@ -17,14 +17,13 @@ live. The [ownership tiers](#three-tiers-of-ownership) describe who reconciles t
 
 1. **Generic bootstrap** lives in [modules/flux](../../modules/flux). The NixOS
    module registers the Operator chart and renders its [bootstrap objects](../../modules/flux/kubernetes/) from explicit Nix inputs. It owns the FluxInstance, authenticated server
-   trust for the pinned Git source and the single trusted infrastructure root.
-   It takes the path from `services.flux.git.infrastructurePath`. A null path
-   leaves the Git bundle available to callers without registering either AddOn.
+   trust for the pinned source and the single trusted infrastructure root.
+   Erebonia selects the root with `services.flux.oci.infrastructurePath`.
    Keep host names, project URLs, workload names and fleet policy out of this module.
 2. **Cluster composition** lives under `hosts/<host>/`. Select the bootstrap inputs
    in `k3s/`. Use [kubernetes/infrastructure](../../hosts/erebonia/kubernetes/infrastructure)
    for administrative declarations, including child roots, dependencies, grants,
-   admission controls and the separately gated CI parent. Point each ordinary
+   admission controls and the CI parent. Point each ordinary
    child at its own [kubernetes/workloads](../../hosts/erebonia/kubernetes/workloads)
    package. Keep publisher and installer privileges separate. Never reconcile the
    whole host tree or let an ordinary publisher edit its own permissions.
@@ -53,14 +52,14 @@ packages to every workload. Use local Kustomize inputs without symlinks.
 Review new input mechanisms and resource scopes in
 [the checker](../../tests/lib/kubernetes_ownership.py) before using them.
 
-Within a host, the Operator HelmChart, FluxInstance, Git bundle, trusted root
+Within a host, the Operator HelmChart, FluxInstance, source, trusted root
 and directly rendered Git inventories must each have unique resource identities.
 Compare API group, kind, effective namespace and name across API versions.
 The checker applies Flux `targetNamespace` to namespaced resources. Put
 components, patches, name prefixes and suffixes, image overrides and common
 metadata in the native package. The checker rejects those fields on Flux
 Kustomizations because a local build cannot see their effects. It compares
-objects before Flux `postBuild` substitutions and rejects placeholders in
+objects before build-time image substitutions and rejects placeholders in
 resource identities. Review substituted values such as CI image pins separately.
 Also review Helm-generated objects, runtime children, host services and live residue.
 The bootstrap guard evaluates the module in isolation and exercises
@@ -70,7 +69,12 @@ The bootstrap guard evaluates the module in isolation and exercises
 
 `hosts/erebonia/k3s/flux.nix` imports the shared bootstrap. NixOS supplies the pinned Operator HelmChart and FluxInstance. The Operator reconciles the four selected controllers and Flux CRDs. The [trusted infrastructure root](../../modules/flux/kubernetes/infrastructure.nix) publishes child roots, namespaces, grants and admission boundaries from [Git](../../hosts/erebonia/kubernetes/infrastructure/). Follow the [existing-cluster transfer](fleet-delivery.md#transfer-the-existing-erebonia-cluster) before switching from direct AddOns.
 
-NixOS retains direct k3s delivery for the Operator and FluxInstance, public CA and pinned source, trusted infrastructure root, and verified host-built CI inputs. Host OIDC administration and RuntimeClasses are prerequisites for independent access and container execution. The host also retains air-gap archives, local image imports and SOPS delivery of CI credentials. No workload-specific registration is required to add a Git package.
+NixOS retains direct delivery of the Operator, FluxInstance, trusted source,
+client identity and infrastructure root. Host OIDC administration, RuntimeClasses
+and bootstrap image imports remain host responsibilities. Flux reconciles
+the native packages from [the local OCI artifact](fleet-delivery.md) and
+decrypts workload credentials. Adding a workload to the inventory requires
+no new k3s AddOn.
 
 Migrate add-ons one at a time, with exactly one reconciler owning each resource. Transfer ownership without deleting persistent data. Define CRD ordering, dependency/health checks, Helm remediation, suspension, and pruning policy before migration.
 
@@ -105,7 +109,7 @@ For a persistent workstation such as [Edith](workstation-lifecycle.md#ownership)
 
 ### Woodpecker on Erebonia
 
-The [server on Saint-Arkh](../../hosts/erebonia/microvm/guests/saint-arkh/modules/woodpecker.nix) coordinates both backends. Keeping its state and credentials under NixOS lets the service start independently of cluster reconciliation. Flux owns the controller, build policies and both worker definitions after the [CI handoff](../ci-handoff.md). Flux decrypts the [agent and worker Secrets](../secrets.md#transfer-woodpecker-credentials-to-flux) in their respective workloads. The host preloads verified local images. Rotate both agents explicitly during a drain. KubeVirt presents the worker credential as a read-only ISO disk. The guest pins the disk by virtio serial and systemd reads its root-only environment file. Replace the VMI to pick up changes.
+The [server on Saint-Arkh](../../hosts/erebonia/microvm/guests/saint-arkh/modules/woodpecker.nix) coordinates both backends. Keeping its state and credentials under NixOS lets the service start independently of cluster reconciliation. Flux owns the controller, build policies and both worker definitions after the [CI handoff](../ci-handoff.md). Flux decrypts the [agent and worker Secrets](../secrets.md#transfer-woodpecker-credentials-to-flux) in their respective workloads. The host serves verified local images through Nginx. Rotate both agents explicitly during a drain. KubeVirt presents the worker credential as a read-only ISO disk. The guest pins the disk by virtio serial and systemd reads its root-only environment file. Replace the VMI to pick up changes.
 
 - **Kubernetes builds.** Flux declares the [agent Deployment, service accounts, RBAC and network policies](../../hosts/erebonia/kubernetes/workloads/woodpecker-agent/). The agent creates temporary build pods and manages their cleanup. Admission policies constrain the pods even though they never appear in Git.
 - **Nested virtualization.** The [full checks](../../.woodpecker/full-checks.yml) need KVM inside the worker for NixOS VM tests. Today KubeVirt keeps a [worker VM](../../hosts/erebonia/kubernetes/workloads/woodpecker-worker/worker.yaml) running with `runStrategy: Always`. Its local agent starts job processes inside the guest. Those processes end, but worker state can cross job boundaries. Moving the VM definition to Flux leaves that risk unchanged. Test both backends separately.
@@ -130,9 +134,9 @@ Drain the Kubernetes lane before rolling out the scheduler, policies, images or 
 
 Keep normal scheduling paused through these checks on Erebonia.
 
-1. Verify `woodpecker-ci-import-images` succeeded. From the deployed checkout as root with `jq` installed, run [`./scripts/check-woodpecker-admission.sh`](../../scripts/check-woodpecker-admission.sh). Stop on any failure.
+1. Verify Nginx is active and the CI roots have applied the selected OCI digest. From the deployed checkout as root with `jq` installed, run [`./scripts/check-woodpecker-admission.sh`](../../scripts/check-woodpecker-admission.sh). Stop on any failure.
 2. Require all three ClusterPolicies Ready (`require-runsc-in-builds`, `pin-woodpecker-workspace-init` and `restrict-image-registry-in-builds`). The script checks that the first contains an enforcing `require-build-identity` rule for build pods, token automount is disabled on the build service account, live defaults and quota match the table, usage is zero, and the single scheduler completed its rollout with the expected service account and workflow limit.
-3. Admit only a controlled Kubernetes checkout and workspace write using the [preloaded images](#woodpecker-preloads). During execution inspect the actual build pod, including the init image, runtime class, service account, requests and limits. Verify the helper ran with `Never`, the step used `runsc` and `woodpecker-build-step`, and UID 1000 could write the workspace. Verify pod and claim cleanup and rerun the script before resuming normal scheduling. An abandoned claim can block the next workflow. Check its owner and active mounts before cleanup.
+3. Admit only a controlled Kubernetes checkout and workspace write using the [OCI images](#woodpecker-images). During execution inspect the actual build pod, including the init image, runtime class, service account, requests and limits. Verify the helper ran with `IfNotPresent`, the step used `runsc` and `woodpecker-build-step`, and UID 1000 could write the workspace. Verify pod and claim cleanup and rerun the script before resuming normal scheduling. An abandoned claim can block the next workflow. Check its owner and active mounts before cleanup.
 
 ```bash
 k3s kubectl -n woodpecker-builds describe limitrange/build-step resourcequota/builds
@@ -154,13 +158,13 @@ In the [proposed game service](https://forgejo.internal/mutantmell-net/dotfiles/
 For workload TLS, Basel retains step-ca and its private signing keys under NixOS. k3s keeps its independent control-plane CA. Legacy Erebonia generations supply both cert-manager and its step-ca ClusterIssuer through k3s. The [one-way handoff](../cert-manager-handoff.md) transfers both to Flux. The platform HelmRelease installs the CRDs and waits for the webhook and startup API check. A dependent Kustomization applies the issuer with public CA trust. cert-manager registers the account, issues and renews certificates and maintains account and serving Secrets. Back up that runtime state privately.
 
 Give each independently recoverable component its own native Kustomization
-and path under the pinned GitRepository. Keep an OCI source and its release
+and path under the pinned OCIRepository. Keep an OCI source and its release
 together. Use `dependsOn` only where actual readiness constrains the next
 component. For example, [the issuer](../../hosts/erebonia/kubernetes/infrastructure/roots.yaml)
 waits on cert-manager. An unrelated chart failure must leave the issuer
 free to reconcile the selected commit. These boundaries isolate health and
 recovery operations. They do not isolate components from a malicious shared
-installer, a failed Git source or an unavailable cluster.
+installer, a failed source or an unavailable cluster.
 
 Before adding a path on any cluster, including a new installation:
 
@@ -188,7 +192,11 @@ Treat the entire platform publisher as cluster administration. It can select arb
 
 ### Bootstrap and recovery
 
-NixOS owns the Operator bootstrap and, when enabled, the root GitRepository and Kustomization outside their pruning inventory. Keep FluxInstance sync unset. Select the exact dotfiles `self.rev` with `spec.ref.commit`. Keep the host, Forgejo and the Flux control plane independently recoverable. On Calvard and Erebonia, allow a degraded Git source during boot and verify automatic convergence after Forgejo returns.
+NixOS owns the Operator bootstrap, root OCIRepository and infrastructure
+Kustomization outside their pruning inventory. Keep FluxInstance sync unset.
+The source manifest records the exact dotfiles `self.rev` and Flux selects
+its digest. Keep the host, Forgejo and the Flux control plane independently
+recoverable. Verify cold reconciliation without Forgejo on Erebonia.
 
 The [generation delivery contract](fleet-delivery.md) pairs an immutable workload source with verified runtime artifacts. Test the transition and recovery as a unit. Flux health checks do not order host activation. Edith’s in-guest Comin will independently follow reviewed `main`. Reassess Git and CI promotion before expanding a cluster to multiple hosts.
 
@@ -289,30 +297,27 @@ Before switching distributions, compare each installed CRD's `status.storedVersi
 - Nix supplies verified archives for Flux bootstrap. After adoption, Flux fetches cert-manager from the Git-selected OCI digest. Staging retires the active Nix chart selection. Erebonia selects the source, Kustomize, Helm and notification controllers from the Operator’s pinned embedded distribution. Other chart-managed images still need qualification during add-on migration.
 - The [virtualization handoff](../virtualization-handoff.md) uses a version-pinned Multus chart from Rancher’s HelmRepository and the Git-packaged KubeVirt operator release. The `flux-bootstrap-guards` check verifies release hashes and rendered Linux amd64 pins for both network plugins and the operator, API, controller, handler and launcher.
 
-### Woodpecker preloads
+### Woodpecker images
 
-After verifying all six images, [the host importer](../../lib/common/cluster/local-images/delivery.nix) publishes a GitRepository and an immutable ConfigMap named `ci-<dotfiles revision>` together through one k3s AddOn. Both use the same revision as the main source. A separate source prevents Flux from combining a cached Git artifact with a new disk or policy allowlist while Git is unavailable. The watched `ci-selection` ConfigMap carries just that revision-specific name. The [CI parent](../../hosts/erebonia/kubernetes/infrastructure/ci-workloads.yaml) uses it for the source, digest map and named read grant of each child. The three consumer roots bind both names in one update. Each publisher can read the selected map. Flux substitutes its values with `postBuild.substituteFrom`. The map contains public digest references only. If import fails, the new source remains unpublished and the last applied workload remains in place. Preserve the matching Nix closure, including the original QCOW2. Rebuilding a disk from scratch can change its digest.
+[The host image definitions](../../hosts/erebonia/k3s/woodpecker-oci.nix)
+convert the five archives and streamed worker disk with Skopeo. Nix takes
+the manifest digest from each final layout. The configuration artifact
+binds those references to the Kyverno allowlist, agent and KubeVirt worker.
+Saint-Arkh selects the same CA-enabled clone plugin independently.
+The registry exposes only the active generation. Preserve the matching
+closure, including the original QCOW2, and follow the
+[drained cutover and rollback procedure](../operations/erebonia-oci.md).
 
-```bash
-rev=$(k3s kubectl -n flux-system get gitrepository/nixos -o jsonpath='{.spec.ref.commit}')
-k3s kubectl -n flux-system get gitrepository/ci-"$rev" configmap/ci-"$rev" -o yaml
-k3s kubectl -n flux-system get kustomization
-```
+Keep the [manual smoke workflow](../../.woodpecker/k8s-workspace-smoke.yml)
+pinned to that plugin and the CI toolchain image. The admission check compares
+each step to its resolved reference. Update source digest, archive hash and
+tag together when changing an external image. The source digest identifies
+the upstream image. The final served digest identifies the OCI conversion.
 
-Keep the [manual smoke workflow](../../.woodpecker/k8s-workspace-smoke.yml) pinned to the map’s CA plugin and build image when changing their inputs.
-
-The registry records three different identities for each external image. The registry digest selects the upstream image, the Nix hash verifies the Docker archive, and `importedDigests` identifies the Docker schema-2 manifest built from the archive’s original uncompressed layers. The archive store name includes a fingerprint of the source digest and import settings, so changing the source cannot silently reuse an archive cached under the old pin. A plain Docker archive import lets containerd reuse compressed layers already on the node, changing the manifest digest. The import service streams an OCI layout with the explicit manifest and checks the imported digest before registering the local digest reference used by the agent and admission policy. The agent uses `imagePullPolicy: Never` because its local manifest may be unavailable upstream.
-
-Woodpecker agent 3.15.0 creates a workspace init container for some non-root steps. In `woodpecker-builds`, Kyverno rewrites its `init-*` container from `busybox:stable-musl` with pull policy `Always` to the digest of `localhost/woodpecker-workspace-init` with `Never` before validating the pod. The helper contains only a static `/bin/mkdir` and defaults to UID/GID 1000. Woodpecker supplies the arguments `mkdir -p <working-directory>`. Its distinct image ID avoids sharing [kubelet pull records](https://kubernetes.io/docs/concepts/containers/images/#ensure-image-pull-credential-verification) with upstream BusyBox. Build steps still require approved digests. Run `woodpecker-admission` after agent or Kyverno updates and keep the test CLI aligned with the chart.
+Woodpecker agent 3.15.0 creates a workspace init container for some non-root steps. In `woodpecker-builds`, Kyverno rewrites its `init-*` container from `busybox:stable-musl` with pull policy `Always` to the digest of `127.0.0.1:5000/woodpecker-workspace-init` with `IfNotPresent` before validating the pod. The helper contains only a static `/bin/mkdir` and defaults to UID/GID 1000. Woodpecker supplies the arguments `mkdir -p <working-directory>`. Its distinct image ID avoids sharing [kubelet pull records](https://kubernetes.io/docs/concepts/containers/images/#ensure-image-pull-credential-verification) with upstream BusyBox. Build steps still require approved digests. Run `woodpecker-admission` after agent or Kyverno updates and keep the test CLI aligned with the chart.
 
 Follow the [drained rollout checks](#woodpecker-build-limits) while updating the helper and Kyverno policies. Use an approved build image for the workspace step. The helper has no shell. The dotfiles `nixos-kvm` workflow runs on a different backend and cannot verify workspace admission.
 
-The full x86_64 Linux suite runs `woodpecker-integration` serially to reserve memory for its 5 GiB KVM guest. Run it alone with `./scripts/run-checks.sh woodpecker-integration`. Flux installs Kyverno and the Kubernetes backend from local Git and Helm mirrors with preloaded Kyverno tags. It uses the actual Kyverno webhooks, policies, scheduler, runsc and build image. A [test coordinator](../../tests/modules/woodpecker-coordinator.py) uses the pinned agent protocol and synthetic credentials to submit two steps. The agent provisions a local-path workspace, runs a non-root write and read, then cleans up. The test repeats the rollout checks and submits modified copies of the generated pod for server-side dry-run denial.
+The full x86_64 Linux suite runs `woodpecker-integration` serially to reserve memory for its 5 GiB KVM guest. Run it alone with `./scripts/run-checks.sh woodpecker-integration`. Flux installs Kyverno and the Kubernetes backend from local source and Helm fixtures with preloaded Kyverno tags. It uses the actual Kyverno webhooks, policies, scheduler, runsc and build image. A [test coordinator](../../tests/modules/woodpecker-coordinator.py) uses the pinned agent protocol and synthetic credentials to submit two steps. The agent provisions a local-path workspace, runs a non-root write and read, then cleans up. The test repeats the rollout checks and submits modified copies of the generated pod for server-side dry-run denial.
 
 The fixture bypasses the Woodpecker server, workflow compiler and Git checkout. A real checkout on the drained lane remains necessary. Update the [VM's Kyverno image and RPC pins](../../tests/modules/woodpecker-integration.nix) with their corresponding chart or agent version. The pinned agent reports `next-0812d5e790` in its logs, matching the commit of the upstream `v3.15.0` tag.
-
-When updating an external image, bump the source digest, archive hash and final tag together. Run `woodpecker-preloads` in the disposable VM. Review the reported imported digest against the selected archive before updating `importedDigests`. Rerun the check to verify all six images resolve through CRI after repeated activations. The importer skips streaming an archive when its tag and digest alias both resolve to the expected digest in containerd and CRI can inspect the digest reference. This avoids repackaging the worker disk on an unchanged switch. A digest mismatch stops the import service. Inspect `journalctl -u woodpecker-ci-import-images` and roll back the host generation if needed.
-
-For the locally built workspace initializer, CA plugin, CI image and streamed KubeVirt worker disk, Nix derives digest references from the actual archive bytes at build time. The import service verifies the reconstructed manifest before registering each digest alias. Tags (including the worker archive's `latest`) are only import and cleanup handles. The worker VM uses its digest with pull policy `Never`. Saint-Arkh's clone settings and Erebonia's Kyverno policy must use the same CA plugin digest. Roll out both together with CI paused to avoid admission failures during the transition.
-
-The preload VM uses the real workspace initializer and CA plugin. Small layered and streamed images stand in for the CI toolchain and worker disk. A `runsc` pod runs the helper under Woodpecker’s 5 MiB limit, then writes to the resulting directory as UID 1000. It seeds the containerd cache with compressed agent layers and verifies that repeated activations preserve the expected Docker schema-2 digests. Recheck this on k3s or dockerTools upgrades. Check the image ConfigMap, source and applied revisions with the commands below.

@@ -27,7 +27,7 @@ def verify(root, name, path, sources, gated):
     assert root["apiVersion"] == "kustomize.toolkit.fluxcd.io/v1"
     assert identity(root) == ("Kustomization", "flux-system", name)
     spec = {
-        "sourceRef": {"kind": "GitRepository", "name": "nixos"},
+        "sourceRef": {"kind": "OCIRepository", "name": "nixos"},
         "path": "./" + str(path.relative_to(tree)),
         "serviceAccountName": "kustomize-controller",
         "interval": "5m",
@@ -36,8 +36,6 @@ def verify(root, name, path, sources, gated):
         "wait": False,
         "deletionPolicy": "Orphan",
     }
-    if root is ci:
-        spec["postBuild"] = {"substituteFrom": [{"kind": "ConfigMap", "name": "ci-selection"}]}
     assert root["spec"] == spec
     rendered = subprocess.check_output(["kustomize", "build", path], text=True, stderr=subprocess.PIPE)
     expected = inventory([item for file in sources for item in yaml.safe_load_all((path / file).read_text())])
@@ -95,20 +93,16 @@ def verify_package(name, spec, objects, staged):
     account = spec["serviceAccountName"]
     assert account.startswith("publish-"), name
     assert spec["path"] == f"./hosts/erebonia/kubernetes/workloads/{name}"
-    assert spec["sourceRef"] == {"kind": "GitRepository", "name": "${ciSource}" if staged else "nixos"}
+    assert spec["sourceRef"] == {"kind": "OCIRepository", "name": "nixos"}
     grants = publisher_bindings(objects, account)
+    assert "postBuild" not in spec
     if staged:
-        selector = ("flux-system", ("Role", "flux-system", account))
-        assert selector in grants, (account, "missing CI map binding")
-        rule, = grants[selector]
-        assert rule == {"apiGroups": [""], "resources": ["configmaps"],
-                        "verbs": ["get"], "resourceNames": ["${ciSource}"]}
-
+        assert ("flux-system", ("Role", "flux-system", account)) not in grants
     path = tree / spec["path"]
     assert (path / "kustomization.yaml").is_file(), path
     rendered = subprocess.check_output(["kustomize", "build", path], text=True, stderr=subprocess.PIPE)
     assert rendered.strip(), (name, "empty package")
-    # Check binding scope and exclude read-only grants (health or CI map).
+    # Check binding scope and exclude read-only grants (health).
     # Full resource authorization and admission still require a live API.
     for item in yaml.safe_load_all(rendered):
         if item["kind"] == "HelmRelease":
@@ -138,6 +132,8 @@ for (kind, namespace, name), obj in objects.items():
     if kind in ("ClusterRole", "Role"):
         for rule in obj["rules"]:
             assert not set(rule["resources"]) & {"kustomizations", "gitrepositories", "*"}
+            if namespace in (None, "flux-system"):
+                assert "ocirepositories" not in rule["resources"]
             if "secrets" in rule["resources"]:
                 # Only the two CI Roles may reconcile a named workload Secret.
                 secret = {

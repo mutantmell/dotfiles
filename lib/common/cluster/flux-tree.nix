@@ -4,9 +4,9 @@
   host,
 }:
 lib.fileset.toSource {
-  root = ../..;
+  root = ../../..;
   fileset = lib.fileset.unions [
-    (../../hosts + "/${host}/kubernetes")
-    ../../kubernetes
+    (../../../hosts + "/${host}/kubernetes")
+    ../../../kubernetes
   ];
 }

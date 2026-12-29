@@ -10,14 +10,14 @@ import woodpecker_pb2 as pb
 import woodpecker_pb2_grpc as rpc
 
 
-def stage(name, script):
+def stage(name, script, *, plugin=False):
     return {"steps": [{
         "name": name, "uuid": name, "type": "plugin", "on_success": True,
-        "image": Path(sys.argv[1]).read_text().strip(),
+        "image": Path(sys.argv[2 if plugin else 1]).read_text().strip(),
         "workspace_base": "/woodpecker", "working_dir": "/woodpecker/src",
         "volumes": ["workspace:/woodpecker"],
         "environment": {"CI_REPO": "test/fixture", "CI_PIPELINE_NUMBER": "1"},
-        "entrypoint": ["/bin/bash", "-ec", script],
+        "entrypoint": ["/bin/sh" if plugin else "/bin/bash", "-ec", script],
         "backend_options": {"kubernetes": {
             "runtimeClassName": "runsc", "serviceAccountName": "woodpecker-build-step",
             "securityContext": {
@@ -58,7 +58,18 @@ class Fixture(rpc.WoodpeckerServicer, rpc.WoodpeckerAuthServicer):
                 echo prepared
                 sleep 20
             """),
-            stage("verify", "test $(cat probe) = ok && rm probe && echo workspace-verified"),
+            stage("plugin", """
+                test -x /bin/plugin-git
+                test -s /etc/ssl/certs/ca-certificates.crt
+                git --version
+                echo plugin-verified > plugin
+            """, plugin=True),
+            stage("verify", """
+                test "$(cat plugin)" = plugin-verified
+                test "$(cat probe)" = ok
+                rm plugin probe
+                echo workspace-verified
+            """),
         ]}
         return pb.NextResponse(workflow=pb.Workflow(
             id="1", timeout=5, payload=json.dumps(config).encode()))

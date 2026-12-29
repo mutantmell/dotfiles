@@ -10,7 +10,7 @@ delete the release or boot a generation that recreates the k3s writers.**
   before resuming the [retirement procedure](cert-manager-retirement.md).
   Do not replay destructive steps.
 - **Under Flux** fix the cause in Git, review the diff, publish a compatible
-  generation and verify convergence. Keep the shared Git source active.
+  generation and verify convergence. Keep the shared Flux source active.
   Use the first accepted Flux generation as the oldest routine rollback
   target. Check CRDs, grants, history, retained artifacts and data first.
 - **Uncertain ownership or damaged state** isolate the cluster and assess
@@ -46,12 +46,12 @@ qualifies for the missing-release case below.
 
 After correcting the cause, verify the reviewed recovery closure, live
 admission, issuer permissions, inventory, chart and image pins. Confirm
-all pauses after each host or AddOn change. Require `GitRepository/nixos`
-to select and fetch the reviewed SHA, with a current Ready condition.
+all pauses after each host or AddOn change. Require `OCIRepository/nixos`
+to select and fetch the reviewed configuration digest, with a current Ready condition.
 Both roots must still be suspended.
 
 ```sh
-k3s kubectl -n flux-system get gitrepository/nixos kustomization/cert-manager kustomization/issuers -o yaml
+k3s kubectl -n flux-system get ocirepository/nixos kustomization/cert-manager kustomization/issuers -o yaml
 ```
 
 **1. Publisher.** For a missing release verify unchanged legacy history,
@@ -66,7 +66,7 @@ k3s kubectl -n flux-system get kustomization/cert-manager -o yaml
 k3s kubectl -n flux-platform get helmrelease,ocirepository -o yaml
 ```
 
-**2. Helm.** Require a fresh publication attempt at the recovery SHA,
+**2. Helm.** Require a fresh publication attempt at the recovery configuration digest,
 the intended live release spec and the expected Ready OCI digest. If
 publication created a new release, wait for health. For a previously
 suspended release confirm suspension persisted, inspect conditions,
@@ -97,7 +97,7 @@ k3s kubectl -n flux-system annotate --overwrite kustomization/cert-manager \
   "reconcile.fluxcd.io/requestedAt=$(cat /proc/sys/kernel/random/uuid)"
 ```
 
-**3. Issuer.** Require the cert-manager root Ready at the recovery SHA.
+**3. Issuer.** Require the cert-manager root Ready at the recovery configuration digest.
 Check history, image IDs, issuer declaration and original account identity
 before resuming the dependent root.
 
@@ -105,7 +105,7 @@ before resuming the dependent root.
 k3s kubectl -n flux-system patch kustomization issuers --type=merge -p '{"spec":{"suspend":false}}'
 ```
 
-Repeat [acceptance](cert-manager-checks.md#acceptance) at the recovery SHA.
+Repeat [acceptance](cert-manager-checks.md#acceptance) at the recovery configuration digest.
 
 ## Independent restore
 

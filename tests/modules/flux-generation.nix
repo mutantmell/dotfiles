@@ -66,9 +66,8 @@ in
     in {
       imports = [
         ../lib/test-minimal-base.nix
-        ../../hosts/erebonia/k3s/flux.nix
+        ./flux-standalone.nix
       ];
-      _module.args.self = {};
       virtualisation = {
         memorySize = 4096;
         cores = 2;

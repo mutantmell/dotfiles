@@ -1,23 +1,28 @@
 # Flux bootstrap
 
 Import this directory on a k3s server. The host selects the pinned Operator
-chart, images, distribution, controllers, Git URL, public CA, exact commit
-and trusted infrastructure path. Keep these selections outside this module.
+chart, images, distribution, controllers, source and trusted infrastructure
+path. Keep these selections outside this module.
 
 The NixOS modules validate those inputs and register the Operator chart and
 k3s AddOns. [kubernetes/](kubernetes/) owns the objects that establish trust
-before Git reconciliation can start. Its Nix functions return Kubernetes data
+before reconciliation can start. Its Nix functions return Kubernetes data
 from explicit inputs so they can render with the module alone.
 
 - [FluxInstance](kubernetes/flux-instance.nix) limits the controller binding
   to the selected ServiceAccounts. The Operator chart deploys this object.
+- [OCI source](kubernetes/oci-source.nix) uses the manifest digest from a
+  single-artifact OCI layout. Set `services.flux.oci` with `enable`, `url`,
+  `layout`, `certSecretName` and `infrastructurePath`. The host serves the
+  layout and provides TLS credentials in the named `flux-system` Secret.
+  Resolve artifact references before packaging the tree.
 - [Git source](kubernetes/git-source.nix) pairs the pinned GitRepository with
   a Secret containing only the public CA.
 - [Infrastructure root](kubernetes/infrastructure.nix) delegates to one
   repository path. The root does not wait for dependent children or prune
   administrative resources.
 
-With Git enabled and a null infrastructure path, the module exposes
+Choose only one source. With Git enabled and a null infrastructure path, the module exposes
 `services.flux.git.source` without registering either AddOn.
 
 Keep the bootstrap independent of host and shared manifest trees. The host's

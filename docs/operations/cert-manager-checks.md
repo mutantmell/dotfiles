@@ -56,6 +56,7 @@ k3s kubectl -n dev-machines get vmi "${VMI:?}" -o json |
 
 ## Checks while publication is held
 
+This section uses the historical Git-based generation for the one-time handoff.
 Apply checks Flux source readiness and admission before retirement.
 For manual inspection while the skip marker is present, check the source
 and absence of both roots. Set `DOTFILES_REV` to the full dotfiles commit
@@ -118,8 +119,12 @@ Return to [adoption](../cert-manager-handoff.md#apply).
 
 ## Acceptance
 
+These checks use the current OCI source. During the historical transfer,
+inspect `gitrepository/nixos` and compare the selected Git commit instead.
+
+
 ```bash
-k3s kubectl -n flux-system get gitrepository/nixos kustomization/cert-manager kustomization/issuers -o yaml
+k3s kubectl -n flux-system get ocirepository/nixos kustomization/cert-manager kustomization/issuers -o yaml
 k3s kubectl -n flux-platform get ocirepository,helmrelease -o yaml
 helm history cert-manager -n cert-manager
 k3s kubectl -n cert-manager get deployment,pods
@@ -129,7 +134,7 @@ k3s kubectl get clusterissuer/step-ca -o json |
     .type == "Ready" and .status == "True" and .observedGeneration == $g)'
 ```
 
-- Require current Ready conditions and the selected SHA for the Git artifact
+- Require current Ready conditions and the selected digest for the configuration artifact
   and both roots. The cert-manager root owns two entries and must become
   healthy before the issuer root applies its one entry. Check artifact
   digest, runtime image IDs, established CRDs, webhook and Helm startup check.

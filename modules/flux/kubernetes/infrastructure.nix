@@ -1,4 +1,7 @@
-{infrastructurePath}: {
+{
+  infrastructurePath,
+  sourceKind ? "GitRepository",
+}: {
   apiVersion = "kustomize.toolkit.fluxcd.io/v1";
   kind = "Kustomization";
   metadata = {
@@ -7,7 +10,7 @@
   };
   spec = {
     sourceRef = {
-      kind = "GitRepository";
+      kind = sourceKind;
       name = "nixos";
     };
     path = infrastructurePath;

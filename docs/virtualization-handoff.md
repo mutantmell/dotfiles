@@ -64,11 +64,12 @@ CLI tools from a standalone pinned nixpkgs shell on Erebonia.
 
 ## Verification and recovery
 
-On Erebonia check the selected source, each root's applied revision,
+For the historical Git transfer, inspect `gitrepository/nixos` instead of
+the current OCI source. Check the selected source, each root's applied revision,
 the original Helm history, KVM allocation and guest state.
 
 ```sh
-k3s kubectl -n flux-system get gitrepository/nixos
+k3s kubectl -n flux-system get ocirepository/nixos
 k3s kubectl -n flux-system get kustomization
 k3s kubectl -n flux-platform get helmrelease/multus
 k3s kubectl -n kubevirt get kubevirt,deploy,ds

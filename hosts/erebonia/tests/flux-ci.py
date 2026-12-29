@@ -30,16 +30,14 @@ for name, filename, dependencies in [
     assert root["metadata"] == {"name": name, "namespace": "flux-system"}
     assert spec["wait"] and not spec["prune"]
     assert [item["name"] for item in spec.get("dependsOn", [])] == dependencies
-    source = "nixos" if name.startswith("kyverno") else "${ciSource}"
-    assert spec["sourceRef"] == {"kind": "GitRepository", "name": source}
+    assert "postBuild" not in spec
+    assert spec["sourceRef"] == {"kind": "OCIRepository", "name": "nixos"}
     assert spec["path"] == "./hosts/erebonia/kubernetes/workloads/" + name
-    if source != "nixos":
-        assert spec["postBuild"] == {"substituteFrom": [{"kind": "ConfigMap", "name": source}]}
     for item in boundary:
         if item["kind"] == "Namespace":
             namespaces.add(item["metadata"]["name"])
         for rule in item.get("rules", []):
-            assert not (set(rule["resources"]) & {"*", "gitrepositories", "kustomizations"})
+            assert not (set(rule["resources"]) & {"*", "gitrepositories", "ocirepositories", "kustomizations"})
             assert not (set(rule["verbs"]) & {"*", "delete", "impersonate"})
             if rule.get("resourceNames") is None:
                 assert rule["verbs"] == ["list"] and rule["resources"] in (["replicasets"], ["pods"])
@@ -74,7 +72,7 @@ for name in ("container", "initContainer"):
 deployment = inventory["Deployment", "woodpecker-agent"]["spec"]
 assert deployment["replicas"] == 1 and deployment["strategy"] == {"type": "Recreate"}
 agent, = deployment["template"]["spec"]["containers"]
-assert agent["image"] == "${agent}" and agent["imagePullPolicy"] == "Never"
+assert agent["image"] == "${agent}" and agent["imagePullPolicy"] == "IfNotPresent"
 assert [v["value"] for v in agent["env"] if v["name"] == "WOODPECKER_MAX_WORKFLOWS"] == ["1"]
 assert [v["valueFrom"]["secretKeyRef"] for v in agent["env"] if v["name"] == "WOODPECKER_AGENT_SECRET"] == [
     {"name": "woodpecker-agent-secret", "key": "WOODPECKER_AGENT_SECRET"}
@@ -86,7 +84,7 @@ for rule, host in zip(egress[2:], addresses, strict=True):
 vm = inventory["VirtualMachine", "woodpecker-ci-worker"]["spec"]
 assert vm["runStrategy"] == "Always"
 disk, scratch, credential = vm["template"]["spec"]["volumes"]
-assert disk["containerDisk"] == {"image": "${ciWorker}", "imagePullPolicy": "Never"}
+assert disk["containerDisk"] == {"image": "${ciWorker}", "imagePullPolicy": "IfNotPresent"}
 assert scratch["emptyDisk"] == {"capacity": "100Gi"}
 assert credential == {"name": "credential", "secret": {"secretName": "woodpecker-ci-worker-secret"}}
 disks = vm["template"]["spec"]["domain"]["devices"]["disks"]

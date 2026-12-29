@@ -45,7 +45,7 @@ for i, (root, name, publisher) in enumerate(zip(roots, names, publishers, strict
     assert identity(root) == ("Kustomization", "flux-system", name)
     spec = root["spec"]
     assert spec["serviceAccountName"] == publisher
-    assert spec["sourceRef"] == {"kind": "GitRepository", "name": "nixos"}
+    assert spec["sourceRef"] == {"kind": "OCIRepository", "name": "nixos"}
     assert spec["path"] == "./hosts/erebonia/kubernetes/workloads/" + name
     assert spec["prune"] is False and spec["wait"] is True
     assert spec.get("dependsOn", []) == ([{"name": names[i - 1]}] if i else [])

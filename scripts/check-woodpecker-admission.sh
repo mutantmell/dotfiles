@@ -54,17 +54,17 @@ deny() {
 }
 images=$(k3s kubectl get clusterpolicy.kyverno.io restrict-image-registry-in-builds -o json |
   jq -ec '.spec.rules[] | select(.name=="validate-registry").validate.foreach[0].deny.conditions.all[0].value')
-clone=$(jq -er '.[] | select(startswith("localhost/woodpecker-plugin-git@sha256:"))' <<<"$images")
-init=$(jq -er '.[] | select(startswith("localhost/woodpecker-workspace-init@sha256:"))' <<<"$images")
+clone=$(jq -er '.[] | select(startswith("127.0.0.1:5000/woodpecker-plugin-git@sha256:"))' <<<"$images")
+init=$(jq -er '.[] | select(startswith("127.0.0.1:5000/woodpecker-workspace-init@sha256:"))' <<<"$images")
 pod=$(jq -cn --arg clone "$clone" '
   {allowPrivilegeEscalation:false,capabilities:{drop:["ALL"]}} as $security |
   {apiVersion:"v1",kind:"Pod",metadata:{name:"ci-admission-probe"},spec:{
     runtimeClassName:"runsc",serviceAccountName:"woodpecker-build-step",automountServiceAccountToken:false,
     securityContext:{runAsNonRoot:true,runAsUser:1000,seccompProfile:{type:"RuntimeDefault"}},
     initContainers:[{name:"init-clone",image:"busybox:stable-musl",imagePullPolicy:"Always",securityContext:$security}],
-    containers:[{name:"clone",image:$clone,imagePullPolicy:"Never",securityContext:$security}]}}')
+    containers:[{name:"clone",image:$clone,imagePullPolicy:"IfNotPresent",securityContext:$security}]}}')
 probe <<<"$pod" | jq -e --arg init "$init" '
-  .spec.initContainers[0] | .image==$init and .imagePullPolicy=="Never"'
+  .spec.initContainers[0] | .image==$init and .imagePullPolicy=="IfNotPresent"'
 deny '.spec.runtimeClassName="runc-kvm"' require-runsc
 deny '.spec.serviceAccountName="default"' require-build-identity
 deny '.spec.automountServiceAccountToken=true' require-build-identity

@@ -43,7 +43,7 @@ spec:
       volumes:
         - containerDisk:
             image: "${ciWorker}"
-            imagePullPolicy: Never
+            imagePullPolicy: IfNotPresent
           name: rootdisk
         - emptyDisk:
             capacity: 100Gi

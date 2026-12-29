@@ -1,7 +1,7 @@
 # Deployment from a NixOS generation
 
 Erebonia runs the [NixOS-managed Flux Operator bootstrap](cluster-ownership.md).
-The [infrastructure root](../../modules/flux/infrastructure.nix)
+The [infrastructure root](../../modules/flux/oci.nix)
 enrolls the [privileged inventory](../../hosts/erebonia/kubernetes/infrastructure/)
 at the selected commit. The inventory defines child Kustomizations and their
 permissions. Follow the [one-time transfer](#transfer-the-existing-erebonia-cluster)
@@ -25,12 +25,14 @@ shared module can still affect an enrolled guest at its next poll.
 ## Selecting a commit
 
 The [Erebonia configuration](../../hosts/erebonia/k3s/flux.nix) takes the
-full dotfiles `self.rev` from the flake that builds the system. NixOS
-supplies the public CA Secret and the commit-pinned GitRepository
-`flux-system/nixos` directly from the [Git module](../../modules/flux/git.nix)
-under the `flux-root` AddOn. The separate `flux-infrastructure` AddOn
-points Flux at `./hosts/erebonia/kubernetes/infrastructure`. Leave FluxInstance
-sync unset. k3s retries these manifests as the CRDs become available.
+full dotfiles `self.rev` from the flake that builds the system. The build
+records that revision in a Flux OCI artifact containing the
+host and shared Kubernetes trees. It resolves CI image references from the
+final Skopeo layouts before packaging. The [OCI module](../../modules/flux/oci.nix)
+publishes the resulting manifest digest in OCIRepository `flux-system/nixos`
+through the `flux-root` AddOn. The `flux-infrastructure` AddOn points Flux at
+`./hosts/erebonia/kubernetes/infrastructure`. Leave FluxInstance sync unset.
+k3s retries these manifests as the CRDs become available.
 
 The infrastructure root uses the existing `kustomize-controller` account.
 This is administrative access. Treat changes under `modules/flux/`,
@@ -42,8 +44,9 @@ write Kustomizations, impersonate installers or change their own permissions.
 
 The root applies namespaces, publisher accounts, admission controls and
 child Kustomizations. Each chain starts after its parent's apply succeeds.
-The parents disable pruning and do not wait on their children. A failed or
-missing CI image input therefore leaves the other chains free to reconcile.
+The parents disable pruning and do not wait on their children.
+An invalid CI image blocks the generation build. After publication,
+unrelated chains can reconcile independently of a failed CI workload.
 Check the children individually. Root readiness only confirms publication.
 
 Build releases from a clean published commit reachable on the internal
@@ -68,38 +71,29 @@ on the topic branch before running full preflight. The Erebonia system
 and `host-eval-erebonia` require a clean Git checkout with a revision.
 A local commit suffices for evaluation. Publish it before deployment.
 
-Keep the commit reachable for every supported rollback generation, even
-after a history rewrite or repository restore. A Nix GC root retains the
-SHA and bootstrap artifacts. Forgejo must retain Git history. A missing
-commit must leave the source degraded. Never substitute a branch tip.
-Unrelated dotfiles changes can advance the selected SHA on the next host rebuild.
+Keep the review history reachable for audit. Retain the complete Nix closure
+of each rollback generation. The same Git revision can produce different
+worker disks and OCI digests. A commit hash alone cannot recover those bytes.
 
 ## Switching layouts and rolling back
 
-For a cluster already using the Git infrastructure parent, activate the reviewed
-generation normally. Skip the one-time retirement procedure below. Keep the
-previous closure and both Git commits reachable. The previous generation points
-at `kubernetes/infrastructure/erebonia` and `kubernetes/clusters/erebonia` in
-its own revision. The new one uses the [host layout](cluster-ownership.md#three-layer-repository-layout).
-Switch or roll back the whole generation, including its trusted path, source
-pin and verified CI inputs. Avoid changing only the live GitRepository commit.
-Use matching revisions of the handoff tools and manifests for any legacy transfer.
-
-The AddOns, Git artifacts and CI import can converge at different times.
-A path missing from the other revision can temporarily fail reconciliation.
-Leave the existing objects and their ownership intact. Verify both source
-artifacts, the selected CI map and all parent and child paths, Ready conditions
-and applied revisions before accepting the switch. If a mismatch persists,
-check the Git fetch and CI import, then repair delivery or reactivate the
-retained generation. Never delete a root or enable pruning to clear a path error.
+Follow the [OCI cutover procedure](../operations/erebonia-oci.md) to migrate
+an existing Git-backed cluster. Switch or roll back the entire generation,
+including its trusted path, digest, registry trees and matching Saint-Arkh
+configuration. Never change only the live source pin. The AddOns, registry
+and consumers can converge at different times. Keep the roots intact and
+check every applied revision before reopening CI. A cold pull for a superseded
+digest can fail even when a retained generation still contains it.
 
 ## Prerequisites for enabling a root
 
-- Confirm anonymous HTTPS reads of the public dotfiles repository from
-  the cluster network. NixOS supplies only the public internal CA certificate
-  in the `nixos-git-ca` Secret referenced by the GitRepository. Flux receives
-  no Forgejo account or token. Keep certificate verification enabled. If
-  access fails, check repository visibility, DNS and CA trust before rollout.
+- Verify both [registry listeners](../../hosts/erebonia/k3s/registry.nix).
+  Flux fetches `oci://10.42.0.1:5001/clusters/erebonia` through the CNI
+  gateway. The listener binds before the gateway exists. Keep the port closed
+  on external interfaces. Containerd pulls local images from `127.0.0.1:5000`.
+  Each listener requires its own client identity. Keep external registries
+  independent of this host registry.
+
 - Prepare an isolated workload namespace with appropriate admission and
   runtime restrictions. Review the root's target namespace, inventory and
   role bindings. Deployments allow running code and mounting namespace
@@ -130,7 +124,8 @@ retained generation. Never delete a root or enable pruning to clear a path error
 
 ## Transfer the existing Erebonia cluster
 
-Use this only after the three legacy workload handoffs. A new cluster skips
+This historical procedure requires the matching Git-based generation and
+checkout. Finish it before migrating to OCI. Use it only after the three legacy workload handoffs. A new cluster skips
 the retirement command. Keep independent admin access and a current backup.
 Deploy the ownership change alone, with the same workload pins and credentials.
 No CI drain or VM replacement is planned for this change.
@@ -181,23 +176,25 @@ and its storage, DNS, identity and networking available through core host
 services independently of Flux. Keep host repair available without k3s.
 These bootstrap measures do not establish WAN independence for other add-ons.
 
-During a slow Calvard boot, allow Forgejo to start after Flux. The Git source
-can report a fetch failure while the host and controllers are healthy. Cached
-workloads can keep running. On a cold start Flux may have no artifact at all.
-When Forgejo returns, expect automatic convergence without a host switch,
-manual reconcile or service restart. Use the following commands to inspect the enabled root.
+Erebonia can reconcile the retained source without a running Forgejo.
+Repository checkout by CI, remote charts and external images still need
+their respective services. The host generates fresh TLS material under
+`/run/static-oci` on boot. The `flux-oci-tls` service publishes the source
+client identity in `flux-system/nixos-oci-tls` and periodically repairs it.
+The containerd identity stays on the host. Check the following on Erebonia.
 
 ```sh
-systemctl status k3s
-k3s kubectl -n flux-system get fluxinstance,gitrepository,kustomization
-k3s kubectl -n flux-system get gitrepository/nixos -o yaml
+systemctl status k3s nginx static-oci-pki
+journalctl -b -u flux-oci-tls
+k3s kubectl -n flux-system get fluxinstance,ocirepository,kustomization
+k3s kubectl -n flux-system get ocirepository/nixos -o yaml
 k3s kubectl -n flux-system get kustomization/infrastructure -o yaml
 ```
 
-Compare the selected SHA with `spec.ref.commit`, `status.artifact.revision`
-and `status.lastAppliedRevision`. Check current Ready conditions, inventory,
-rollout and Pod image IDs. If stale, inspect the k3s AddOn, namespace, CRDs,
-CA chain, anonymous read access and commit retention. Repair the
+Compare the built manifest digest with `spec.ref.digest`,
+`status.artifact.revision` and `status.lastAppliedRevision`. Check current
+Ready conditions, inventory, rollout and Pod image IDs. If stale, inspect
+the k3s AddOn, namespace, CRDs, TLS provisioning and Nginx. Repair the
 failed dependency and observe the next retry. Keep private values out of logs.
 
 For maintenance, suspend the Kustomization before changing desired state.
@@ -205,7 +202,7 @@ Use `--field-manager=flux-client-side-apply` when patching `spec.suspend`
 or requesting reconciliation on a Git-managed child. Ordinary kubectl
 edits may be discarded when the parent next applies its inventory.
 If the source must also pause, suspend it second. The host may still update
-the selected commit. Before resuming workloads, confirm the intended
+the selected digest. Before resuming workloads, confirm the intended
 generation, source revision, image availability and prune scope. Resume the
 source first if needed and wait for its artifact to match. Select a retained
 generation to restore the old pin. Persisted workloads may run before Flux
@@ -213,7 +210,7 @@ converges.
 
 ## Retiring a root
 
-Treat disabling Git delivery or returning to a generation that predates it
+Treat disabling source delivery or returning to a generation that predates it
 as an ownership handoff. Removing the manifest does not remove the live
 resources. Deleting a pruning Kustomization can delete its workloads.
 
@@ -273,8 +270,8 @@ verify API, node, core pods, networking and KubeVirt health.
 
 Run `./scripts/run-checks.sh static-oci` for the build checks. Run
 `nix build -L --no-link .#flux-static-oci` on x86_64 Linux with KVM for the
-[isolated VM](../../tests/modules/flux-static-oci.nix). Erebonia retains its
-Git source and verified CI preloads. The VM uses no Git server and exercises a
+[isolated VM](../../tests/modules/flux-static-oci.nix). The VM uses the Erebonia registry module
+without a Git server and exercises a
 small Deployment with a persistent volume and a restricted publisher.
 
 [The builder](../../lib/common/cluster/static-oci/bundle.nix) packages an
@@ -288,8 +285,7 @@ one local dockerTools archive or executable stream and its expected source
 tag. Skopeo writes an OCI layout with gzip layers. Allow temporary space for
 the entire archive when converting a stream. Use the **output** manifest
 digest from `index.json` when resolving workload references. Conversion
-changes the digest from the existing preload path. Keep the Git pilot and
-Erebonia on their existing pins until consumers migrate together.
+changes the digest from the legacy preload path. Update all consumers together.
 
 [The Nginx configuration](../../lib/common/cluster/static-oci/default.nix)
 maps each declared repository to a whole immutable OCI layout output. Nix
@@ -302,8 +298,8 @@ ORAS and Skopeo produce that type here. The builder links only verified
 files into a dedicated static root. Nginx serves the links directly.
 Evaluation never reads a built layout.
 
-Use a dedicated TLS virtual host restricted to trusted readers. Every
-export is readable without authentication by clients that can reach it.
+Use a dedicated TLS virtual host restricted to trusted readers. The
+static location builder relies on the enclosing virtual host for client authentication.
 The server supports digest pulls only. It has no tag discovery, uploads,
 deletion, independent data store or global containerd mirror. Bootstrap
 images are preloaded separately.

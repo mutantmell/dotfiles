@@ -1,10 +1,10 @@
-# Render the Git inputs for standalone admission and legacy k3s fixtures.
+# Resolve the same OCI image references as the host for the admission checks.
 {
   pkgs,
   images,
 }: let
-  inherit (import ../../lib/common/cluster/local-images {inherit pkgs images;}) refs;
-  tree = import ./flux-tree.nix {
+  inherit (import ../../hosts/erebonia/k3s/woodpecker-oci.nix {inherit pkgs images;}) refs;
+  tree = import ../../lib/common/cluster/flux-tree.nix {
     inherit (pkgs) lib;
     host = "erebonia";
   };
