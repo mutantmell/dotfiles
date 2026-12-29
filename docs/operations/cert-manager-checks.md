@@ -122,7 +122,6 @@ Return to [adoption](../cert-manager-handoff.md#apply).
 These checks use the current OCI source. During the historical transfer,
 inspect `gitrepository/nixos` and compare the selected Git commit instead.
 
-
 ```bash
 k3s kubectl -n flux-system get ocirepository/nixos kustomization/cert-manager kustomization/issuers -o yaml
 k3s kubectl -n flux-platform get ocirepository,helmrelease -o yaml
