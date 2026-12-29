@@ -4,15 +4,13 @@
   inherit (import ../../hosts/erebonia/k3s/flux-bootstrap.nix {inherit pkgs;}) bootstrapModule archives;
   root = import ../../modules/flux/kubernetes/infrastructure.nix {infrastructurePath = infra;};
   release = version: let
-    fixture = import ./flux-selection.nix {inherit pkgs version;};
-    image = pkgs.runCommand "proof-layout" {} ''
-      mkdir -p "$out/blobs/sha256"
-      cp ${fixture}/{index.json,oci-layout} "$out"
-      for file in ${fixture}/blobs/sha256:*; do
-        cp "$file" "$out/blobs/sha256/''${file##*:}"
-      done
-    '';
-    tree = pkgs.runCommand "proof-tree" {nativeBuildInputs = [pkgs.kustomize];} ''
+    fixture = import ./flux-proof.nix {inherit pkgs version;};
+    image = import ../../lib/common/cluster/static-oci/image.nix {
+      inherit pkgs;
+      archive = fixture.image;
+      sourceTag = "${fixture.name}:${version}";
+    };
+    tree = pkgs.runCommand "proof-tree" {nativeBuildInputs = [pkgs.kustomize pkgs.jq];} ''
       mkdir -p "$out/${infra}" "$out/hosts/erebonia/kubernetes/workloads/pilot"
       cd "$out/${infra}"
       cp ${./flux-pilot}/pilot.yaml .
@@ -20,8 +18,12 @@
       kustomize create --autodetect
       kustomize build >/dev/null
       cd ../workloads/pilot
-      sed 's/127.0.0.1:5000/${registry}/' ${fixture}/deployment.yaml >deployment.yaml
-      grep -F "${registry}/proof@$(cut -d@ -f2 ${fixture}/ref)" deployment.yaml
+      ${fixture.writeTemplate}
+      digest=$(jq -er '.manifests | select(length == 1) | .[0].digest' ${image}/index.json)
+      IMAGE="${fixture.name}@$digest" bash ${./flux-render.sh} template |
+        sed 's/127.0.0.1:5000/${registry}/' >deployment.yaml
+      unlink template
+      grep -F "${registry}/proof@$digest" deployment.yaml
     '';
     bundle = import ../../lib/common/cluster/static-oci/bundle.nix {
       inherit pkgs tree;

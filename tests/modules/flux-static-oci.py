@@ -56,7 +56,22 @@ def assert_missing(path: str) -> None:
     machine.succeed(request(path).replace("-fsS", "-sS") + " -o /dev/null -w '%{http_code}' | grep -Fx 404")
 
 
-def evict(image: str, config: str, layer: str) -> None:
+def image_digests(image: str) -> tuple[str, str, str]:
+    # The single-layer snapshot key is the uncompressed diff ID. The registry
+    # and containerd content store address the compressed layer separately.
+    config, layer = machine.succeed(
+        manifest(image) + """ | jq -er 'select(.layers | length == 1)
+        | select(.layers[0].mediaType == "application/vnd.oci.image.layer.v1.tar+gzip")
+        | .config.digest,.layers[0].digest'"""
+    ).split()
+    snapshot = machine.succeed(
+        request("proof/blobs/" + config) + " | jq -er '.rootfs.diff_ids | select(length == 1) | .[0]'"
+    ).strip()
+    assert layer != snapshot
+    return config, layer, snapshot
+
+
+def evict(image: str, config: str, layer: str, snapshot: str) -> None:
     machine.succeed(
         "k3s crictl ps -a --state Exited --name '^proof$' -q | xargs -r k3s crictl rm",
         f"k3s crictl --timeout 60s rmi {registry}/proof@{image}",
@@ -64,7 +79,7 @@ def evict(image: str, config: str, layer: str) -> None:
     machine.wait_until_succeeds(
         "set -eo pipefail; k3s ctr images ls >/tmp/images; k3s ctr content ls >/tmp/content; "
         "k3s ctr snapshots ls >/tmp/snapshots; "
-        f"! grep -E '{image}|{config}|{layer}' /tmp/{{images,content,snapshots}}",
+        f"! grep -E '{image}|{config}|{layer}|{snapshot}' /tmp/{{images,content,snapshots}}",
         timeout=90,
     )
     machine.fail(f"k3s crictl inspecti {registry}/proof@{image}")
@@ -102,10 +117,10 @@ YAML""")
         machine.succeed(curl + url)
         machine.succeed(
             manifest(a) + f" -I | grep -Fi 'docker-content-digest: {a}'",
-            manifest(a) + " -I | grep -Fi 'content-type: application/vnd.docker.distribution.manifest.v2+json'",
+            manifest(a) + " -I | grep -Fi 'content-type: application/vnd.oci.image.manifest.v1+json'",
             manifest(a) + f" | sha256sum | grep '^{a[7:]}'",
         )
-        config, layer = machine.succeed(manifest(a) + " | jq -r '.config.digest,.layers[0].digest'").split()
+        config, layer, snapshot = image_digests(a)
         blob = request("proof/blobs/" + layer)
         machine.succeed(
             blob + " -I | grep -Fi 'content-type: application/octet-stream'",
@@ -141,7 +156,7 @@ YAML""")
     with subtest("Cold replacement fails until reconciliation advances"):
         machine.succeed(pilot + "scale deploy/proof --replicas=0")
         machine.wait_until_succeeds(pilot + "get pods -l app=proof -o json | jq -e '.items|length==0'", timeout=90)
-        evict(a, config, layer)
+        evict(a, config, layer, snapshot)
         machine.succeed(pilot + "scale deploy/proof --replicas=1")
         machine.wait_until_succeeds(f"grep -E 'HEAD /v2/proof/manifests/{a} HTTP/.* 404 .*containerd' /var/log/nginx/registry.log", timeout=90)
         machine.wait_until_succeeds(
@@ -150,7 +165,7 @@ YAML""")
         machine.succeed(patch + """'{"spec":{"suspend":false}}'""")
         b, selected = check("b")
         assert a != b and cb == selected
-        config_b, layer_b = machine.succeed(manifest(b) + " | jq -r '.config.digest,.layers[0].digest'").split()
+        config_b, layer_b, snapshot_b = image_digests(b)
         source_layer_b = machine.succeed(
             request("clusters/test/manifests/" + cb)
             + """ | jq -er '.layers | select(length == 1) | .[0]
@@ -162,7 +177,7 @@ YAML""")
         assert_missing("proof/manifests/" + b)
         assert machine.succeed(pilot + "exec deploy/proof -- cat /data/history").splitlines() == ["a", "a", "b", "a"]
     with subtest("Boot retained B after image eviction and refetch the source"):
-        evict(b, config_b, layer_b)
+        evict(b, config_b, layer_b, snapshot_b)
         # Stop the writer before clearing the log so only post-boot GETs count.
         machine.succeed(f"nix-env -p {profile} --set $(readlink -f /run/current-system/specialisation/b)",
                         f"{profile}/bin/switch-to-configuration boot",

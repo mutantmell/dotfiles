@@ -283,6 +283,14 @@ records provenance. The digest of the final OCI manifest selects the exact
 bytes. The fixture uses the same synthetic revision for two different image
 builds and binds each configuration to its matching image digest.
 
+[The image converter](../../lib/common/cluster/static-oci/image.nix) accepts
+one local dockerTools archive or executable stream and its expected source
+tag. Skopeo writes an OCI layout with gzip layers. Allow temporary space for
+the entire archive when converting a stream. Use the **output** manifest
+digest from `index.json` when resolving workload references. Conversion
+changes the digest from the existing preload path. Keep the Git pilot and
+Erebonia on their existing pins until consumers migrate together.
+
 [The Nginx include](../../lib/common/cluster/static-oci/default.nix) takes
 a mapping from repository names to whole immutable OCI layout outputs.
 Each layout must contain one SHA-256 image manifest. The renderer checks
