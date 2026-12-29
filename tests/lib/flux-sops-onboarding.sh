@@ -34,7 +34,7 @@ reject() {
 mkdir extra
 onboard
 [[ -z $(find hosts/machine/secrets -type f) ]]
-identity=extra/persist/var/lib/flux/age.key
+identity=extra/persist/var/lib/sops-flux/age.key
 [[ $(stat -c %a "$identity") == 400 && $(stat -c %a "$(dirname "$identity")") == 700 ]]
 backup=$PASSAGE_DIR/clusters/machine/age.key.age
 sha256sum .sops.yaml "$identity" "$backup" >state
@@ -90,4 +90,4 @@ if REMOTE_HOST=wrong bash scripts/setup-flux-secrets.sh machine --target root@fi
 fi
 [[ ! -e leaked && ! -e remote ]]
 REMOTE_HOST=machine bash scripts/setup-flux-secrets.sh machine --target root@fixture
-cmp -s "$identity" remote/persist/var/lib/flux/age.key
+cmp -s "$identity" remote/persist/var/lib/sops-flux/age.key

@@ -142,7 +142,7 @@ git diff --cached -- .sops.yaml
 There are no plaintext fields to fill in. The script generates or reuses
 `clusters/erebonia/age.key` in Passage. The SSH step verifies the hostname
 and persistent mount, then installs the key directly as root at
-`/persist/var/lib/flux/age.key`, mode 0400 inside a 0700 directory. Repeating
+`/persist/var/lib/sops-flux/age.key`, mode 0400 inside a 0700 directory. Repeating
 the command checks the same key. Omitting `--target` prepares only the
 Passage backup and public registry.
 

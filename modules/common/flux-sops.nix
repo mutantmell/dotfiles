@@ -12,7 +12,7 @@
   recipient = lib.removePrefix "  - ${anchor} " (builtins.head matches);
 in {
   services.flux.sops = lib.mkIf (matches != []) {
-    ageKeyFile = "/persist/var/lib/flux/age.key";
+    ageKeyFile = "/persist/var/lib/sops-flux/age.key";
     ageRecipientFile = assert lib.assertMsg (builtins.length matches == 1 && builtins.match "age1pq1[a-z0-9]+" recipient != null)
     "Expected one public PQ recipient for ${anchor} in .sops.yaml";
       toString (pkgs.writeText "flux-recipient" "${recipient}\n");

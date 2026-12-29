@@ -96,7 +96,7 @@ echo "Verified passage:$entry. Review and commit the public recipient in .sops.y
 installer=$(cat <<'INSTALL'
 set -eu
 umask 077
-dir=${1:-}/persist/var/lib/flux
+dir=${1:-}/persist/var/lib/sops-flux
 key=$dir/age.key
 test ! -L "$dir"
 install -d -m 0700 "$dir"

@@ -10,7 +10,7 @@ in {
   options.services.flux.sops.ageKeyFile = lib.mkOption {
     type = lib.types.nullOr lib.types.str;
     default = null;
-    example = "/persist/var/lib/flux/age.key";
+    example = "/persist/var/lib/sops-flux/age.key";
     description = ''
       Absolute runtime path to a dedicated age identity for Flux SOPS
       decryption. A non-null value publishes flux-system/sops-age.

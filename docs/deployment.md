@@ -93,7 +93,7 @@ and [host identity](host-identity.md) cover related operator work.
 For hosts with Flux Operator enabled, the wrapper also runs
 [cluster identity enrollment](secrets.md#flux-cluster-identities) after
 backing up the host keys. It stages the independent Passage identity
-`clusters/<host>/age.key` at `/persist/var/lib/flux/age.key` mode 0400
+`clusters/<host>/age.key` at `/persist/var/lib/sops-flux/age.key` mode 0400
 through `--extra-files`. If enrollment changes the public recipient registry,
 it stops before partitioning. Review and publish the registry alongside the other host changes, then rerun from a clean
 checkout of that revision. Use the standalone enrollment command on a
