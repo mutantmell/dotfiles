@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Variables are consumed by functions sourced below.
+# shellcheck disable=SC2034,SC1090
 set -euo pipefail
 # No operator files, external services, or real credentials.
 export HOME=$PWD/home
@@ -22,7 +24,15 @@ sed "s|/dev/shm/dev-machine|$tmp|g; s|/workspaces/|$PWD/workspaces/|g" "$INSTALL
 tea() {
   if [[ $1 == login && $2 == add ]]; then
     [[ $GITEA_SERVER_TOKEN == fake-forgejo && $* == *--git-credentials* ]]
-    printf success >"$TEA_CONFIG_HOME/login"
+    cat >"$TEA_CONFIG_HOME/config.yml" <<'YAML'
+logins:
+  - name: forgejo.internal
+    user: cc
+    url: https://forgejo.internal
+    token: fake-forgejo
+    default: true
+YAML
+    command tea login helper setup
   fi
 }
 export -f tea
@@ -52,14 +62,16 @@ COMMIT_EMAIL=test@example.invalid
 echo fake-forgejo >forgejo
 echo fake-woodpecker >woodpecker
 provision_credentials demo host org/repo
-[[ -s $TEA_CONFIG_HOME/login ]]
+[[ -s $TEA_CONFIG_HOME/config.yml ]]
+git config --global --get-all credential.https://forgejo.internal.helper | grep -qxF '!tea login helper'
+printf 'protocol=https\nhost=forgejo.internal\n\n' | command tea login helper get | grep -qx 'password=fake-forgejo'
 [[ $(stat -c %a "$tmp/woodpecker.header") == 600 ]]
 grep -qx 'Authorization: Bearer fake-woodpecker' "$tmp/woodpecker.header"
 [[ $(git -C workspaces/demo remote get-url fork) == https://forgejo.internal/cc/repo.git ]]
 [[ $(git -C workspaces/demo remote get-url --push origin) == no_push_to_origin ]]
 provision_credentials demo host ""
-[[ ! -e $TEA_CONFIG_HOME/login && ! -e "$tmp/woodpecker.header" ]]
+[[ ! -e $TEA_CONFIG_HOME/config.yml && ! -e "$tmp/woodpecker.header" ]]
 if provision_credentials demo host org/wrong; then exit 1; fi
 container="$container"$'\n'"$container"
 if provision_credentials demo host org/repo; then exit 1; fi
-[[ ! -e $TEA_CONFIG_HOME/login ]]
+[[ ! -e $TEA_CONFIG_HOME/config.yml ]]

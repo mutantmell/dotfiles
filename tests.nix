@@ -46,7 +46,7 @@ in {
       flux-bootstrap = (import ./tests/lib/cluster-dependencies.nix {inherit pkgs;}).bootstrapTest;
       dev-machine-credentials =
         pkgs.runCommand "dev-machine-credentials" {
-          nativeBuildInputs = [pkgs.gitMinimal pkgs.jq];
+          nativeBuildInputs = [pkgs.gitMinimal pkgs.jq pkgs.tea];
           DEV_MACHINE_BODY = ./packages/dev-machine/dev-machine-body.sh;
           INSTALLER = ./packages/dev-machine/install-credentials.sh;
         } ''
