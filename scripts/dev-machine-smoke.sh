@@ -300,7 +300,7 @@ check_absent "operator SSH agent absent" printenv SSH_AUTH_SOCK
 if [[ ${TEA_CONFIG_HOME:-} == /dev/shm/dev-machine/tea ]]; then
   check "credential directory uses tmpfs" test "$(stat -f -c %T /dev/shm)" = tmpfs
   check_absent "no duplicate Git credential file" test -e "$HOME/.config/tea/git-credentials"
-  check_absent "no global Woodpecker token" printenv WOODPECKER_TOKEN
+  check "no global Woodpecker token" test -z "${WOODPECKER_TOKEN:-}"
   if [[ -s /dev/shm/dev-machine/woodpecker.header ]]; then
     check "private CI authorization header" test "$(stat -c %a /dev/shm/dev-machine/woodpecker.header)" = 600
     check "CI server configured" test -s /dev/shm/dev-machine/server
