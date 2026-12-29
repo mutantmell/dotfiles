@@ -63,7 +63,7 @@ in {
     layer = "sha256:5f285f73a75fb2cbb89c77773f03d5e19c3b01f66960355de48df34e0970bcfa";
   };
   flux = {
-    version = "2.8.8";
+    version = "2.10.2";
     namespace = fluxNamespace;
     # Real chart-only comparison with the current Operator image.
     comparisonChart = {
