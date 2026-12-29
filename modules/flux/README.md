@@ -27,6 +27,8 @@ See [cluster ownership](../../docs/design/cluster-ownership.md).
 For SOPS decryption set `services.flux.sops.ageKeyFile` to an absolute runtime
 path supplied by the host and `services.flux.sops.ageRecipientFile` to the
 matching public recipient file. The optional `flux-sops-age.service` loads the
-identity into `flux-system/sops-age` under `identity.agekey`. Reserve this
-Secret for bootstrap. Select it explicitly in the trusted child Kustomizations
-that need decryption. See [enrollment](../../docs/secrets.md#flux-cluster-identities).
+identity into `flux-system/sops-age`. It expects an Opaque Secret with
+exactly one entry, `identity.agekey`, matching the verified host file.
+Reserve this Secret for bootstrap. Select it explicitly in the trusted
+child Kustomizations that need decryption and scope publisher permissions
+to their workload namespaces. See [enrollment](../../docs/secrets.md#flux-cluster-identities).

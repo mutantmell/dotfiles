@@ -149,20 +149,23 @@ Passage backup and public registry.
 The only repository change is `.sops.yaml`. The new `&flux_erebonia`
 public recipient enables bootstrap. The rule for
 `hosts/erebonia/kubernetes/**/*.sops.yaml` encrypts `data` and `stringData`
-to the admin and cluster, leaving metadata visible to Kustomize.
+to the admin and cluster. Keep sensitive values out of metadata, which
+stays visible to Kustomize. Verify the effective rule for the workload's
+actual path, especially if another creation rule matches a subdirectory.
 For another cluster, import [the host integration](../modules/common/flux-sops.nix)
 on its bootstrap server alongside the generic Flux module.
 
 Publish the reviewed registry, select the merged revision in the wrapper
 flake and run `nixos-rebuild switch` on Erebonia. Leave the host identity at
 `/persist/var/lib/sops-nix/key.txt` unchanged. The bootstrap unit checks
-the staged key against the registered recipient, publishes it after the
-Operator namespace exists, retries failed delivery and checks every 15
-minutes. A successful oneshot can appear inactive.
+the host key against the registered recipient. Once the Operator namespace
+exists, the unit creates `flux-system/sops-age` if missing and verifies the
+stored Secret. It retries failures and checks every 15 minutes. A successful
+oneshot can appear inactive.
 
 ```bash
 systemctl show flux-sops-age.service -p Result -p ExecMainStatus
-kubectl -n flux-system get secret sops-age -o json | jq -e '.data | keys == ["identity.agekey"]'
+kubectl -n flux-system get secret sops-age -o json | jq -e '.type == "Opaque" and (.data | keys == ["identity.agekey"])'
 ```
 
 ### Enroll a workload
@@ -171,8 +174,9 @@ Create an encrypted Kubernetes Secret with the `.sops.yaml` suffix inside
 the workload package. Use `sops edit` or pipe a Secret from a trusted source
 to `sops encrypt --filename-override "$destination" --input-type yaml --output-type yaml /dev/stdin`
 so SOPS selects the workload rule. Save only ciphertext in the checkout.
-Include it in the native package, grant scoped Secret reconciliation and
-set the following on the owning Flux Kustomization in `flux-system`.
+Include it in the native package. Grant the publisher access to the named
+workload Secret in its destination namespace. Keep `spec.serviceAccountName`
+on the owning Flux Kustomization in `flux-system` and add the following field.
 
 ```yaml
 spec:
@@ -182,9 +186,23 @@ spec:
       name: sops-age
 ```
 
-Keep decryption selection in trusted infrastructure. The publisher must
-never gain access to the bootstrap Secret. Existing Woodpecker credentials
-continue to use their current delivery path until a separate migration.
+Keep decryption selection in trusted infrastructure. The controller reads
+the bootstrap key. Check that the publisher cannot read it directly. For
+example, this command should print `no` for the Woodpecker worker publisher.
+
+```bash
+kubectl -n flux-system auth can-i get secret/sops-age \
+  --as=system:serviceaccount:flux-system:publish-woodpecker-worker
+```
+
+Existing Woodpecker credentials continue to use their current delivery path
+until a separate migration.
+
+Run `./scripts/run-checks.sh kubernetes-ownership` before publishing. It
+checks workload Secret payloads and recipient metadata, renders the packages,
+and uses public keys to test SOPS rule selection. It cannot authenticate
+ciphertext or verify that a private key works. Confirm the owning
+Kustomization reconciles the intended revision after deployment.
 
 ### Recovery and verification
 
@@ -192,8 +210,15 @@ Rerunning the helper checks the existing identity and refuses to replace a
 different key. If the Passage entry is missing, restore it from backup before
 proceeding. Preserve the cluster identity independently when replacing a node.
 To repair a lost key on a running host, rerun the same `--target` command
-and restart `flux-sops-age.service`. Before rotating, plan recipient changes
-and re-encryption of every affected workload.
+and restart `flux-sops-age.service`. If the Kubernetes Secret is missing,
+restarting the unit recreates it from the verified host identity.
+
+The unit rejects a conflicting Secret. Check its type and key names using
+the command above, identify the other writer and verify the host identity
+against the reviewed recipient before replacing anything. A failed check
+leaves the existing Secret available to Flux. Treat unexpected identities
+as a reason to investigate access to the namespace. Before rotating, plan
+recipient changes and re-encryption of every affected workload.
 Disabling the service leaves the Kubernetes Secret and host key in place.
 
 Run `./scripts/run-checks.sh flux-sops-onboarding kubernetes-ownership flux-bootstrap-guards`
