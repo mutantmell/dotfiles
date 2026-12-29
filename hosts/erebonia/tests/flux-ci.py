@@ -49,8 +49,9 @@ for name, filename, dependencies in [
         key = item["kind"], item["metadata"]["name"]
         assert key not in inventory
         if item["kind"] == "Secret":
-            assert item["type"] == "Opaque" and "stringData" not in item
-            field, = item["data"]
+            assert item["type"] == "Opaque" and "data" not in item
+            assert item["metadata"]["annotations"]["kustomize.toolkit.fluxcd.io/substitute"] == "disabled"
+            field, = item["stringData"]
             payloads.append((item["metadata"]["namespace"], key[1], field))
         inventory[key] = item
     assert payloads == ([secrets[name]] if name in secrets else [])

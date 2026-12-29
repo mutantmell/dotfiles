@@ -56,7 +56,7 @@
     # Exercise adoption with synthetic data. The flux-sops VM covers PQ
     # decryption separately, without making any test key a store input.
     yq -i 'del(.spec.decryption)' "$infra/ci/woodpecker-agent-root.yaml"
-    yq -i 'del(.sops) | .data.WOODPECKER_AGENT_SECRET = ("test-only" | @base64)' "$root/woodpecker-agent/secrets/agent.sops.yaml"
+    yq -i 'del(.sops) | .stringData.WOODPECKER_AGENT_SECRET = "test-only"' "$root/woodpecker-agent/secrets/agent.sops.yaml"
     # A local RPC server, Git origin and chart mirror keep the VM offline.
     sed -i 's/saint-arkh.internal/192.0.2.1/' "$root/woodpecker-agent/agent.yaml"
     yq -i '.spec.url = "https://10.42.0.1/charts" | .spec.certSecretRef.name = "nixos-git-ca"' "$root/kyverno-chart/repository.yaml"

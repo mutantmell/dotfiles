@@ -84,8 +84,8 @@ does not restore workload volumes or CI server data.
 A Secret change does not update a running VMI’s disk. Drain both lanes before
 rotating the shared agent credential. Update Saint-Arkh and both
 [Flux Secrets](secrets.md#transfer-woodpecker-credentials-to-flux) together.
-Set the agent’s `data.WOODPECKER_AGENT_SECRET` to the base64-encoded token.
-Set the worker’s `data["agent.env"]` to the base64-encoded line
+Use `sops edit` to set the plain token in `stringData.WOODPECKER_AGENT_SECRET`
+on the agent. In the worker Secret, set `stringData["agent.env"]` to the line
 `WOODPECKER_AGENT_SECRET=<token>` ending with a newline.
 After both roots reconcile the new revision, restart the agent and replace
 the instance from Erebonia. The worker's temporary disk and scratch state are disposable.

@@ -55,8 +55,15 @@ pkgs.testers.runNixOSTest {
             --input-type yaml --output-type yaml /dev/stdin >workload/proof.sops.yaml <<'YAML'
           apiVersion: v1
           kind: Secret
-          metadata: {name: proof, namespace: default}
-          data: {value: cHJvb2Y=}
+          metadata:
+            name: proof
+            namespace: default
+            annotations:
+              kustomize.toolkit.fluxcd.io/substitute: disabled
+          stringData:
+            value: proof
+            agent.env: |
+              WOODPECKER_AGENT_SECRET=${"$"}{fixture}
           YAML
           grep -q 'ENC\[AES256_GCM' workload/proof.sops.yaml
           cat >infra/publisher.yaml <<'YAML'
@@ -91,6 +98,9 @@ pkgs.testers.runNixOSTest {
             prune: false
             sourceRef: {kind: GitRepository, name: nixos}
             path: ./workload
+            postBuild:
+              substitute:
+                fixture: changed
             decryption:
               provider: sops
               secretRef: {name: sops-age}
@@ -105,6 +115,8 @@ pkgs.testers.runNixOSTest {
     ];
   };
   testScript = ''
+    import base64
+    import json
     from datetime import timedelta
 
     machine.start()
@@ -113,6 +125,33 @@ pkgs.testers.runNixOSTest {
         flux + "wait --for=condition=Ready kustomization.kustomize.toolkit.fluxcd.io/proof --timeout=10s",
         timeout=timedelta(minutes=12),
     )
+    def read_secret():
+        return json.loads(machine.succeed("k3s kubectl -n default get secret proof -o json"))
+
+    def reconcile(tag):
+        obj = "kustomization.kustomize.toolkit.fluxcd.io/proof"
+        machine.succeed(flux + f"annotate --overwrite {obj} reconcile.fluxcd.io/requestedAt={tag}")
+        machine.wait_until_succeeds(
+            flux + "get " + obj + " -o jsonpath='{.status.lastHandledReconcileAt}' | grep -qx " + tag,
+            timeout=180,
+        )
+        machine.succeed(flux + "wait --for=condition=Ready " + obj + " --timeout=30s")
+
+    # stringData must survive substitution, converge without another write,
+    # and repair a change to the stored data on the same Secret.
+    original = read_secret()
+    assert {k: base64.b64decode(v).decode() for k, v in original["data"].items()} == {
+        "value": "proof",
+        "agent.env": "WOODPECKER_AGENT_SECRET=${"$"}{fixture}\n",
+    }
+    reconcile("repeat")
+    assert read_secret()["metadata"]["resourceVersion"] == original["metadata"]["resourceVersion"]
+    machine.succeed("""k3s kubectl -n default patch secret proof --type=merge -p '{"data":{"value":"d3Jvbmc="}}'""")
+    reconcile("repair")
+    repaired = read_secret()
+    assert repaired["data"] == original["data"]
+    assert repaired["metadata"]["uid"] == original["metadata"]["uid"]
+
     publisher = " --as=system:serviceaccount:flux-system:publish-proof"
     machine.succeed("k3s kubectl -n default auth can-i get secret/proof" + publisher)
     assert machine.fail(flux + "auth can-i get secret/sops-age" + publisher).strip().startswith("no")

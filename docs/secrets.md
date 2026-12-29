@@ -220,8 +220,11 @@ unprivileged agent. Local CI jobs still share the agent's user and trust boundar
 #### Populate both encrypted files before merge
 
 Run from the PR checkout on Edith with the admin SOPS identity and verified
-root SSH access to Erebonia. The commands below copy the existing agent token and derive the one-line
-systemd environment file. Leave shell tracing off. The old cloud-init Secret
+root SSH access to Erebonia. Both files use `stringData`, so `sops edit`
+shows readable values. The agent takes the plain token and the worker takes
+a single `WOODPECKER_AGENT_SECRET=<token>` line with a final newline.
+The substitution opt-out keeps literal dollar expressions intact. The commands
+below copy the existing token and derive the systemd environment file. Leave shell tracing off. The old cloud-init Secret
 is unnecessary for the copy.
 
 ```bash
@@ -231,13 +234,12 @@ is unnecessary for the copy.
   agent=$root/woodpecker-agent/secrets/agent.sops.yaml
   worker=$root/woodpecker-worker/secrets/agent.sops.yaml
   ssh root@erebonia.internal k3s kubectl -n woodpecker-system get secret woodpecker-agent-secret -o json |
-    jq -er '.data.WOODPECKER_AGENT_SECRET | select(type == "string" and length > 0) | @json' |
-    sops set --value-stdin "$agent" '["data"]["WOODPECKER_AGENT_SECRET"]'
+    jq -ec '.data.WOODPECKER_AGENT_SECRET | @base64d | sub("\n+$"; "") |
+      select(length > 0 and (test("[\r\n]") | not))' |
+    sops set --value-stdin "$agent" '["stringData"]["WOODPECKER_AGENT_SECRET"]'
   sops decrypt --output-type json "$agent" |
-    jq -er '.data.WOODPECKER_AGENT_SECRET | @base64d | sub("\n+$"; "") |
-      select(length > 0 and (test("[\r\n]") | not)) |
-      "WOODPECKER_AGENT_SECRET=\(.)\n" | @base64 | @json' |
-    sops set --value-stdin "$worker" '["data"]["agent.env"]'
+    jq -ec '"WOODPECKER_AGENT_SECRET=\(.stringData.WOODPECKER_AGENT_SECRET)\n"' |
+    sops set --value-stdin "$worker" '["stringData"]["agent.env"]'
 )
 ```
 
@@ -253,8 +255,9 @@ the two ciphertext files and merging. CI cannot verify their contents.
     sops decrypt --output-type json "$root/woodpecker-agent/secrets/agent.sops.yaml"
     sops decrypt --output-type json "$root/woodpecker-worker/secrets/agent.sops.yaml"
   } | jq -se '(.[0].data.WOODPECKER_AGENT_SECRET | @base64d | sub("\n+$"; "")) as $token |
-    length == 3 and .[0].data == .[1].data and ($token | length > 0) and
-    .[2].data == {"agent.env": ("WOODPECKER_AGENT_SECRET=\($token)\n" | @base64)}'
+    length == 3 and ($token | length > 0) and
+    .[1].stringData == {"WOODPECKER_AGENT_SECRET": $token} and
+    .[2].stringData == {"agent.env": "WOODPECKER_AGENT_SECRET=\($token)\n"}'
 )
 ```
 
