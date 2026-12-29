@@ -1,9 +1,12 @@
 """Expose only the verified manifest and its referenced blobs from a single OCI layout."""
 
-# We build the links here primarily to avoid import from derivation (IFD).
-# The digests are only known after the OCI layout is built, so reading them
-# during Nix evaluation would force a build. Revisit a Nix-only implementation
-# when Nix offers a non-experimental way to defer that work to build time.
+# Build the links here to avoid import from derivation (IFD).
+# OCI digests are only known after the layout is built. Reading them
+# during Nix evaluation would force intermediate builds and restrict
+# build parallelism.
+#
+# Revisit this helper if a portable Nix-native builder can construct
+# and validate these trees without requiring IFD.
 
 import hashlib
 import json
