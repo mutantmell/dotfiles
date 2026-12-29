@@ -1,4 +1,6 @@
 """Check local Kustomize inputs and one declared reconciler per object per host."""
+import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -65,10 +67,19 @@ def validate_inputs(root, shared):
             assert dest.is_relative_to(root) or dest.is_relative_to(shared), (path, ref)
 
 
+def documents(text, path):
+    try:
+        return list(yaml.safe_load_all(text))
+    except yaml.YAMLError:
+        # YAML exceptions may quote plaintext from malformed Secrets.
+        raise AssertionError(f"invalid YAML in {path}") from None
+
+
 def render(path):
-    result = subprocess.check_output(["kustomize", "build", path], text=True)
+    stderr = subprocess.PIPE if "workloads" in path.parts else None
+    result = subprocess.check_output(["kustomize", "build", path], text=True, stderr=stderr)
     assert result.strip(), ("empty package", path)
-    return list(yaml.safe_load_all(result))
+    return documents(result, path)
 
 
 def packages(directory):
@@ -90,6 +101,56 @@ def check_shared(root):
                 assert "serviceAccountName" not in item["spec"], package
 
 
+# Inspect ciphertext and public metadata only. Authentication and decryption
+# stay with Flux. Never include payload values in assertion diagnostics.
+ENCRYPTED = re.compile(r"ENC\[AES256_GCM,data:[^,]+,iv:[^,]+,tag:[^,]+,type:str\]")
+SOPS_FIELDS = {"age", "encrypted_regex", "lastmodified", "mac", "version"}
+
+
+def check_secret(item, recipients, path):
+    metadata = item.get("sops", {})
+    assert recipients and isinstance(metadata, dict) and metadata.keys() == SOPS_FIELDS, ("expected age-only SOPS Secret", path)
+    assert all(key.get("enc", "").startswith("-----BEGIN AGE ENCRYPTED FILE-----")
+               for key in metadata["age"]), ("missing age envelope", path)
+    assert sorted(key["recipient"] for key in metadata["age"]) == recipients, ("unexpected recipients", path)
+    assert metadata["encrypted_regex"] == "^(data|stringData)$", ("unexpected SOPS policy", path)
+    assert ENCRYPTED.fullmatch(metadata["mac"]), ("missing SOPS MAC", path)
+    assert item.get("data") or item.get("stringData"), ("missing payload", path)
+    for field in ("data", "stringData"):
+        assert isinstance(item.get(field, {}), dict), ("invalid Secret payload", path, field)
+        for value in item.get(field, {}).values():
+            assert isinstance(value, str) and ENCRYPTED.fullmatch(value), ("plaintext Secret", path, field)
+
+
+def check_workload_secrets(tree, host, workloads):
+    # Match the public anchors emitted by setup-flux-secrets.sh. Probe actual
+    # paths with SOPS to honor first-match semantics, including nested rules.
+    registry = Path(".sops.yaml").read_text()
+    keys = dict(re.findall(r"^  - &([\w-]+) (age1pq1[a-z0-9]+)$", registry, re.MULTILINE))
+    cluster = keys.get(f"flux_{host}")
+    recipients = sorted([keys["admin"], cluster]) if cluster else []
+    if cluster:
+        assert cluster not in {keys["admin"], keys[f"sv_{host}"]}, ("reused age identity", host)
+    for package in workloads:
+        probes = {package / "probe.sops.yaml"} if cluster else set()
+        for path in package.rglob("*"):
+            if path.suffix not in {".yaml", ".yml", ".json"} or not path.is_file():
+                continue
+            for item in documents(path.read_text(), path):
+                is_secret = isinstance(item, dict) and item.get("kind") == "Secret"
+                assert path.name.endswith(".sops.yaml") == is_secret, ("expected .sops.yaml Secret", path)
+                if is_secret:
+                    check_secret(item, recipients, path)
+                    probes.add(path)
+        for path in probes:
+            probe = subprocess.check_output([
+                "sops", "encrypt", "--filename-override", str(path.relative_to(tree)),
+                "--input-type", "json", "--output-type", "json", "/dev/stdin",
+            ], input='{"kind":"Secret","data":{"a":"YQ=="},"stringData":{"b":"b"}}', text=True)
+            check_secret(json.loads(probe), recipients, path)
+    return recipients
+
+
 def check_host(tree, host, bootstrap):
     base = tree / "hosts" / host / "kubernetes"
     infra = base / "infrastructure"
@@ -97,6 +158,7 @@ def check_host(tree, host, bootstrap):
     assert {p.name for p in base.iterdir()} <= {"README.md", "infrastructure", "workloads"}
     for package in [infra, *workloads]:
         validate_inputs(package, tree / "kubernetes" / "bases")
+    recipients = check_workload_secrets(tree, host, workloads)
     # Reserve the runtime bootstrap identity even before cluster enrollment.
     owners = {("", "Secret", "flux-system", "sops-age"): "flux-sops-age.service"}
     roots = []
@@ -120,6 +182,11 @@ def check_host(tree, host, bootstrap):
         visited.add(path)
         for item in render(path):
             claim(owners, path.relative_to(tree), item, spec.get("targetNamespace"))
+            if item["kind"] == "Secret" and path in workloads:
+                check_secret(item, recipients, path)
+                assert spec.get("serviceAccountName"), ("missing scoped publisher", path)
+                assert spec.get("decryption") == {"provider": "sops", "secretRef": {"name": "sops-age"}}, (
+                    "missing workload decryption", path)
             if item["kind"] == "Kustomization":
                 assert path.is_relative_to(infra), ("workload delegates reconciliation", path)
                 roots.append(item)

@@ -42,7 +42,8 @@ onboard
 sha256sum -c state
 passage show clusters/machine/age.key | cmp -s "$identity" -
 
-workload=hosts/machine/kubernetes/example.sops.yaml
+mkdir -p hosts/machine/kubernetes/workloads/agent
+workload=hosts/machine/kubernetes/workloads/agent/example.sops.yaml
 echo '{"kind":"Secret","data":{"value":"dGVzdA=="}}' |
   sops encrypt --filename-override "$workload" --input-type json --output-type yaml /dev/stdin >fixture.yaml
 mv fixture.yaml "$workload"
@@ -51,6 +52,19 @@ if SOPS_AGE_KEY_FILE=$base/host sops decrypt "$workload" >/dev/null 2>&1; then
   echo "cross-layer decryption succeeded" >&2
   exit 1
 fi
+
+cp .sops.yaml rules
+for field in stringData data; do
+  sed "s/(data|stringData)/$field/" rules >.sops.yaml
+  reject "only $field encrypted"
+done
+# First-match precedence also applies to paths more specific than the probe.
+for path in 'hosts/machine/kubernetes/workloads/agent/.*' "$workload"; do
+  sed "/^creation_rules:$/a\  - path_regex: ^$path$\n    encrypted_regex: ^(data|stringData)$\n    key_groups:\n      - age: [*admin, *sv_machine]" rules >.sops.yaml
+  reject "shadowing rule for $path"
+done
+mv rules .sops.yaml
+onboard
 
 mv "$backup" old
 reject "missing backup"

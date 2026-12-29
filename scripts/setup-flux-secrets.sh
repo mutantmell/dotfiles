@@ -77,14 +77,29 @@ else
 RULE
 fi
 
-(
+# SOPS applies the first matching rule. A package-specific rule can shadow
+# the host rule, so test real filenames as well as future files in each package.
+probe_rule() (
   cd "$tmp"
-  echo '{"kind":"Secret","stringData":{"probe":"test"}}' |
-    sops encrypt --filename-override "$workloads/probe.sops.yaml" --input-type json --output-type json /dev/stdin |
+  echo '{"kind":"Secret","data":{"probe":"dGVzdA=="},"stringData":{"other":"test"}}' |
+    sops encrypt --filename-override "$1" --input-type json --output-type json /dev/stdin |
     jq -e --arg admin "$admin" --arg target "$recipient" '
       (.sops.age | map(.recipient) | sort) == ([$admin, $target] | sort)
-      and .kind == "Secret" and (.stringData.probe | startswith("ENC["))' >/dev/null
+      and (.sops | keys - ["age","encrypted_regex","lastmodified","mac","version"] == [])
+      and .sops.encrypted_regex == "^(data|stringData)$"
+      and .kind == "Secret"
+      and (.data.probe | startswith("ENC[AES256_GCM,"))
+      and (.stringData.other | startswith("ENC[AES256_GCM,"))' >/dev/null
 )
+probe_rule "$workloads/probe.sops.yaml" || fail "unexpected workload encryption policy"
+for package in "$workloads"/workloads/*/; do
+  [[ -d $package ]] || continue
+  probe_rule "${package}probe.sops.yaml" || fail "unexpected encryption policy for $package"
+done
+find "$workloads" -name '*.sops.yaml' -print0 >"$tmp/paths"
+while IFS= read -r -d "" path; do
+  probe_rule "$path" || fail "unexpected encryption policy for $path"
+done <"$tmp/paths"
 if ! cmp -s "$tmp/.sops.yaml" .sops.yaml; then
   install -m 0644 "$tmp/.sops.yaml" .sops.yaml
 fi

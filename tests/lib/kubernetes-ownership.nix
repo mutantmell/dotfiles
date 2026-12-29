@@ -28,8 +28,9 @@
   '';
 in
   pkgs.runCommand "kubernetes-ownership" {
-    nativeBuildInputs = [pkgs.kustomize (pkgs.python3.withPackages (p: [p.pyyaml]))];
+    nativeBuildInputs = [pkgs.kustomize pkgs.age pkgs.sops (pkgs.python3.withPackages (p: [p.pyyaml]))];
   } ''
+    cp ${../../.sops.yaml} .sops.yaml
     cp ${./kubernetes_ownership.py} kubernetes_ownership.py
     PYTHONPATH=$PWD python ${./test_kubernetes_ownership.py}
     # The shared tree must work without any host files in its checkout.

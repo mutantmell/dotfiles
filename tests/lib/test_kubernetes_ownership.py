@@ -1,10 +1,19 @@
 """Regression cases for inputs that may render successfully but cross owners."""
+import contextlib
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 import yaml
-from kubernetes_ownership import check_host, claim, validate_inputs
+from kubernetes_ownership import (
+    check_host,
+    check_secret,
+    check_workload_secrets,
+    claim,
+    render,
+    validate_inputs,
+)
 
 
 class Ownership(unittest.TestCase):
@@ -79,6 +88,68 @@ class Ownership(unittest.TestCase):
                                         "metadata": {"name": "sops-age", "namespace": "flux-system"}}])
             with self.assertRaisesRegex(AssertionError, "flux-sops-age.service"):
                 check_host(tree, "example", [bootstrap])
+
+    def test_workload_secrets(self):
+        def recipient():
+            identity = subprocess.check_output(["age-keygen", "-pq"], stderr=subprocess.DEVNULL)
+            return subprocess.check_output(["age-keygen", "-y"], input=identity).decode().strip()
+
+        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
+            tree = Path(tmp)
+            package = tree / "hosts/example/kubernetes/workloads/agent"
+            package.mkdir(parents=True)
+            secret = package / "proof.sops.yaml"
+            (package / "kustomization.yaml").write_text("resources: [proof.sops.yaml]")
+            admin, cluster, host = recipient(), recipient(), recipient()
+            rules = Path(".sops.yaml")
+            rules.write_text(f"""keys:
+  - &admin {admin}
+  - &sv_example {host}
+  - &flux_example {cluster}
+creation_rules:
+  - path_regex: ^hosts/example/kubernetes/.*
+    encrypted_regex: ^(data|stringData)$
+    key_groups:
+      - age: [*admin, *flux_example]
+""")
+            encrypted = subprocess.check_output([
+                "sops", "encrypt", "--filename-override", str(secret.relative_to(tree)),
+                "--input-type", "yaml", "--output-type", "yaml", "/dev/stdin",
+            ], input="""apiVersion: v1
+kind: Secret
+metadata: {name: proof}
+data: {value: cHJvb2Y=}
+stringData: {other: test}
+""", text=True)
+            secret.write_text(encrypted)
+
+            def check():
+                return check_workload_secrets(tree, "example", [package])
+
+            recipients = check()
+            check_secret(render(package)[0], recipients, package)
+            secret.write_text("kind: Secret\ndata: [private-value")
+            with self.assertRaises(AssertionError) as error:
+                check()
+            self.assertNotIn("private-value", str(error.exception))
+            for field in ("data", "stringData"):
+                item = yaml.safe_load(encrypted)
+                item[field] = {"value": "plaintext"}
+                secret.write_text(yaml.safe_dump(item))
+                with self.assertRaisesRegex(AssertionError, "plaintext Secret"):
+                    check()
+            item = yaml.safe_load(encrypted)
+            item["sops"]["pgp"] = [{"fp": "additional-provider"}]
+            secret.write_text(yaml.safe_dump(item))
+            with self.assertRaisesRegex(AssertionError, "age-only"):
+                check()
+            secret.write_text(encrypted.replace(cluster, host))
+            with self.assertRaisesRegex(AssertionError, "unexpected recipients"):
+                check()
+            secret.write_text(encrypted)
+            rules.write_text(rules.read_text().replace("*flux_example", "*sv_example"))
+            with self.assertRaisesRegex(AssertionError, "unexpected recipients"):
+                check()
 
     def test_ownership(self):
         owners = {}
