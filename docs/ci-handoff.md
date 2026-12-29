@@ -81,11 +81,12 @@ does not restore workload volumes or CI server data.
 
 ## Later rotations
 
-Cloud-init reapplication leaves a running VM alone. Drain both lanes before
+A Secret change does not update a running VMI’s disk. Drain both lanes before
 rotating the shared agent credential. Update Saint-Arkh and both
 [Flux Secrets](secrets.md#transfer-woodpecker-credentials-to-flux) together.
-Use the base64-encoded token for `data.WOODPECKER_AGENT_SECRET` and replace
-the token inside the base64-encoded cloud-init document in `data.userdata`.
+Set the agent’s `data.WOODPECKER_AGENT_SECRET` to the base64-encoded token.
+Set the worker’s `data["agent.env"]` to the base64-encoded line
+`WOODPECKER_AGENT_SECRET=<token>` ending with a newline.
 After both roots reconcile the new revision, restart the agent and replace
 the instance from Erebonia. The worker's temporary disk and scratch state are disposable.
 A changed worker disk also requires instance replacement.

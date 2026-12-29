@@ -211,72 +211,92 @@ Kustomization reconciles the intended revision after deployment.
 
 ### Transfer Woodpecker credentials to Flux
 
-The Kubernetes agent and the KubeVirt worker share the existing Saint-Arkh
-agent token. The worker needs the entire cloud-init document. Preserve both
-live payloads byte for byte during adoption. Leave the server credentials
-on Saint-Arkh and the Flux identity on Erebonia unchanged.
+Keep the current shared token. Leave the Saint-Arkh server, its Forgejo
+credentials and the Flux identity unchanged. The Kubernetes agent takes the
+token directly. The new KubeVirt worker receives only an `agent.env` file on a
+read-only Secret disk. Systemd reads this file as root before starting the
+unprivileged agent. Local CI jobs still share the agent's user and trust boundary.
 
-Before merging the migration, run this from the branch checkout on a trusted
-workstation with the admin SOPS identity and Erebonia kubeconfig. Confirm the
-context first. The commands replace **both encrypted placeholders** without
-printing the token or passing it in process arguments. Disable shell tracing.
+#### Populate both encrypted files before merge
 
-```bash
-kubectl config current-context
-```
+Run from the PR checkout on Edith with the admin SOPS identity and verified
+root SSH access to Erebonia. The commands below copy the existing agent token and derive the one-line
+systemd environment file. Leave shell tracing off. The old cloud-init Secret
+is unnecessary for the copy.
 
 ```bash
 (
   set -euo pipefail
   root=hosts/erebonia/kubernetes/workloads
   agent=$root/woodpecker-agent/secrets/agent.sops.yaml
-  worker=$root/woodpecker-worker/secrets/cloud-init.sops.yaml
-  kubectl -n woodpecker-system get secret woodpecker-agent-secret -o json |
+  worker=$root/woodpecker-worker/secrets/agent.sops.yaml
+  ssh root@erebonia.internal k3s kubectl -n woodpecker-system get secret woodpecker-agent-secret -o json |
     jq -er '.data.WOODPECKER_AGENT_SECRET | select(type == "string" and length > 0) | @json' |
     sops set --value-stdin "$agent" '["data"]["WOODPECKER_AGENT_SECRET"]'
-  kubectl -n woodpecker-ci-workers get secret woodpecker-ci-worker-cloud-init -o json |
-    jq -er '.data.userdata | select(type == "string" and length > 0) | @json' |
-    sops set --value-stdin "$worker" '["data"]["userdata"]'
+  sops decrypt --output-type json "$agent" |
+    jq -er '.data.WOODPECKER_AGENT_SECRET | @base64d | sub("\n+$"; "") |
+      select(length > 0 and (test("[\r\n]") | not)) |
+      "WOODPECKER_AGENT_SECRET=\(.)\n" | @base64 | @json' |
+    sops set --value-stdin "$worker" '["data"]["agent.env"]'
 )
 ```
 
-Verify each encrypted file against the live payload before merging and again
-after switching. Both runs should print `true` twice.
+Verify the two files against the live agent. Expect `true` before committing
+the two ciphertext files and merging. CI cannot verify their contents.
 
 ```bash
 (
   set -euo pipefail
   root=hosts/erebonia/kubernetes/workloads
-  verify_woodpecker_secret() {
-    {
-      sops decrypt --output-type json "$root/$1"
-      kubectl -n "$2" get secret "$3" -o json
-    } | jq -se 'length == 2 and .[0].data == .[1].data'
-  }
-  verify_woodpecker_secret woodpecker-agent/secrets/agent.sops.yaml \
-    woodpecker-system woodpecker-agent-secret
-  verify_woodpecker_secret woodpecker-worker/secrets/cloud-init.sops.yaml \
-    woodpecker-ci-workers woodpecker-ci-worker-cloud-init
+  {
+    ssh root@erebonia.internal k3s kubectl -n woodpecker-system get secret woodpecker-agent-secret -o json
+    sops decrypt --output-type json "$root/woodpecker-agent/secrets/agent.sops.yaml"
+    sops decrypt --output-type json "$root/woodpecker-worker/secrets/agent.sops.yaml"
+  } | jq -se '(.[0].data.WOODPECKER_AGENT_SECRET | @base64d | sub("\n+$"; "")) as $token |
+    length == 3 and .[0].data == .[1].data and ($token | length > 0) and
+    .[2].data == {"agent.env": ("WOODPECKER_AGENT_SECRET=\($token)\n" | @base64)}'
 )
 ```
 
-Commit both populated ciphertext files together. Deploy the merged revision
-through the wrapper flake with `nixos-rebuild switch`. The switch retires the
-host Secret publishers. It keeps the existing Secret names and consumers.
-Confirm both Flux roots report Ready at the merged revision and both Secrets
-carry their corresponding Kustomization labels.
+#### Switch and replace the worker
+
+Stage the merged revision with the wrapper flake and `nixos-rebuild build`.
+Pause scheduling and **drain both backends** before `nixos-rebuild switch`.
+The new image triggers a k3s restart and the old guest requires cloud-init.
+After switching, confirm both roots are Ready at the merged revision and the
+Secrets carry their respective Kustomization labels. Check the VM template
+references the new Secret and the new disk image before replacing the running
+instance. Run these commands on Erebonia.
 
 ```bash
 kubectl -n flux-system get kustomizations woodpecker-agent woodpecker-worker
 kubectl -n woodpecker-system get secret woodpecker-agent-secret -L kustomize.toolkit.fluxcd.io/name
-kubectl -n woodpecker-ci-workers get secret woodpecker-ci-worker-cloud-init -L kustomize.toolkit.fluxcd.io/name
+kubectl -n woodpecker-ci-workers get secret woodpecker-ci-worker-secret -L kustomize.toolkit.fluxcd.io/name
+kubectl -n woodpecker-ci-workers get vm woodpecker-ci-worker -o json |
+  jq '.spec.template.spec.volumes'
 ```
 
-Check both [CI backends](ci-handoff.md#ongoing-checks). After acceptance,
-remove the obsolete Erebonia host copy in a follow-up commit with
+If the old instance still runs, replace only the drained worker VMI. This
+discards its scratch disk. KubeVirt recreates it from the updated VM.
+
+```bash
+kubectl -n woodpecker-ci-workers delete vmi woodpecker-ci-worker
+kubectl -n woodpecker-ci-workers get vmi -w
+```
+
+Require Ready, the new Secret volume on the VMI, agent registration on
+Saint-Arkh and a successful [manual pipeline on both backends](ci-handoff.md#rollout).
+If adoption fails, keep the lanes drained, preserve the old Secret, and
+repair the image, Secret or Flux root before another replacement.
+
+Once both lanes pass and the old guest is retired, delete the unreferenced
+Secret on Erebonia with `kubectl -n woodpecker-ci-workers delete secret woodpecker-ci-worker-cloud-init`.
+Because the host no longer publishes it, older generations need that Secret
+restored to boot the previous worker image. On the workstation remove only the
+obsolete host copy in a follow-up commit with
 `sops unset hosts/erebonia/secrets/k3s-ca.yaml '["woodpecker-agent-secret"]'`.
-Keep the CA keys and server token. Removing this field does not erase its
-Git history. For a new credential, follow the [rotation procedure](ci-handoff.md#later-rotations).
+Keep the CA keys and server token. Removal does not erase Git history.
+For a new credential follow the [rotation procedure](ci-handoff.md#later-rotations).
 
 ### Recovery and verification
 

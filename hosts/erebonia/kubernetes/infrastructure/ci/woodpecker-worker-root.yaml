@@ -56,7 +56,7 @@ rules:
       - create
       - patch
     resourceNames:
-      - woodpecker-ci-worker-cloud-init
+      - woodpecker-ci-worker-secret
   - apiGroups:
       - kubevirt.io
     resources:

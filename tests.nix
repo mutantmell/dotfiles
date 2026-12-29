@@ -37,6 +37,7 @@ in {
       };
       flux-bootstrap = (import ./tests/lib/cluster-dependencies.nix {inherit pkgs;}).bootstrapTest;
       woodpecker-integration = import ./tests/modules/woodpecker-integration.nix {inherit pkgs;};
+      woodpecker-worker = import ./tests/lib/woodpecker-worker.nix {inherit pkgs;};
       woodpecker-admission = import ./tests/lib/woodpecker-admission.nix {
         inherit pkgs;
         inherit (import ./tests/lib/woodpecker-fixture.nix {

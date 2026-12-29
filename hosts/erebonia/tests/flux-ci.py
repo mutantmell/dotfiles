@@ -14,7 +14,7 @@ namespaces = set()
 inventory = {}
 secrets = {
     "woodpecker-agent": ("woodpecker-system", "woodpecker-agent-secret", "WOODPECKER_AGENT_SECRET"),
-    "woodpecker-worker": ("woodpecker-ci-workers", "woodpecker-ci-worker-cloud-init", "userdata"),
+    "woodpecker-worker": ("woodpecker-ci-workers", "woodpecker-ci-worker-secret", "agent.env"),
 }
 for name, filename, dependencies in [
     ("kyverno-chart", "ci.yaml", []),
@@ -84,7 +84,11 @@ for rule, host in zip(egress[2:], addresses, strict=True):
 
 vm = inventory["VirtualMachine", "woodpecker-ci-worker"]["spec"]
 assert vm["runStrategy"] == "Always"
-disk, scratch, cloud = vm["template"]["spec"]["volumes"]
+disk, scratch, credential = vm["template"]["spec"]["volumes"]
 assert disk["containerDisk"] == {"image": "${ciWorker}", "imagePullPolicy": "Never"}
 assert scratch["emptyDisk"] == {"capacity": "100Gi"}
-assert cloud["cloudInitNoCloud"]["secretRef"]["name"] == "woodpecker-ci-worker-cloud-init"
+assert credential == {"name": "credential", "secret": {"secretName": "woodpecker-ci-worker-secret"}}
+disks = vm["template"]["spec"]["domain"]["devices"]["disks"]
+assert [disk for disk in disks if disk["name"] == "credential"] == [
+    {"disk": {"bus": "virtio", "readonly": True}, "name": "credential", "serial": "woodpecker-agent"}
+]

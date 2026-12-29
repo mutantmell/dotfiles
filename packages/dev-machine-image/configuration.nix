@@ -280,7 +280,6 @@ in {
   # we want thin and fast to cold-start. Any real VM-level first-boot need later
   # is a small, local re-add of a cloudInitNoCloud path.
   services.qemuGuest.enable = true;
-  services.cloud-init.enable = lib.mkIf isCiWorker true;
 
   # Compressed in-RAM swap, so a memory spike degrades instead of tripping the
   # guest OOM killer — which would reap sshd / the devpod agent and leave the VM
@@ -444,11 +443,29 @@ in {
     ])
   ];
 
+  # KubeVirt projects the Secret as an ISO with Rock Ridge metadata. Override
+  # the source modes so only PID 1 needs to read the agent environment file.
+  fileSystems."/run/woodpecker" = lib.mkIf isCiWorker {
+    device = "/dev/disk/by-id/virtio-woodpecker-agent";
+    fsType = "iso9660";
+    options = [
+      "ro"
+      "nodev"
+      "nosuid"
+      "noexec"
+      "uid=0"
+      "gid=0"
+      "overriderockperm"
+      "mode=0400"
+      "dmode=0700"
+    ];
+  };
+
   systemd.services.woodpecker-agent = lib.mkIf isCiWorker {
+    unitConfig.RequiresMountsFor = "/run/woodpecker";
     description = "Woodpecker CI worker agent";
     wantedBy = ["multi-user.target"];
     after = [
-      "cloud-final.service"
       "network-online.target"
       "dev-machine-scratch-nix.service"
     ];
@@ -479,7 +496,7 @@ in {
       User = "woodpecker";
       Group = "woodpecker";
       WorkingDirectory = "/var/lib/woodpecker-agent";
-      EnvironmentFile = "/etc/woodpecker/agent.env";
+      EnvironmentFile = "/run/woodpecker/agent.env";
       ExecStart = "${pkgs.woodpecker-agent}/bin/woodpecker-agent";
       Restart = "on-failure";
       RestartSec = 15;

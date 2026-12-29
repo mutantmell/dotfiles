@@ -142,7 +142,7 @@ for (kind, namespace, name), obj in objects.items():
                 # Only the two CI Roles may reconcile a named workload Secret.
                 secret = {
                     ("woodpecker-system", "publish-woodpecker-agent"): "woodpecker-agent-secret",
-                    ("woodpecker-ci-workers", "publish-woodpecker-worker"): "woodpecker-ci-worker-cloud-init",
+                    ("woodpecker-ci-workers", "publish-woodpecker-worker"): "woodpecker-ci-worker-secret",
                 }[namespace, name]
                 assert kind == "Role" and (kind, namespace, name) in workers
                 assert rule == {"apiGroups": [""], "resources": ["secrets"],

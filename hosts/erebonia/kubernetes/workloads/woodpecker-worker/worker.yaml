@@ -27,7 +27,9 @@ spec:
               serial: scratch
             - disk:
                 bus: virtio
-              name: cloudinit
+                readonly: true
+              name: credential
+              serial: woodpecker-agent
           interfaces:
             - masquerade: {}
               name: default
@@ -46,7 +48,6 @@ spec:
         - emptyDisk:
             capacity: 100Gi
           name: scratch
-        - cloudInitNoCloud:
-            secretRef:
-              name: woodpecker-ci-worker-cloud-init
-          name: cloudinit
+        - name: credential
+          secret:
+            secretName: woodpecker-ci-worker-secret
