@@ -6,7 +6,27 @@
 }: let
   agentUid = "1000";
   agentGid = "1000";
-  teaConfigHome = "/home/agent/.config/tea";
+  teaConfigHome = "/dev/shm/dev-machine/tea";
+  credentialInstaller = pkgs.writeShellApplication {
+    name = "dev-machine-install-credentials";
+    runtimeInputs = with pkgs; [coreutils-full git jq tea];
+    text = builtins.readFile ./dev-machine/install-credentials.sh;
+  };
+
+  woodpeckerApi = ''
+    require_woodpecker_api() {
+      local dir=/dev/shm/dev-machine
+      if [[ ! -s $dir/woodpecker.header || ! -s $dir/server ]]; then
+        echo "Woodpecker credentials missing. Re-run dev-machine up with an authorized repository." >&2
+        exit 1
+      fi
+    }
+
+    woodpecker_get() {
+      local dir=/dev/shm/dev-machine
+      curl -qfsS --header "@$dir/woodpecker.header" --url "$(cat "$dir/server")$1"
+    }
+  '';
 
   mkAgentWrapper = name: text:
     pkgs.writeShellApplication {
@@ -316,16 +336,7 @@
       USAGE
             }
 
-            require_woodpecker_api() {
-              if [[ -z ''${WOODPECKER_SERVER:-} || -z ''${WOODPECKER_TOKEN:-} ]]; then
-                printf 'agent-ci-status: WOODPECKER_SERVER and WOODPECKER_TOKEN must be set\n' >&2
-                exit 1
-              fi
-            }
-
-            woodpecker_get() {
-              curl -fsS -H "Authorization: Bearer $WOODPECKER_TOKEN" "$WOODPECKER_SERVER$1"
-            }
+            ${woodpeckerApi}
 
             pipeline_number=
             pr_id=
@@ -422,16 +433,7 @@
       USAGE
             }
 
-            require_woodpecker_api() {
-              if [[ -z ''${WOODPECKER_SERVER:-} || -z ''${WOODPECKER_TOKEN:-} ]]; then
-                printf 'agent-ci-logs: WOODPECKER_SERVER and WOODPECKER_TOKEN must be set\n' >&2
-                exit 1
-              fi
-            }
-
-            woodpecker_get() {
-              curl -fsS -H "Authorization: Bearer $WOODPECKER_TOKEN" "$WOODPECKER_SERVER$1"
-            }
+            ${woodpeckerApi}
 
             pipeline_number=
             pr_id=
@@ -617,8 +619,8 @@
               chmod 1777 /tmp
               chown -R ${agentUid}:${agentGid} /home/agent 2>/dev/null || true
               mkdir -p ${teaConfigHome}
-              chmod 700 ${teaConfigHome}
-              chown -R ${agentUid}:${agentGid} ${teaConfigHome} 2>/dev/null || true
+              chmod 700 /dev/shm/dev-machine ${teaConfigHome}
+              chown -R ${agentUid}:${agentGid} /dev/shm/dev-machine 2>/dev/null || true
             else
               [[ -d /home/agent ]] || {
                 echo "dev-machine-entrypoint: /home/agent is missing" >&2
@@ -629,7 +631,7 @@
                 exit 1
               }
               mkdir -p ${teaConfigHome}
-              chmod 700 ${teaConfigHome}
+              chmod 700 /dev/shm/dev-machine ${teaConfigHome}
             fi
 
             mkdir -p /home/agent/.config/direnv
@@ -662,6 +664,7 @@
       codex
       opencode
       devMachineEntrypoint
+      credentialInstaller
     ]
     ++ agentWrappers
     ++ (with pkgs; [

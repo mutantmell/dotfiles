@@ -297,26 +297,22 @@ check_absent "docker registry credentials absent" test -e "$HOME/.docker/config.
 check_absent "podman registry credentials absent" test -e "$HOME/.config/containers/auth.json"
 check_absent "operator SSH agent absent" printenv SSH_AUTH_SOCK
 
-if tea whoami >/dev/null 2>&1; then
-  check "Forgejo tea login configured" tea whoami
-  check "Forgejo git credential file permissions" test "$(stat -c %a "$HOME/.config/tea/git-credentials")" = 600
+if [[ ${TEA_CONFIG_HOME:-} == /dev/shm/dev-machine/tea ]]; then
+  check "credential directory uses tmpfs" test "$(stat -f -c %T /dev/shm)" = tmpfs
+  check_absent "no duplicate Git credential file" test -e "$HOME/.config/tea/git-credentials"
+  check_absent "no global Woodpecker token" printenv WOODPECKER_TOKEN
+  if [[ -s /dev/shm/dev-machine/woodpecker.header ]]; then
+    check "private CI authorization header" test "$(stat -c %a /dev/shm/dev-machine/woodpecker.header)" = 600
+    check "CI server configured" test -s /dev/shm/dev-machine/server
+  fi
+  if [[ -n $(ls -A "$TEA_CONFIG_HOME") ]]; then
+    check "Forgejo tea login configured" tea whoami
+    check "native tea git helper" bash -c 'git config --global --get-regexp "^credential.*helper$" | grep -qF "!tea login helper"'
+  else
+    skip "Forgejo tea login configured" "no Forgejo credential provisioned"
+  fi
 else
-  skip "Forgejo tea login configured" "no Forgejo API credential was provisioned"
-  skip "Forgejo git credential file permissions" "no Forgejo API credential was provisioned"
-fi
-
-if [[ -f "$HOME/.config/woodpecker/token" ]]; then
-  check "Woodpecker token file permissions" test "$(stat -c %a "$HOME/.config/woodpecker/token")" = 600
-  check "Woodpecker env file permissions" test "$(stat -c %a "$HOME/.config/woodpecker/env")" = 600
-  # shellcheck disable=SC2016
-  check "Woodpecker server exported by env file" bash -c '. "$HOME/.config/woodpecker/env"; test "$WOODPECKER_SERVER" = "https://woodpecker.internal"'
-  # shellcheck disable=SC2016
-  check "Woodpecker token exported by env file" bash -c '. "$HOME/.config/woodpecker/env"; test -n "$WOODPECKER_TOKEN"'
-else
-  skip "Woodpecker token file permissions" "no Woodpecker API credential was provisioned"
-  skip "Woodpecker env file permissions" "no Woodpecker API credential was provisioned"
-  skip "Woodpecker server exported by env file" "no Woodpecker API credential was provisioned"
-  skip "Woodpecker token exported by env file" "no Woodpecker API credential was provisioned"
+  skip "temporary credentials" "legacy image, recreate after publishing both images"
 fi
 
 if [[ $network -eq 1 ]]; then

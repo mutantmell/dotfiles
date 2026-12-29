@@ -35,6 +35,22 @@ dev-machine down <name>
 dev-machine publish-base
 ```
 
+### Verify the VM’s SSH host key
+
+On first use of a VM instance, keep the launcher open. In another operator
+terminal run `dev-machine console <name>`. At the guest console run
+`cat /etc/ssh/ssh_host_ed25519_key.pub` and paste the complete public line
+into the launcher prompt. Disconnect the console with Ctrl+]. For unattended
+use, supply that same verified public line in `DEV_MACHINE_HOST_KEY` for
+the invocation. Never use an unauthenticated network scan as the source.
+
+The launcher pins the key in the machine’s local state directory and checks
+the VMI UID and slot before reuse. A replacement VMI needs a new pin, even
+when it inherits the same hostname. Run `dev-machine up` once for existing
+machines to update their DevPod SSH provider. If the host key changes
+unexpectedly, verify the VM identity and public key through the console
+before supplying a replacement.
+
 ## Runtime Contract
 
 Inside the devcontainer, agents should expect:
@@ -50,8 +66,8 @@ Inside the devcontainer, agents should expect:
 - Nix daemon UID allocation is enabled on the VM host (`auto-allocate-uids`, `use-cgroups`, and `uid-range`) so NixOS container tests can run without granting the agent trusted-user status. The devcontainer no longer needs `CAP_SYS_ADMIN`, cgroup namespace sharing, writable `/sys/fs/cgroup`, system-path unmasking, or `--privileged` for Nix builds because sandbox setup happens in the VM host daemon.
 - Docker/Podman, DevPod, kubectl, virtctl, and registry credentials are not available inside the agent container.
 - Git push and Forgejo PR API access use the `cc` bot user's Forgejo token
-  injected by `dev-machine up`. The agent receives a `tea` login and a private
-  HTTPS git credential store under `TEA_CONFIG_HOME=/home/agent/.config/tea`
+  injected by `dev-machine up`. Git uses the native `tea` credential helper
+  and the single login under `TEA_CONFIG_HOME=/dev/shm/dev-machine/tea`
   with directory mode `0700`. The target model is for `cc` to push branches to
   its own fork and open PRs against the upstream repo without direct upstream
   push access. When the upstream Forgejo repo is known, `dev-machine up` also
@@ -202,6 +218,36 @@ agent-ci-logs --pipeline 61 --step full-checks --tail 120
 
 Detailed CI failure information should come from `agent-ci-logs` and the printed `===== check-summary.json =====` log block, not from sticky Forgejo PR comments by default. When a PR changes CI runner resources or images and also changes CI behavior, the behavior must remain compatible with the currently deployed runner because the new resources are not available until after merge and deployment.
 
+## Credential grants and image rollout
+
+Edith authorizes `mutantmell-net/dotfiles` via `programs.dev-machine.credentialRepos`.
+The standalone configuration uses `credentialRepos`, an array of Forgejo
+`owner/repository` names that defaults to empty. To approve a different
+workspace for its lifetime, explicitly pass `--repo owner/repository` to
+`dev-machine up`. It must match both the source and the checkout origin.
+Only grant credentials to a trusted **whole workspace**, including its image,
+dotfiles and running processes. Project metadata cannot request a grant.
+These checks control delivery. The bot's server permissions still determine
+which repos it can access.
+
+`up --no-push-cred` disables both credentials and clears the previous grant.
+`refresh` reapplies a successful grant after recreation, rechecking the
+allowlist for automatic grants. Recovery never injects tokens. A running
+container can retain its grant until cleared or stopped. A fresh container
+or reboot loses its tmpfs credentials. Run `up` again to restore them.
+Removing an allowlist entry cannot revoke copies already made by a workspace.
+Revoke the token at its issuer if necessary.
+
+Deploy the updated operator package and Home Manager configuration on Edith.
+Rescue work and retire existing VMs before switching images. Run
+`dev-machine up --rebuild` from the authorized checkout to publish **both**
+the VM and devcontainer images and create a new VM. The VM provides the Nix
+store backing the new installer. Old images cannot receive credentials from
+the new wrapper. Run `up` before `refresh` to establish SSH trust. Verify
+`agent-smoke`, `tea whoami`, `git ls-remote fork` and `agent-ci-status`
+before and after refresh. In a disposable workspace with `--no-push-cred`,
+check that the login and CI header are absent after refresh too.
+
 ## Forgejo API Credentials
 
 `dev-machine up` reads `forgejoTokenFile` from `$XDG_CONFIG_HOME/dev-machine/config.json` and injects that token into the agent devcontainer for both `tea` and HTTPS git pushes.
@@ -248,14 +294,11 @@ Inside the devcontainer, `tea whoami` should report the `cc` account, `git push 
 
 ## Woodpecker API Credentials
 
-`dev-machine up` also reads `woodpeckerTokenFile` when configured and injects that Woodpecker personal access token into the agent devcontainer. The token is stored at `~/.config/woodpecker/token` with mode `0600`, and new shells source `~/.config/woodpecker/env` to set:
-
-```bash
-WOODPECKER_SERVER=https://woodpecker.internal
-WOODPECKER_TOKEN=<token from ~/.config/woodpecker/token>
-```
-
-`dev-machine refresh` re-injects the credential when the token file is configured, and `agent-smoke` checks the injected file permissions without requiring the credential to exist.
+The same grant permits `woodpeckerTokenFile` when configured. The image
+installer receives both tokens on stdin through the pinned SSH session.
+The CI helpers read a private header file in `/dev/shm/dev-machine` at
+request time. No shell profile exports the token. The agent user can read
+both credentials. Use a non-admin identity scoped to CI inspection.
 
 ## Agent Profile
 

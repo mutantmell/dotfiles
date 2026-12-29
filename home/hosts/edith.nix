@@ -44,6 +44,7 @@
     ];
     # creil's API. The dev image carries the internal step-ca root for in-agent
     # tea and HTTPS git access to forgejo.internal.
+    credentialRepos = ["mutantmell-net/dotfiles"];
     forgejoTokenFile = config.sops.secrets."dev-machine-forgejo-token".path;
     woodpeckerTokenFile = config.sops.secrets."dev-machine-woodpecker-token".path;
     # Authenticate to forgejo as the `cc` bot (forgejoUser default) — that drives

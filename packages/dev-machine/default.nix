@@ -142,8 +142,10 @@ in
           AGENTS_MANIFEST_PATH=".net.mutantmell/agents.toml"
           STATE="''${XDG_STATE_HOME:-$HOME/.local/state}/dev-machine"
 
+          CREDENTIAL_REPOS=()
           SSH_PUBKEYS=()
           if [[ -f "$CONFIG_FILE" ]]; then
+              readarray -t CREDENTIAL_REPOS < <(jq -r '(.credentialRepos // [])[]' "$CONFIG_FILE")
               readarray -t SSH_PUBKEYS < <(jq -r '(.sshPubKeys // [])[]' "$CONFIG_FILE")
               if [[ "''${#SSH_PUBKEYS[@]}" -eq 0 ]]; then
                   ssh_pubkey=$(json_string '.sshPubKey' "")
@@ -158,6 +160,7 @@ in
       load_config
       export KUBECONFIG
 
+      ${builtins.readFile ./host-key.sh}
       ${builtins.readFile ./dev-machine-body.sh}
     '';
   }

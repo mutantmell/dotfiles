@@ -164,16 +164,6 @@ host_for_machine() {
   host_for_slot "$slot"
 }
 
-# Direct SSH into a machine's dev user at its slot host. Ephemeral VMs reuse
-# slot names/IPs, so host keys churn — relax host-key checking (these are
-# disposable sandboxes reachable only across the bt8gw-confined VLAN 51).
-ssh_dev() {
-  local host=$1
-  shift
-  ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-    -o ConnectTimeout=5 -o BatchMode=yes "dev@$host" "$@"
-}
-
 shell_quote() {
   jq -rn --arg v "$1" '$v|@sh'
 }
@@ -222,186 +212,78 @@ build_and_push() {
   "$stream" | skopeo copy docker-archive:/dev/stdin "docker://$ref"
 }
 
-# ── Phase 4: scoped git/API credential on the cc bot account ─────────────
-# The cc bot's Forgejo token lives in a sops-decrypted tmpfs file
-# (forgejoTokenFile); read it on demand and inject it into the sandbox so
-# agents can use tea and HTTPS git pushes as cc.
-forgejo_token() {
-  if [[ -z $FORGEJO_TOKEN_FILE || ! -f $FORGEJO_TOKEN_FILE ]]; then
-    echo "Forgejo token unavailable (programs.dev-machine.forgejoTokenFile)." >&2
-    echo "add 'dev-machine-forgejo-token' to the edith sops secrets and" >&2
-    echo "re-run home-manager switch, or pass --no-push-cred." >&2
-    return 1
-  fi
-  cat "$FORGEJO_TOKEN_FILE"
-}
-
-forgejo_web_url() {
-  local url=${FORGEJO_API%/}
-  printf '%s\n' "${url%/api/v1}"
-}
-
-woodpecker_token() {
-  if [[ -z $WOODPECKER_TOKEN_FILE ]]; then
-    return 1
-  fi
-  if [[ ! -f $WOODPECKER_TOKEN_FILE ]]; then
-    echo "Woodpecker token unavailable (programs.dev-machine.woodpeckerTokenFile)." >&2
-    echo "add 'dev-machine-woodpecker-token' to the edith sops secrets and" >&2
-    echo "re-run home-manager switch." >&2
-    return 1
-  fi
-  cat "$WOODPECKER_TOKEN_FILE"
-}
-
-# Map a workspace source (creil URL or local checkout's origin) to its
-# forgejo owner/repo; empty for non-creil sources (which get no push cred).
-# Used to gate credential injection and to derive the cc fork remote.
+# Only the operator can grant credentials. A repository's devcontainer metadata
+# never opts itself in. An explicit --repo must also match the checkout inside.
 parse_repo() {
-  local src=$1 url rr
-  if [[ -d $src ]]; then
-    url=$(git -C "$src" remote get-url origin 2>/dev/null) || return 0
-  else
-    url=$src
+  local url=$1
+  if [[ -d $url ]]; then
+    url=$(git -C "$url" remote get-url origin 2>/dev/null) || return 0
   fi
   case "$url" in
-  *forgejo.internal*) : ;;
+  https://forgejo.internal/*) url=${url#https://forgejo.internal/} ;;
+  ssh://forgejo@forgejo.internal/*) url=${url#ssh://forgejo@forgejo.internal/} ;;
+  forgejo@forgejo.internal:*) url=${url#forgejo@forgejo.internal:} ;;
   *) return 0 ;;
   esac
-  rr=$(echo "$url" | sed -E 's#.*forgejo\.internal[:/]+##; s#/+$##; s#\.git$##')
-  if [[ $rr =~ ^[^/]+/[^/]+$ ]]; then echo "$rr"; fi
+  url=${url%/}
+  url=${url%.git}
+  if [[ $url =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]]; then
+    printf '%s\n' "$url"
+  fi
 }
 
-# Push the tea/API token and git HTTPS credential config into the running
-# devcontainer through the VM's rootful Podman socket. DevPod's `ssh --command`
-# path has proven brittle for stdin delivery during setup; this still uses the
-# same rootful runtime DevPod is configured to target, and keeps the token out
-# of process argv.
-inject_forgejo_credential() {
-  local name=$1 token=$2 repo=$3 host=$4
-  local name_q forgejo_user_q commit_name_q commit_email_q forgejo_url_q repo_q repo_name_q token_b64
-  name_q=$(shell_quote "$name")
-  forgejo_user_q=$(shell_quote "$FORGEJO_USER")
-  commit_name_q=$(shell_quote "$COMMIT_NAME")
-  commit_email_q=$(shell_quote "$COMMIT_EMAIL")
-  forgejo_url_q=$(shell_quote "$(forgejo_web_url)")
-  repo_q=$(shell_quote "$repo")
-  repo_name_q=$(shell_quote "${repo##*/}")
-  token_b64=$(printf '%s' "$token" | base64 -w0)
-  # shellcheck disable=SC2016
-  {
-    printf '%s\n' \
-      'set -e' \
-      'umask 077' \
-      "trap 'rm -f ~/.config/tea/token.b64 ~/.config/tea/token' EXIT" \
-      'mkdir -p ~/.config/tea' \
-      'chmod 700 ~/.config/tea' \
-      "cat > ~/.config/tea/token.b64 <<'DM_TEA_TOKEN'" \
-      "$token_b64" \
-      'DM_TEA_TOKEN' \
-      'base64 -d ~/.config/tea/token.b64 > ~/.config/tea/token' \
-      'rm -f ~/.config/tea/token.b64' \
-      'chmod 600 ~/.config/tea/token' \
-      "git config --global user.name $commit_name_q" \
-      "git config --global user.email $commit_email_q" \
-      'tea login delete forgejo.internal >/dev/null 2>&1 || true' \
-      "GITEA_SERVER_TOKEN=\$(cat ~/.config/tea/token) tea login add --name forgejo.internal --url $forgejo_url_q >/dev/null" \
-      'tea login default forgejo.internal >/dev/null' \
-      'tea whoami >/dev/null' \
-      'user_enc=$(printf %s '"$forgejo_user_q"' | jq -sRr @uri)' \
-      'token_enc=$(jq -sRr @uri < ~/.config/tea/token)' \
-      'printf "https://%s:%s@forgejo.internal\n" "$user_enc" "$token_enc" > ~/.config/tea/git-credentials' \
-      'chmod 600 ~/.config/tea/git-credentials' \
-      'git config --global credential.helper "store --file $HOME/.config/tea/git-credentials"' \
-      'git config --global --unset-all url.forgejo@forgejo.internal:.insteadOf >/dev/null 2>&1 || true' \
-      'git config --global --unset-all url.ssh://forgejo@forgejo.internal/.insteadOf >/dev/null 2>&1 || true' \
-      'rm -f ~/.config/tea/token' \
-      'ws=' \
-      "if [ -d /workspaces/$name_q/.git ]; then" \
-      "  ws=/workspaces/$name_q" \
-      'else' \
-      '  for d in /workspaces/*; do' \
-      '    if [ -d "$d/.git" ] && [ "$(basename "$d")" != agents ]; then ws=$d; break; fi' \
-      '  done' \
-      'fi' \
-      "if [ -n \"\$ws\" ] && [ -n $repo_name_q ]; then" \
-      '  if git -C "$ws" remote get-url origin >/dev/null 2>&1; then' \
-      "    git -C \"\$ws\" remote set-url origin https://forgejo.internal/$repo_q.git" \
-      '  else' \
-      "    git -C \"\$ws\" remote add origin https://forgejo.internal/$repo_q.git" \
-      '  fi' \
-      '  git -C "$ws" remote set-url --push origin no_push_to_origin' \
-      '  git -C "$ws" remote remove fork >/dev/null 2>&1 || true' \
-      "  git -C \"\$ws\" remote add fork https://forgejo.internal/$FORGEJO_USER/$repo_name_q.git" \
-      'fi'
-  } | ssh_dev "$host" '
-        set -e
-        cid=$(
-            podman-rootful ps -q | while read -r c; do
-                if podman-rootful exec "$c" sh -c "test -d /workspaces/'"$name_q"'/.git"; then
-                    printf "%s\n" "$c"
-                    exit 0
-                fi
-                if podman-rootful exec "$c" sh -c "for d in /workspaces/*; do test \"\$(basename \"\$d\")\" = agents && continue; test -d \"\$d/.git\" && exit 0; done; exit 1"; then
-                    printf "%s\n" "$c"
-                    exit 0
-                fi
-            done
-        )
-        if [ -z "$cid" ]; then
-            echo "no running devcontainer with a workspace checkout found" >&2
-            exit 1
-        fi
-        exec podman-rootful exec -i --user agent "$cid" sh
-    '
+grant_repo() {
+  local source=$1 requested=$2 allowed repo
+  repo=$(parse_repo "$source")
+  if [[ -n $requested ]]; then
+    [[ $requested == "$repo" ]] || {
+      echo "--repo must match a Forgejo source or local checkout origin" >&2
+      return 1
+    }
+    echo "$repo"
+  elif [[ -n $repo ]]; then
+    for allowed in "${CREDENTIAL_REPOS[@]}"; do
+      if [[ $repo == "$allowed" ]]; then
+        echo "$repo"
+        break
+      fi
+    done
+  fi
 }
 
-inject_woodpecker_credential() {
-  local token=$1 host=$2
-  local server_q token_b64
-  server_q=$(shell_quote "$WOODPECKER_SERVER")
-  token_b64=$(printf '%s' "$token" | base64 -w0)
-  # shellcheck disable=SC2016
-  {
-    printf '%s\n' \
-      'set -e' \
-      'umask 077' \
-      "trap 'rm -f ~/.config/woodpecker/token.b64' EXIT" \
-      'mkdir -p ~/.config/woodpecker' \
-      'chmod 700 ~/.config/woodpecker' \
-      "cat > ~/.config/woodpecker/token.b64 <<'DM_WOODPECKER_TOKEN'" \
-      "$token_b64" \
-      'DM_WOODPECKER_TOKEN' \
-      'base64 -d ~/.config/woodpecker/token.b64 > ~/.config/woodpecker/token' \
-      'rm -f ~/.config/woodpecker/token.b64' \
-      'chmod 600 ~/.config/woodpecker/token' \
-      'cat > ~/.config/woodpecker/env <<'"'DM_WOODPECKER_ENV'" \
-      "export WOODPECKER_SERVER=$server_q" \
-      'export WOODPECKER_TOKEN="$(cat "$HOME/.config/woodpecker/token")"' \
-      'DM_WOODPECKER_ENV' \
-      'chmod 600 ~/.config/woodpecker/env' \
-      'for profile in ~/.profile ~/.bashrc; do' \
-      '  touch "$profile"' \
-      '  if ! grep -qxF "[ -f \"\$HOME/.config/woodpecker/env\" ] && . \"\$HOME/.config/woodpecker/env\"" "$profile"; then' \
-      '    printf "%s\n" "[ -f \"\$HOME/.config/woodpecker/env\" ] && . \"\$HOME/.config/woodpecker/env\"" >> "$profile"' \
-      '  fi' \
-      'done'
-  } | ssh_dev "$host" '
-        set -e
-        cid=$(
-            podman-rootful ps -q | while read -r c; do
-                if podman-rootful exec "$c" sh -c "test -d /workspaces"; then
-                    printf "%s\n" "$c"
-                    exit 0
-                fi
-            done
-        )
-        if [ -z "$cid" ]; then
-            echo "no running devcontainer found" >&2
-            exit 1
-        fi
-        exec podman-rootful exec -i --user agent "$cid" sh
-    '
+# DevPod 0.6.15 uses the workspace UID as dev.containers.id. Resolve the
+# exact container BEFORE reading credentials. Never fall back to the first
+# checkout. The second SSH call targets the same immutable container ID.
+provision_credentials() {
+  local name=$1 host=$2 repo=$3 uid cid action=check woodpecker=/dev/null
+  uid=$(devpod list --skip-pro --output json | jq -er --arg id "$name" '
+    map(select(.id == $id and .provider.name == ("dm-" + $id))) |
+    select(length == 1) | .[0].uid | select(test("^[a-zA-Z0-9-]{16}$"))') || return 1
+  cid=$(ssh_dev "$name" "$host" "podman-rootful ps --no-trunc -q --filter label=dev.containers.id=$uid") || return 1
+  [[ $cid =~ ^[a-f0-9]{64}$ ]] || {
+    echo "Expected exactly one running container for $name" >&2
+    return 1
+  }
+  local installer="podman-rootful exec --user agent $cid /bin/dev-machine-install-credentials"
+  if [[ -z $repo ]]; then
+    # A third-party image may never have had an installer. A legacy image
+    # with persisted credentials must be retired before declaring it clean.
+    ssh_dev "$name" "$host" "podman-rootful exec --user agent $cid sh -c 'if test -x /bin/dev-machine-install-credentials; then exec /bin/dev-machine-install-credentials clear _ _; fi; test ! -e \$HOME/.config/tea/config.yml && test ! -e \$HOME/.config/tea/git-credentials && test ! -e \$HOME/.config/woodpecker/token'" </dev/null || {
+      echo "Unable to clear credentials. Recreate the machine with updated images." >&2
+      return 1
+    }
+    return 0
+  fi
+  ssh_dev "$name" "$host" "$installer $action $(shell_quote "$name") $(shell_quote "$repo")" </dev/null || {
+    echo "Credential preflight failed. Check origin and recreate with both updated images." >&2
+    return 1
+  }
+  if [[ -n $WOODPECKER_TOKEN_FILE ]]; then woodpecker=$WOODPECKER_TOKEN_FILE; fi
+  jq -n --rawfile forgejo "$FORGEJO_TOKEN_FILE" --rawfile woodpecker "$woodpecker" \
+    --arg url "${FORGEJO_API%/api/v1}" --arg user "$FORGEJO_USER" \
+    --arg name "$COMMIT_NAME" --arg email "$COMMIT_EMAIL" --arg server "$WOODPECKER_SERVER" \
+    '{forgejo:$forgejo, woodpecker:$woodpecker, url:$url, user:$user, name:$name, email:$email, server:$server}' |
+    ssh_dev "$name" "$host" "podman-rootful exec -i --user agent $cid /bin/dev-machine-install-credentials install $(shell_quote "$name") $(shell_quote "$repo")"
 }
 
 # ── rescue: extract uncommitted work from a still-alive dev machine ────────
@@ -617,23 +499,11 @@ cmd_up() {
   statedir="$STATE/$name"
   save_agents_dotfiles_state "$statedir"
 
-  # Phase 4: resolve the target creil repo + operator Forgejo token up front,
-  # so a missing token fails before we build images / boot a VM. Non-creil
-  # sources (or --no-push-cred) just get no git/API credential.
-  local token="" woodpecker_api_token=""
+  local explicit=$repo
+  rm -f "$statedir/credential-grant" "$statedir/repo"
+  repo=""
   if [[ $push_cred -eq 1 ]]; then
-    [[ -n $repo ]] || repo=$(parse_repo "$source")
-    if [[ -n $repo ]]; then
-      token=$(forgejo_token) || return 1
-      printf '%s\n' "$repo" >"$statedir/repo"
-    else
-      echo "note: no creil repo detected for '$source'; the sandbox will" >&2
-      echo "      have no git-push or tea credential (pass --repo owner/name)." >&2
-      rm -f "$statedir/repo"
-    fi
-  fi
-  if ! woodpecker_api_token=$(woodpecker_token 2>/dev/null); then
-    woodpecker_api_token=""
+    repo=$(grant_repo "$source" "$explicit") || return 1
   fi
 
   # Surface the OIDC login prompt up front (stderr visible) so the later
@@ -699,10 +569,11 @@ cmd_up() {
   # guest network is still coming up). Probe `dev-N.internal` directly (D.6
   # — no port-forward; this is the routable VLAN-51 host, reachable from
   # edith because bt8gw already forwards lab→cluster broadly).
+  ensure_host_pin "$name" "$host" enroll || return 1
   echo "==> waiting for sshd on $host"
   local ready=0
   for _ in $(seq 1 45); do
-    if ssh_dev "$host" true 2>/dev/null; then
+    if ssh_dev "$name" "$host" true 2>/dev/null; then
       ready=1
       break
     fi
@@ -714,35 +585,26 @@ cmd_up() {
     return 1
   }
 
-  # Per-machine ssh provider pinned directly to the slot host. Built-in ssh
-  # is off so EXTRA_FLAGS' host-key relaxation applies — these VMs are
-  # ephemeral and reuse slot names/IPs, so a pinned known_hosts entry only
-  # gets in the way. The SSH provider still uses DevPod's Docker driver,
+  # Use external OpenSSH to enforce the same VM pin.
+  # The SSH provider still uses DevPod's Docker driver,
   # but points it at the VM's absolute `podman-rootful` wrapper, which
   # talks to /run/podman/podman.sock. Invoking plain `podman` as dev would
   # create a rootless workspace, which is not the validation target for Nix
   # uid-range builds.
   devpod provider delete "$provider" 2>/dev/null || true
+  dev_ssh_options "$name"
   devpod provider add ssh --name "$provider" --use \
     -o HOST="dev@$host" \
     -o DOCKER_PATH=/run/current-system/sw/bin/podman-rootful \
     -o USE_BUILTIN_SSH=false \
-    -o EXTRA_FLAGS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+    -o EXTRA_FLAGS="${SSH_DEV_OPTIONS[*]}"
 
   echo "==> bringing the workspace up (devcontainer.json inside the VM)"
   devpod_up "$source" --id "$name" --provider "$provider" --ide none
 
-  # Phase 4: inject the scoped Forgejo token for tea and HTTPS fork pushes.
-  # Only when a creil repo was resolved and a token is present.
-  if [[ -n $repo && -n $token ]]; then
-    echo "==> provisioning scoped Forgejo credential ($FORGEJO_USER tea + HTTPS git for $repo)"
-    inject_forgejo_credential "$name" "$token" "$repo" "$host" ||
-      echo "warning: $FORGEJO_USER credential provisioning failed; sandbox has no push/API credential" >&2
-  fi
-  if [[ -n $woodpecker_api_token ]]; then
-    echo "==> provisioning Woodpecker API credential"
-    inject_woodpecker_credential "$woodpecker_api_token" "$host" ||
-      echo "warning: Woodpecker credential provisioning failed; sandbox has no CI log API credential" >&2
+  provision_credentials "$name" "$host" "$repo" || return 1
+  if [[ -n $repo ]]; then
+    printf '%s\n%s\n' "$repo" "$explicit" >"$statedir/credential-grant"
   fi
 
   echo
@@ -783,6 +645,10 @@ cmd_ssh() {
     return 1
   }
   dm_login || return 1
+
+  local host
+  host=$(host_for_machine "$name") || return 1
+  ensure_host_pin "$name" "$host" || return 1
 
   # --recover: the in-VM devpod agent/container is gone — typically after
   # the VM crashed and runStrategy=Always booted a fresh one (the scratch
@@ -890,6 +756,9 @@ cmd_pull() {
   }
 
   dm_login || return 1
+  local host
+  host=$(host_for_machine "$name") || return 1
+  ensure_host_pin "$name" "$host" || return 1
   remote_q=$(shell_quote "$remote_path")
   # shellcheck disable=SC2016
   command='set -e; path='"$remote_q"'; test -e "$path" || test -L "$path" || { echo "remote path does not exist: $path" >&2; exit 3; }; parent=$(dirname -- "$path"); leaf=$(basename -- "$path"); tar -C "$parent" -czf - -- "$leaf" | base64 -w0'
@@ -934,7 +803,7 @@ cmd_pull() {
 # Re-inject them from operator-side token files so the refreshed container can
 # push and inspect CI immediately.
 cmd_refresh() {
-  local name="" woodpecker_api_token=""
+  local name=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
     -*)
@@ -970,6 +839,7 @@ cmd_refresh() {
   }
   load_agents_dotfiles_state "$statedir"
 
+  ensure_host_pin "$name" "$host" || return 1
   # devpod talks straight to the slot host via the provider pinned at `up`
   # (D.6 — no port-forward to re-establish).
   echo "==> recreating the devcontainer (devpod up --recreate; VM untouched)"
@@ -977,23 +847,12 @@ cmd_refresh() {
     echo "refresh failed; inspect with 'dev-machine list' / 'dev-machine console $name'." >&2
     return 1
   }
-  if [[ -f "$statedir/repo" ]]; then
-    local token="" repo=""
-    repo=$(cat "$statedir/repo" 2>/dev/null || true)
-    if token=$(forgejo_token 2>/dev/null); then
-      echo "==> re-injecting the scoped Forgejo credentials"
-      inject_forgejo_credential "$name" "$token" "$repo" "$host" ||
-        echo "warning: credential re-injection failed; re-run 'dev-machine up' to restore it" >&2
-    else
-      echo "warning: no Forgejo token; scoped credentials not re-injected" >&2
-      echo "         re-run 'dev-machine up' after fixing forgejoTokenFile" >&2
-    fi
+  local repo="" grant=()
+  if [[ -f $statedir/credential-grant ]]; then
+    mapfile -t grant <"$statedir/credential-grant"
+    repo=$(grant_repo "https://forgejo.internal/${grant[0]}.git" "${grant[1]}") || return 1
   fi
-  if woodpecker_api_token=$(woodpecker_token 2>/dev/null); then
-    echo "==> re-injecting the Woodpecker API credential"
-    inject_woodpecker_credential "$woodpecker_api_token" "$host" ||
-      echo "warning: Woodpecker credential re-injection failed; re-run 'dev-machine up' to restore it" >&2
-  fi
+  provision_credentials "$name" "$host" "$repo" || return 1
   echo
   echo "dev machine '$name' refreshed. Connect with:  dev-machine ssh $name"
 }
@@ -1010,7 +869,7 @@ cmd_console() {
     return 1
   }
   dm_login || return 1
-  virtctl console "vmi/dm-$name" -n "$NAMESPACE"
+  virtctl console "dm-$name" -n "$NAMESPACE"
 }
 
 # Best-effort RECOVERY of a wedged-but-alive dev machine back to a working
@@ -1118,10 +977,11 @@ cmd_rescue() {
   }
   host=$(host_for_slot "$slot")
 
+  ensure_host_pin "$name" "$host" || return 1
   echo "==> probing VM sshd on $host"
   local reachable=0 _
   for _ in $(seq 1 10); do
-    if ssh_dev "$host" true 2>/dev/null; then
+    if ssh_dev "$name" "$host" true 2>/dev/null; then
       reachable=1
       break
     fi

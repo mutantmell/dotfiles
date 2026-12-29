@@ -58,8 +58,8 @@
 #
 # PUSH/API CREDENTIAL (Phase 4): the sandbox holds only the **`cc` bot user**
 # identity, never the operator identity. `up` injects the token from
-# `forgejoTokenFile` into the devcontainer as a tea login and a private HTTPS git
-# credential store for pushing to cc's fork. Pushes and API writes therefore
+# `forgejoTokenFile` into the devcontainer as a tea login and the native tea Git
+# credential helper for pushing to cc's fork. Pushes and API writes therefore
 # authenticate as cc, so the blast radius is whatever cc can write to — keep cc's
 # repo access and token scopes bounded. devpod's own host-credential forwarding is
 # disabled on the ssh path (`--start-services=false`) so the operator's
@@ -155,6 +155,12 @@ in {
       description = "Forgejo (creil) API base URL used by tea and token validation.";
     };
 
+    credentialRepos = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [];
+      description = "Forgejo owner/repository pairs authorized to receive agent credentials on up and refresh.";
+    };
+
     forgejoTokenFile = lib.mkOption {
       type = lib.types.str;
       default = "";
@@ -179,7 +185,7 @@ in {
       default = "";
       description = ''
         Path to a file holding a Woodpecker personal access token injected into
-        the agent devcontainer as WOODPECKER_TOKEN. The token should belong to a
+        the agent devcontainer for the CI helper commands. The token should belong to a
         non-admin Woodpecker user with only the Forgejo/repository access needed
         to read pipeline status and logs for agent-managed repositories.
       '';
@@ -257,6 +263,7 @@ in {
         defaultCpu
         defaultDisk
         forgejoApi
+        credentialRepos
         forgejoTokenFile
         woodpeckerServer
         woodpeckerTokenFile

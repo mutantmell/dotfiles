@@ -117,7 +117,10 @@ in
     fakeRootCommands = ''
       mkdir -p etc/nix etc/ssl/certs tmp root home/agent nix
       chmod 1777 tmp
-      chown ${agentUid}:${agentGid} home/agent
+      # tea 0.16 resolves the XDG path independently of TEA_CONFIG_HOME.
+      mkdir -p home/agent/.config
+      ln -s ${teaConfigHome} home/agent/.config/tea
+      chown ${agentUid}:${agentGid} home/agent home/agent/.config
       cat > etc/passwd <<EOF
       root:x:0:0:root:/root:/bin/bash
       agent:x:${agentUid}:${agentGid}:agent:/home/agent:/bin/bash
