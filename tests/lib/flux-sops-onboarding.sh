@@ -22,7 +22,7 @@ creation_rules:
           - *sv_machine
 YAML
 onboard() {
-  bash scripts/setup-flux-secrets.sh machine
+  bash scripts/setup-flux-secrets.sh machine --output-dir "$base/extra"
 }
 reject() {
   if onboard; then
@@ -31,22 +31,23 @@ reject() {
   fi
 }
 
+mkdir extra
 onboard
-secret=hosts/machine/secrets/flux.yaml
+[[ -z $(find hosts/machine/secrets -type f) ]]
+identity=extra/persist/var/lib/flux/age.key
+[[ $(stat -c %a "$identity") == 400 && $(stat -c %a "$(dirname "$identity")") == 700 ]]
 backup=$PASSAGE_DIR/clusters/machine/age.key.age
-sha256sum .sops.yaml "$secret" "$backup" >state
+sha256sum .sops.yaml "$identity" "$backup" >state
 onboard
 sha256sum -c state
-SOPS_AGE_KEY_FILE=$base/host sops decrypt --extract '["flux-age-key"]' "$secret" >identity
-passage show clusters/machine/age.key | cmp -s identity -
+passage show clusters/machine/age.key | cmp -s "$identity" -
 
 workload=hosts/machine/kubernetes/example.sops.yaml
 echo '{"kind":"Secret","data":{"value":"dGVzdA=="}}' |
   sops encrypt --filename-override "$workload" --input-type json --output-type yaml /dev/stdin >fixture.yaml
 mv fixture.yaml "$workload"
-SOPS_AGE_KEY_FILE=$base/identity sops decrypt "$workload" | grep -q dGVzdA==
-if SOPS_AGE_KEY_FILE=$base/identity sops decrypt "$secret" >/dev/null 2>&1 ||
-  SOPS_AGE_KEY_FILE=$base/host sops decrypt "$workload" >/dev/null 2>&1; then
+SOPS_AGE_KEY_FILE=$base/$identity sops decrypt "$workload" | grep -q dGVzdA==
+if SOPS_AGE_KEY_FILE=$base/host sops decrypt "$workload" >/dev/null 2>&1; then
   echo "cross-layer decryption succeeded" >&2
   exit 1
 fi
@@ -59,8 +60,34 @@ mv "$SOPS_AGE_KEY_FILE" inaccessible
 reject "unreadable backup"
 mv inaccessible "$SOPS_AGE_KEY_FILE"
 sha256sum -c state
+mv "$identity" staged
+cp host "$identity"
+reject "conflicting installed key"
+cmp -s host "$identity"
+mv -f staged "$identity"
 cp .sops.yaml rules
-sed -i '/\*sv_machine/d' .sops.yaml
-sops updatekeys --yes "$secret" >/dev/null 2>&1
+sed -i "s/^  - \&flux_machine .*/  - \&flux_machine $(age-keygen -y host)/" .sops.yaml
+reject "wrong registered recipient"
 mv rules .sops.yaml
-reject "wrong bootstrap recipients"
+sha256sum -c state
+
+# Exercise both SSH invocations using a disposable root. Guard failure
+# must happen before the private-key stream starts.
+ssh() {
+  [[ $1 == -T && $2 == -o && $3 == StrictHostKeyChecking=yes && $4 == -- && $5 == root@fixture ]]
+  if [[ $6 != *"mktemp"* ]] && read -r; then
+    touch leaked
+    return 1
+  fi
+  bash -c 'id() { echo 0; }
+    hostname() { echo "$REMOTE_HOST"; }
+    mountpoint() { [[ $2 == /persist ]]; }
+    '"$6" installer "$HOME/remote"
+}
+export -f ssh
+if REMOTE_HOST=wrong bash scripts/setup-flux-secrets.sh machine --target root@fixture; then
+  exit 1
+fi
+[[ ! -e leaked && ! -e remote ]]
+REMOTE_HOST=machine bash scripts/setup-flux-secrets.sh machine --target root@fixture
+cmp -s "$identity" remote/persist/var/lib/flux/age.key

@@ -121,42 +121,44 @@ are the source of truth for _what_ each host decrypts.
 
 ## Flux cluster identities
 
-Each enrolled cluster uses a separate PQ age identity. The host unlocks
-the bootstrap key through sops-nix. Flux decrypts Kubernetes Secrets from Git
-with its own identity. The cluster cannot use that identity to decrypt host
-files. Keep the Flux namespace, controllers, trusted Kustomizations and
-datastore backups restricted. SOPS protects Git contents, while Kubernetes
-stores decrypted Secrets and the cluster key.
+Each enrolled cluster uses a separate PQ age identity installed directly
+on the bootstrap host. Keep this identity outside SOPS, independent of the
+host key. Flux decrypts Kubernetes Secrets from Git with the cluster identity.
+Restrict the Flux namespace, controllers and datastore backups. SOPS protects
+Git contents, while Kubernetes stores decrypted Secrets and the cluster key.
 
 ### Enroll an existing Erebonia
 
 Run on the operator workstation from a checkout with this support. Use
-a writable Passage store and the admin SOPS identity as above. This needs
-Linux tmpfs at `/dev/shm`, age with `-pq`, SOPS with PQ support, jq and Passage.
+a writable Passage store, Linux tmpfs at `/dev/shm`, age with `-pq`, SOPS
+with PQ support and jq. Verify the host SSH key before using `--target`.
 
 ```bash
-./scripts/setup-flux-secrets.sh erebonia
-git add .sops.yaml hosts/erebonia/secrets/flux.yaml
-git diff --cached -- .sops.yaml hosts/erebonia/secrets/flux.yaml
+./scripts/setup-flux-secrets.sh erebonia --target root@erebonia.internal
+git add .sops.yaml
+git diff --cached -- .sops.yaml
 ```
 
 There are no plaintext fields to fill in. The script generates or reuses
-`clusters/erebonia/age.key` in Passage, verifies the admin can decrypt
-the result and prepares two files for review.
+`clusters/erebonia/age.key` in Passage. The SSH step verifies the hostname
+and persistent mount, then installs the key directly as root at
+`/persist/var/lib/flux/age.key`, mode 0400 inside a 0700 directory. Repeating
+the command checks the same key. Omitting `--target` prepares only the
+Passage backup and public registry.
 
-- `.sops.yaml` registers the public `&flux_erebonia` recipient. The rule for
-  `hosts/erebonia/kubernetes/**/*.sops.yaml` encrypts `data` and `stringData`
-  to the admin and cluster, leaving metadata visible to Kustomize.
-- `hosts/erebonia/secrets/flux.yaml` holds `flux-age-key` encrypted to the
-  admin and host. This file enables bootstrap once tracked. For another
-  host, wire the file and restart unit as in [Erebonia](../hosts/erebonia/sops.nix).
+The only repository change is `.sops.yaml`. The new `&flux_erebonia`
+public recipient enables bootstrap. The rule for
+`hosts/erebonia/kubernetes/**/*.sops.yaml` encrypts `data` and `stringData`
+to the admin and cluster, leaving metadata visible to Kustomize.
+For another cluster, import [the host integration](../modules/common/flux-sops.nix)
+on its bootstrap server alongside the generic Flux module.
 
-Publish both files together through review. Select the merged revision
-in the wrapper flake and run `nixos-rebuild switch` on Erebonia. Leave
-`/persist/var/lib/sops-nix/key.txt` unchanged. No manual key copy is needed.
-sops-nix writes `/run/secrets/flux-age-key` mode 0400. The bootstrap unit
-publishes it after the Operator namespace exists, retries failed delivery
-and checks every 15 minutes. A successful oneshot can appear inactive.
+Publish the reviewed registry, select the merged revision in the wrapper
+flake and run `nixos-rebuild switch` on Erebonia. Leave the host identity at
+`/persist/var/lib/sops-nix/key.txt` unchanged. The bootstrap unit checks
+the staged key against the registered recipient, publishes it after the
+Operator namespace exists, retries failed delivery and checks every 15
+minutes. A successful oneshot can appear inactive.
 
 ```bash
 systemctl show flux-sops-age.service -p Result -p ExecMainStatus
@@ -186,14 +188,13 @@ continue to use their current delivery path until a separate migration.
 
 ### Recovery and verification
 
-Rerunning the helper checks the existing identity. If the Passage backup
-is missing, restore it before proceeding. With the admin identity, recover
-a missing entry from the **existing** encrypted bootstrap file after
-confirming the recipient matches the registry. Avoid terminal output of
-the private key. Restore the original identity when replacing a node.
-Changing the encrypted bootstrap key restarts the unit. Before rotating,
-plan recipient changes and re-encryption of every affected workload.
-Disabling the service leaves the Kubernetes Secret in place.
+Rerunning the helper checks the existing identity and refuses to replace a
+different key. If the Passage entry is missing, restore it from backup before
+proceeding. Preserve the cluster identity independently when replacing a node.
+To repair a lost key on a running host, rerun the same `--target` command
+and restart `flux-sops-age.service`. Before rotating, plan recipient changes
+and re-encryption of every affected workload.
+Disabling the service leaves the Kubernetes Secret and host key in place.
 
 Run `./scripts/run-checks.sh flux-sops-onboarding kubernetes-ownership flux-bootstrap-guards`
 and `nix build .#flux-sops` for disposable onboarding and VM decryption tests.

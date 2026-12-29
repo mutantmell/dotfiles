@@ -10,7 +10,7 @@ in {
   options.services.flux.sops.ageKeyFile = lib.mkOption {
     type = lib.types.nullOr lib.types.str;
     default = null;
-    example = "/run/secrets/flux-age-key";
+    example = "/persist/var/lib/flux/age.key";
     description = ''
       Absolute runtime path to a dedicated age identity for Flux SOPS
       decryption. A non-null value publishes flux-system/sops-age.
@@ -18,11 +18,21 @@ in {
     '';
   };
 
+  options.services.flux.sops.ageRecipientFile = lib.mkOption {
+    type = lib.types.nullOr lib.types.str;
+    default = null;
+    description = "Expected public PQ age recipient, one line terminated by a newline.";
+  };
+
   config = lib.mkIf (cfg.ageKeyFile != null) {
     assertions = [
       {
         assertion = operator.enable && builtins.elem "kustomize-controller" operator.components;
         message = "Flux SOPS requires Flux Operator with kustomize-controller.";
+      }
+      {
+        assertion = cfg.ageRecipientFile != null && lib.hasPrefix "/" cfg.ageRecipientFile;
+        message = "Flux SOPS requires an absolute public age recipient file path.";
       }
       {
         assertion = lib.hasPrefix "/" cfg.ageKeyFile && !lib.hasPrefix "/nix/store/" cfg.ageKeyFile && !builtins.hasContext cfg.ageKeyFile;
@@ -38,12 +48,14 @@ in {
       after = ["k3s.service"];
       wants = ["k3s.service"];
       environment.KUBECONFIG = "/etc/rancher/k3s/k3s.yaml";
-      path = [pkgs.age pkgs.kubectl];
+      path = [pkgs.age pkgs.diffutils pkgs.kubectl];
       script = ''
         set -euo pipefail
-        key=${lib.escapeShellArg cfg.ageKeyFile}
-        if ! age-keygen -y "$key" >/dev/null 2>&1; then
-          echo "Could not read the Flux age identity" >&2
+        key="$CREDENTIALS_DIRECTORY/identity.agekey"
+        recipient=$(age-keygen -y "$key" 2>/dev/null)
+        if [[ ! $recipient =~ ^age1pq1[a-z0-9]+$ ]] ||
+          ! printf '%s\n' "$recipient" | cmp -s - ${lib.escapeShellArg (toString cfg.ageRecipientFile)}; then
+          echo "Flux identity must match the single registered PQ recipient" >&2
           exit 1
         fi
         kubectl get namespace flux-system >/dev/null
@@ -57,6 +69,7 @@ in {
       '';
       serviceConfig = {
         Type = "oneshot";
+        LoadCredential = "identity.agekey:${cfg.ageKeyFile}";
         Restart = "on-failure";
         RestartSec = 15;
         TimeoutStartSec = 90;

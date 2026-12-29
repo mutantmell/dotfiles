@@ -58,6 +58,7 @@ in {
     # seeded into server/tls if absent so a rebuild reproduces the same trust).
     ./ca-adoption.nix
     ./flux.nix
+    ../../../modules/common/flux-sops.nix
     ./woodpecker-ci.nix
     ./woodpecker-ci-worker-vm.nix
   ];
