@@ -2,116 +2,151 @@
 {pkgs}:
 pkgs.testers.runNixOSTest {
   name = "flux-sops";
-  nodes.machine = {
-    config,
-    lib,
-    ...
-  }: let
-    remote = "/run/remote";
+  nodes.machine = {config, ...}: let
     key = "/run/flux-test.age";
-    git = "${pkgs.gitMinimal}/bin/git";
-    fixture = import ./flux-git-server.nix {
-      inherit pkgs remote;
-      chartRepo = remote;
-      template = config.services.flux.git.source;
-    };
+    dir = "/run/proof";
+    inherit (import ../../hosts/erebonia/k3s/registry-endpoints.nix) gateway;
+    certSecretName = "proof-ca";
+    template = pkgs.writeText "proof-source.json" (builtins.toJSON (import ../../modules/flux/kubernetes/oci-source.nix {
+      inherit certSecretName;
+      url = "oci://${gateway}:5001/proof";
+    }));
   in {
     imports = [../lib/test-minimal-base.nix ./flux-standalone.nix];
-    config = lib.mkMerge [
-      fixture
-      {
-        virtualisation = {
-          memorySize = 4096;
-          cores = 2;
-          diskSize = 10240;
+    virtualisation = {
+      memorySize = 4096;
+      cores = 2;
+      diskSize = 10240;
+    };
+    networking.firewall.trustedInterfaces = ["cni0" "flannel.1"];
+    networking.dhcpcd.denyInterfaces = ["cni0" "flannel.*" "veth*"];
+    services.k3s = {
+      enable = true;
+      package = pkgs.mmell.k3s;
+      images = [config.services.k3s.package.airgap-images];
+      disable = ["traefik" "servicelb" "metrics-server" "local-storage"];
+      manifests = {
+        flux-root.source = "${dir}/root.json";
+        flux-infrastructure.content = import ../../modules/flux/kubernetes/infrastructure.nix {infrastructurePath = "./infra";};
+      };
+    };
+    services.flux.sops.ageKeyFile = key;
+
+    # Only the guest can push to the fixture. Flux pulls the digest over TLS.
+    services.dockerRegistry.enable = true;
+    services.nginx = {
+      enable = true;
+      virtualHosts.proof = {
+        onlySSL = true;
+        listen = [
+          {
+            addr = "0.0.0.0";
+            port = 5001;
+            ssl = true;
+          }
+        ];
+        sslCertificate = "${dir}/server.crt";
+        sslCertificateKey = "${dir}/server.key";
+        locations."/v2/" = {
+          proxyPass = "http://127.0.0.1:5000";
+          extraConfig = "limit_except GET { deny all; }";
         };
-        networking.firewall.trustedInterfaces = ["cni0" "flannel.1"];
-        networking.dhcpcd.denyInterfaces = ["cni0" "flannel.*" "veth*"];
-        services.k3s = {
-          enable = true;
-          package = pkgs.mmell.k3s;
-          images = [config.services.k3s.package.airgap-images];
-          disable = ["traefik" "servicelb" "metrics-server" "local-storage"];
-          manifests.flux-root.source = lib.mkForce "/run/proof/root.json";
-        };
-        services.flux = {
-          sops.ageKeyFile = key;
-          git = {
-            revision = builtins.hashString "sha1" "fixture";
-            url = "https://10.42.0.1/proof.git";
-            infrastructurePath = lib.mkForce "./infra";
-          };
-        };
-        # The HTTPS fixture binds its source to this generated commit before k3s starts.
-        system.activationScripts.gitFixture.text = lib.mkBefore (toString (pkgs.writeShellScript "create-remote" ''
-          set -eu
-          mkdir -p ${remote}/repo/{infra,workload}
-          cd ${remote}/repo
-          ${pkgs.age}/bin/age-keygen -pq -o ${key} 2>/dev/null
-          recipient=$(${pkgs.age}/bin/age-keygen -y ${key})
-          case "$recipient" in age1pq1*) ;; *) exit 1 ;; esac
-          ${pkgs.sops}/bin/sops encrypt --age "$recipient" --encrypted-regex '^(data|stringData)$' \
-            --input-type yaml --output-type yaml /dev/stdin >workload/proof.sops.yaml <<'YAML'
-          apiVersion: v1
-          kind: Secret
-          metadata:
-            name: proof
-            namespace: default
-            annotations:
-              kustomize.toolkit.fluxcd.io/substitute: disabled
-          stringData:
-            value: proof
-            agent.env: |
-              WOODPECKER_AGENT_SECRET=${"$"}{fixture}
-          YAML
-          grep -q 'ENC\[AES256_GCM' workload/proof.sops.yaml
-          cat >infra/publisher.yaml <<'YAML'
-          apiVersion: v1
-          kind: ServiceAccount
-          metadata: {name: publish-proof, namespace: flux-system}
-          automountServiceAccountToken: false
-          ---
-          apiVersion: rbac.authorization.k8s.io/v1
-          kind: Role
-          metadata: {name: publish-proof, namespace: default}
-          rules:
-            - apiGroups: [""]
-              resources: [secrets]
-              resourceNames: [proof]
-              verbs: [get, patch, create]
-          ---
-          apiVersion: rbac.authorization.k8s.io/v1
-          kind: RoleBinding
-          metadata: {name: publish-proof, namespace: default}
-          roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: publish-proof}
-          subjects:
-            - {kind: ServiceAccount, name: publish-proof, namespace: flux-system}
-          ---
-          apiVersion: kustomize.toolkit.fluxcd.io/v1
-          kind: Kustomization
-          metadata: {name: proof, namespace: flux-system}
-          spec:
-            interval: 1m
-            retryInterval: 10s
-            serviceAccountName: publish-proof
-            prune: false
-            sourceRef: {kind: GitRepository, name: nixos}
-            path: ./workload
-            postBuild:
-              substitute:
-                fixture: changed
-            decryption:
-              provider: sops
-              secretRef: {name: sops-age}
-          YAML
-          ${git} init -b main
-          ${git} add infra workload
-          ${git} -c user.name=Test -c user.email=test@example.org commit -m proof
-          ${git} rev-parse HEAD >../revision
-          mv .git ../proof.git
-        ''));
-      }
-    ];
+      };
+    };
+
+    # The recipient is deliberately unknown until the VM boots. Package the
+    # encrypted workload, keeping the private age key outside the source tree.
+    systemd.services.proof-source = {
+      requiredBy = ["k3s.service" "nginx.service"];
+      before = ["k3s.service" "nginx.service"];
+      requires = ["docker-registry.service"];
+      after = ["docker-registry.service"];
+      path = [pkgs.curl pkgs.fluxcd pkgs.oras pkgs.jq pkgs.openssl pkgs.gnugrep];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+      };
+      script = ''
+        set -euo pipefail
+        export HOME=${dir}
+        mkdir -p ${dir}/repo/{infra,workload}
+        cd ${dir}/repo
+        ${pkgs.age}/bin/age-keygen -pq -o ${key} 2>/dev/null
+        recipient=$(${pkgs.age}/bin/age-keygen -y ${key})
+        case "$recipient" in age1pq1*) ;; *) exit 1 ;; esac
+        ${pkgs.sops}/bin/sops encrypt --age "$recipient" --encrypted-regex '^(data|stringData)$' \
+          --input-type yaml --output-type yaml /dev/stdin >workload/proof.sops.yaml <<'YAML'
+        apiVersion: v1
+        kind: Secret
+        metadata:
+          name: proof
+          namespace: default
+          annotations:
+            kustomize.toolkit.fluxcd.io/substitute: disabled
+        stringData:
+          value: proof
+          agent.env: |
+            WOODPECKER_AGENT_SECRET=${"$"}{fixture}
+        YAML
+        grep -q 'ENC\[AES256_GCM' workload/proof.sops.yaml
+        cat >infra/publisher.yaml <<'YAML'
+        apiVersion: v1
+        kind: ServiceAccount
+        metadata: {name: publish-proof, namespace: flux-system}
+        automountServiceAccountToken: false
+        ---
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: Role
+        metadata: {name: publish-proof, namespace: default}
+        rules:
+          - apiGroups: [""]
+            resources: [secrets]
+            resourceNames: [proof]
+            verbs: [get, patch, create]
+        ---
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: RoleBinding
+        metadata: {name: publish-proof, namespace: default}
+        roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: publish-proof}
+        subjects:
+          - {kind: ServiceAccount, name: publish-proof, namespace: flux-system}
+        ---
+        apiVersion: kustomize.toolkit.fluxcd.io/v1
+        kind: Kustomization
+        metadata: {name: proof, namespace: flux-system}
+        spec:
+          interval: 1m
+          retryInterval: 10s
+          serviceAccountName: publish-proof
+          prune: false
+          sourceRef: {kind: OCIRepository, name: nixos}
+          path: ./workload
+          postBuild:
+            substitute:
+              fixture: changed
+          decryption:
+            provider: sops
+            secretRef: {name: sops-age}
+        YAML
+        cd ..
+        openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=proof \
+          -addext subjectAltName=IP:${gateway} -keyout server.key -out server.crt
+        chown nginx:nginx server.key
+        curl -fsS --retry 10 --retry-connrefused http://127.0.0.1:5000/v2/ >/dev/null
+        flux build artifact --path ./repo --output layer.tgz
+        printf '{}' > config
+        oras push --plain-http 127.0.0.1:5000/proof:release \
+          --config config:application/vnd.cncf.flux.config.v1+json \
+          layer.tgz:application/vnd.cncf.flux.content.v1.tar+gzip
+        digest=$(oras resolve --plain-http 127.0.0.1:5000/proof:release)
+        jq -e --rawfile ca server.crt --arg digest "$digest" '
+          select($digest | test("^sha256:[0-9a-f]{64}$")) |
+          {apiVersion:"v1",kind:"List",items:[
+            {apiVersion:"v1",kind:"Secret",metadata:{name:"${certSecretName}",namespace:"flux-system"},stringData:{"ca.crt":$ca}},
+            (.spec.ref.digest = $digest)
+          ]}' ${template} >root.json
+      '';
+    };
   };
   testScript = ''
     import base64
@@ -119,6 +154,7 @@ pkgs.testers.runNixOSTest {
     from datetime import timedelta
 
     machine.start()
+    machine.wait_for_unit("proof-source.service")
     flux = "k3s kubectl -n flux-system "
     machine.wait_until_succeeds(
         flux + "wait --for=condition=Ready kustomization.kustomize.toolkit.fluxcd.io/proof --timeout=10s",
