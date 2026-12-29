@@ -18,21 +18,11 @@ in {
     '';
   };
 
-  options.services.flux.sops.ageRecipientFile = lib.mkOption {
-    type = lib.types.nullOr lib.types.str;
-    default = null;
-    description = "Expected public PQ age recipient, one line terminated by a newline.";
-  };
-
   config = lib.mkIf (cfg.ageKeyFile != null) {
     assertions = [
       {
         assertion = operator.enable && builtins.elem "kustomize-controller" operator.components;
         message = "Flux SOPS requires Flux Operator with kustomize-controller.";
-      }
-      {
-        assertion = cfg.ageRecipientFile != null && lib.hasPrefix "/" cfg.ageRecipientFile;
-        message = "Flux SOPS requires an absolute public age recipient file path.";
       }
       {
         assertion = lib.hasPrefix "/" cfg.ageKeyFile && !lib.hasPrefix "/nix/store/" cfg.ageKeyFile && !builtins.hasContext cfg.ageKeyFile;
@@ -48,14 +38,13 @@ in {
       after = ["k3s.service"];
       wants = ["k3s.service"];
       environment.KUBECONFIG = "/etc/rancher/k3s/k3s.yaml";
-      path = [pkgs.age pkgs.diffutils pkgs.jq pkgs.kubectl];
+      path = [pkgs.age pkgs.jq pkgs.kubectl];
       script = ''
         set -euo pipefail
         key="$CREDENTIALS_DIRECTORY/identity.agekey"
         recipient=$(age-keygen -y "$key" 2>/dev/null)
-        if [[ ! $recipient =~ ^age1pq1[a-z0-9]+$ ]] ||
-          ! printf '%s\n' "$recipient" | cmp -s - ${lib.escapeShellArg (toString cfg.ageRecipientFile)}; then
-          echo "Flux identity must match the single registered PQ recipient" >&2
+        if [[ ! $recipient =~ ^age1pq1[a-z0-9]+$ ]]; then
+          echo "Expected a single PQ age identity for Flux" >&2
           exit 1
         fi
         # Never merge with an existing Secret. Flux imports every recognized

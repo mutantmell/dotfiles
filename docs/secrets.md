@@ -146,21 +146,27 @@ and persistent mount, then installs the key directly as root at
 the command checks the same key. Omitting `--target` prepares only the
 Passage backup and public registry.
 
-The only repository change is `.sops.yaml`. The new `&flux_erebonia`
-public recipient enables bootstrap. The rule for
+The helper verifies the cluster recipient against `&flux_erebonia` in
+`.sops.yaml` or registers it on first enrollment. The rule for
 `hosts/erebonia/kubernetes/**/*.sops.yaml` encrypts `data` and `stringData`
 to the admin and cluster. Keep sensitive values out of metadata, which
 stays visible to Kustomize. Verify the effective rule for the workload's
 actual path, especially if another creation rule matches a subdirectory.
-For another cluster, import [the host integration](../modules/common/flux-sops.nix)
-on its bootstrap server alongside the generic Flux module.
+
+Enable delivery on the bootstrap server by setting the private key path
+as in [Erebonia’s host configuration](../hosts/erebonia/k3s/default.nix).
+
+```nix
+services.flux.sops.ageKeyFile = "/persist/var/lib/sops-flux/age.key";
+```
 
 Publish the reviewed registry, select the merged revision in the wrapper
 flake and run `nixos-rebuild switch` on Erebonia. Leave the host identity at
-`/persist/var/lib/sops-nix/key.txt` unchanged. The bootstrap unit checks
-the host key against the registered recipient. Once the Operator namespace
-exists, the unit creates `flux-system/sops-age` if missing and verifies the
-stored Secret. It retries failures and checks every 15 minutes. A successful
+`/persist/var/lib/sops-nix/key.txt` unchanged. The bootstrap unit reads only
+the configured key file. Run onboarding before the first switch because a
+different valid PQ key can be published if the Secret is absent. Once the
+Operator namespace exists, the unit creates `flux-system/sops-age` if missing
+and verifies the stored Secret against the file. It retries failures and checks every 15 minutes. A successful
 oneshot can appear inactive.
 
 ```bash

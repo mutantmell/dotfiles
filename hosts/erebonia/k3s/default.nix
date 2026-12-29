@@ -58,10 +58,11 @@ in {
     # seeded into server/tls if absent so a rebuild reproduces the same trust).
     ./ca-adoption.nix
     ./flux.nix
-    ../../../modules/common/flux-sops.nix
     ./woodpecker-ci.nix
     ./woodpecker-ci-worker-vm.nix
   ];
+
+  services.flux.sops.ageKeyFile = "/persist/var/lib/sops-flux/age.key";
 
   # ── Datastore subvolume + default-path symlink ──────────────────────────────
   # `v` creates a btrfs subvolume (falls back to a plain dir on non-btrfs).

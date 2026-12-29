@@ -37,7 +37,6 @@ pkgs.testers.runNixOSTest {
         };
         services.flux = {
           sops.ageKeyFile = key;
-          sops.ageRecipientFile = "/run/flux-test.pub";
           git = {
             revision = builtins.hashString "sha1" "fixture";
             url = "https://10.42.0.1/proof.git";
@@ -51,7 +50,6 @@ pkgs.testers.runNixOSTest {
           cd ${remote}/repo
           ${pkgs.age}/bin/age-keygen -pq -o ${key} 2>/dev/null
           recipient=$(${pkgs.age}/bin/age-keygen -y ${key})
-          echo "$recipient" >/run/flux-test.pub
           case "$recipient" in age1pq1*) ;; *) exit 1 ;; esac
           ${pkgs.sops}/bin/sops encrypt --age "$recipient" --encrypted-regex '^(data|stringData)$' \
             --input-type yaml --output-type yaml /dev/stdin >workload/proof.sops.yaml <<'YAML'

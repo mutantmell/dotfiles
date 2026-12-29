@@ -25,10 +25,10 @@ infrastructure root owns child reconciliations, grants and workload policy.
 See [cluster ownership](../../docs/design/cluster-ownership.md).
 
 For SOPS decryption set `services.flux.sops.ageKeyFile` to an absolute runtime
-path supplied by the host and `services.flux.sops.ageRecipientFile` to the
-matching public recipient file. The optional `flux-sops-age.service` loads the
-identity into `flux-system/sops-age`. It expects an Opaque Secret with
-exactly one entry, `identity.agekey`, matching the verified host file.
+path supplied by the host. Leave it null to disable delivery. The optional
+`flux-sops-age.service` loads one PQ age identity into `flux-system/sops-age`.
+It expects an Opaque Secret with exactly one entry, `identity.agekey`,
+matching the host file. Onboarding verifies the public recipient.
 Reserve this Secret for bootstrap. Select it explicitly in the trusted
 child Kustomizations that need decryption and scope publisher permissions
 to their workload namespaces. See [enrollment](../../docs/secrets.md#flux-cluster-identities).
