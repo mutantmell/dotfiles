@@ -10,6 +10,45 @@ Flux owns the complete declared lifecycle of everything that can safely wait for
 
 For single-host Kubernetes clusters the operator selects both sets of inputs by activating a NixOS generation. The pin selects an artifact digest. Verify its review, publication and artifact provenance separately. Keep each cluster independent.
 
+## Dependencies between NixOS and Kubernetes
+
+**Build the complete generation.** Erebonia deliberately includes the CI
+worker image and the Flux source in its NixOS closure. A broken image build
+blocks the generation before activation. If a workload breaks on an input
+upgrade, pin that input to a working revision while updating the host.
+Verify reconciliation and workload health separately after activation.
+
+**Keep recovery independent.** The host must be able to build from its
+declared inputs and bring up k3s without reading live workload state,
+retrieving a cluster-generated Secret or running a CI job on that cluster.
+After the API starts, bootstrap services can publish and verify the trust
+material Flux needs. Keep application readiness checks in the rollout
+procedure so a failed workload cannot block recovery of the foundation.
+
+**Hand off immutable artifacts.** Produce self-contained store outputs and
+give consumers standard references such as OCI digests. Workloads should
+never need to follow the host's current generation, mount its Nix store or
+read activation scripts' output to locate an image. A digest identifies
+bytes independently of how long the registry serves them. For Erebonia CI,
+follow the [cache and retry policy](../operations/erebonia-oci.md#ci-availability-during-generation-switches)
+when switching generations.
+
+**Separate bootstrap trust from application credentials.** Keep private
+keys outside the Nix store. NixOS supplies the Flux registry identity and
+[SOPS decryption identity](../../modules/flux/sops.nix). Flux decrypts
+declared workload Secrets inside the cluster. For example, the NixOS CI
+guest receives a read-only credential disk from KubeVirt at runtime.
+Neither its image build nor the host needs the contents of that disk.
+Coordinate rotations with Saint-Arkh, which manages its own server
+credentials independently.
+
+**Define host interfaces explicitly.** NixOS supplies devices, network
+interfaces, storage and runtime handlers. Ordinary workloads use Kubernetes
+interfaces for these capabilities. For node plugins such as
+[macvtap](../../hosts/erebonia/kubernetes/workloads/macvtap/macvtap.yaml),
+document each writable host path, who installs files there and how to
+remove them. Pruning the DaemonSet can leave a copied CNI binary behind.
+
 ## Three-layer repository layout
 
 Use this convention for every Flux cluster. The layers describe where declarations

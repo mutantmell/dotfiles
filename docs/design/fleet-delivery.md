@@ -266,8 +266,20 @@ ORAS and Skopeo produce that type here. The builder links only verified
 files into a dedicated static root. Nginx serves the links directly.
 Evaluation never reads a built layout.
 
-Use a dedicated TLS virtual host restricted to trusted readers. The
-static location builder relies on the enclosing virtual host for client authentication.
+Review file exposure and reader access separately. The export tree above
+limits which store files Nginx can serve. The [TLS virtual hosts](../../hosts/erebonia/k3s/registry.nix)
+use separate client identities to control who can read each export. Treat
+digests as public identifiers. Without client authentication, a reachable
+client with the source digest could fetch the entire bundle, including
+infrastructure policy and encrypted Secrets. Keep this restriction even
+when the external firewall blocks the port, since pods use the CNI gateway.
+
+The server certificate lets clients verify the registry. On each boot,
+`static-oci-pki` generates the identities before Nginx and k3s start.
+Once the API is available, `flux-oci-tls` publishes the server trust anchor
+and Flux client credentials. Even with anonymous reads, Flux would still
+need the new trust anchor to verify this self-signed server.
+
 The server supports digest pulls only. It has no tag discovery, uploads,
 deletion, independent data store or global containerd mirror. Bootstrap
 images are preloaded separately.
