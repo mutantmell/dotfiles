@@ -42,7 +42,7 @@ def check(origin: str) -> list[str]:
         machine.succeed(f"test ! -L {old} && test ! -e {old} && test ! -L {runtime}", retire + "--retire")
         machine.wait_until_succeeds(
             flux + "wait --for=condition=Ready kustomization/runtimeclasses --timeout=5s",
-            timeout=180,
+            timeout=timedelta(minutes=3),
         )
         machine.succeed("k3s kubectl get runtimeclass runsc -o json | jq -e '.metadata.labels[\"kustomize.toolkit.fluxcd.io/name\"] == \"runtimeclasses\"'")
     machine.wait_until_succeeds("k3s kubectl get runtimeclass runsc")
@@ -61,7 +61,7 @@ with subtest("activate OCI with production cleanup"):
 with subtest("rollback recreates the publisher link and restores Git selection"):
     # Leave the classes available while handing them back to the old writer.
     machine.succeed(
-        flux + "patch kustomization/runtimeclasses --field-manager=flux-client-side-apply --type=merge "
+        flux + "patch kustomization/runtimeclasses --field-manager=flux-client-side-apply --type=merge -p "
         + """'{"spec":{"suspend":true,"deletionPolicy":"Orphan"}}'""",
         legacy + "/bin/switch-to-configuration test",
     )
