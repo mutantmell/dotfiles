@@ -72,6 +72,12 @@ live. The [ownership tiers](#three-tiers-of-ownership) describe who reconciles t
    consuming hosts when changing a shared base. Render both native trees with
    Kustomize alone, from a checkout that preserves their relative positions.
 
+When a workload supplies artifacts to multiple consumers, declare their roles
+once in the workload package and export only what each consumer needs.
+Keep authorization decisions with the consumer. On Erebonia,
+[workloads/](../../hosts/erebonia/workloads/) holds these build definitions
+outside the native Kubernetes trees. See [Woodpecker images](#woodpecker-images).
+
 Project Nix policy and tools stay in [lib/common/cluster](../../lib/common/cluster)
 and the [dependency registry](../../lib/common/data/cluster.nix). They connect
 host selections to the renderer, local images and offline archives. A change to
@@ -337,18 +343,24 @@ Before switching distributions, compare each installed CRD's `status.storedVersi
 
 ### Woodpecker images
 
-The [shared Woodpecker catalog](../../lib/common/artifacts/woodpecker/)
-converts five archives and a streamed worker disk with Skopeo. It derives
-each image reference from the final OCI manifest digest at build time.
-[Erebonia](../../hosts/erebonia/artifacts/) supplies the registry endpoint.
-Nginx serves the layouts and Saint-Arkh selects only the CA-enabled clone
-plugin reference without building the worker disk.
+The [Woodpecker workload package](../../hosts/erebonia/workloads/woodpecker/)
+selects the runner images and clone plugin. It converts five archives and
+a streamed worker disk with Skopeo and derives immutable references from
+the final OCI manifests. Both consumers use the same declaration at build
+time. Neither needs a running cluster.
 
-Keep workload filenames and placeholders in the host's
-[image bindings](../../hosts/erebonia/artifacts/ci-bindings.json), outside
-the exported Kubernetes trees. The [host build](../../hosts/erebonia/k3s/cluster-tree.nix)
-substitutes the selected references into the Kyverno policies, agent and
-KubeVirt worker before packaging. Leave the encrypted Secrets unchanged.
+- [Erebonia’s workload build](../../hosts/erebonia/workloads/default.nix)
+  uses the package’s [bindings](../../hosts/erebonia/workloads/woodpecker/bindings.json)
+  to insert the selected references into the Kyverno policies, agent and
+  KubeVirt worker. It passes the finished Flux bundle and image layouts to
+  [the host](../../hosts/erebonia/k3s/flux.nix) for delivery. Flux reconciles
+  the native manifests and decrypts the workload Secrets.
+- [Saint-Arkh](../../hosts/erebonia/microvm/guests/saint-arkh/modules/woodpecker.nix)
+  consumes only `coordinator.clonePlugin` without building the worker disk.
+  The coordinator checks the repository and digest format before using
+  this reference as the default and trusted clone plugin. Review changes
+  to the plugin build as changes to trusted code. Agents register with
+  the server at runtime.
 
 The registry exposes only the active generation. Preserve the matching
 closure, including the original QCOW2, and follow the

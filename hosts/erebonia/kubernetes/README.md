@@ -9,7 +9,7 @@ the same review. Record intentional changes to administrative inputs in the
 
 Flux reads the generation's `OCIRepository/nixos` for both parents and all
 children. Keep the six image placeholders in quoted YAML string values.
-[The host build](../k3s/cluster-tree.nix) replaces only declared slots with
+[The workload build](../workloads/default.nix) replaces only declared slots with
 digest references before packaging. The encrypted workload Secrets remain
 unchanged. See the [cutover runbook](../../../docs/operations/erebonia-oci.md).
 

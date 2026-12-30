@@ -24,10 +24,10 @@ shared module can still affect an enrolled guest at its next poll.
 
 ## Selecting a commit
 
-The [Erebonia configuration](../../hosts/erebonia/k3s/flux.nix) builds a
-Flux OCI artifact from the host and shared Kubernetes trees. It resolves
-CI image references from the
-final Skopeo layouts before packaging. The [OCI module](../../modules/flux/oci.nix)
+The [Erebonia workload build](../../hosts/erebonia/workloads/default.nix)
+packages the host and shared Kubernetes trees as a Flux OCI artifact.
+It applies the [Woodpecker package’s image bindings](cluster-ownership.md#woodpecker-images)
+before handing the finished artifact to [k3s bootstrap](../../hosts/erebonia/k3s/flux.nix). The [OCI module](../../modules/flux/oci.nix)
 publishes the resulting manifest digest in OCIRepository `flux-system/nixos`
 through the `flux-root` AddOn. The `flux-infrastructure` AddOn points Flux at
 `./hosts/erebonia/kubernetes/infrastructure`. Leave FluxInstance sync unset.
