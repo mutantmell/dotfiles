@@ -79,7 +79,9 @@ including its trusted path, digest, registry trees and matching Saint-Arkh
 configuration. Never change only the live source pin. The AddOns, registry
 and consumers can converge at different times. Keep the roots intact and
 check every applied revision before reopening CI. A cold pull for a superseded
-digest can fail even when a retained generation still contains it.
+digest can fail even when a retained generation still contains it. Follow
+the [CI retry guidance](../operations/erebonia-oci.md#ci-availability-during-generation-switches)
+after the switch.
 
 ## Prerequisites for enabling a root
 

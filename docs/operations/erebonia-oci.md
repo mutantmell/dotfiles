@@ -37,11 +37,30 @@ and agree on the availability tradeoff before deploying.
    `/nix/store/<store-hash>-ci-inputs.json` pattern, including a dangling
    link after garbage collection. An absent path is safe on reactivation.
 
+## CI availability during generation switches
+
 Only the active generation serves its digests. A cached workload can restart
 during a stalled update, but a cold replacement can receive a 404 until
 reconciliation catches up or the old generation is restored. Do not evict
 old images as part of a switch. A retained Nix generation enables rollback
 without keeping both registries online.
+
+Let running jobs finish before a planned switch. Jobs already using cached
+images can continue, but a job that starts during the switch may fail if
+containerd needs to pull a retired digest. CI tolerates this temporary
+failure while Flux and Saint-Arkh catch up.
+
+Once the [rollout checks](#switch-and-check) confirm that the CI roots,
+agents, clone plugin and admission policy agree on the active release,
+start a fresh run with current image references. It should succeed. If it
+still fails to pull an image, compare the requested digest with the served
+images and admission allowlist before retrying.
+
+Replaying a historical job can still request a retired digest. For example,
+the [Kubernetes workspace pipeline](../../.woodpecker/k8s-workspace-smoke.yml)
+pins its clone and build images explicitly. A retry cannot update those
+pins. Choose a commit with current pins or update them through review.
+Historical runs have no guarantee of image availability.
 
 ## Switch and check
 
