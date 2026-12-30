@@ -5,8 +5,8 @@
 }:
 import ./delivery.nix {
   inherit pkgs;
-  inherit (import ../kubernetes {
+  publications = import ./registry-images.nix {
     inherit pkgs;
     inherit (inputs) nixpkgs;
-  }) bundle repositories;
+  };
 }

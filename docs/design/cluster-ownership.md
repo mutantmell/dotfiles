@@ -72,10 +72,9 @@ live. The [ownership tiers](#three-tiers-of-ownership) describe who reconciles t
    consuming hosts when changing a shared base. Render both native trees with
    Kustomize alone, from a checkout that preserves their relative positions.
 
-Keep image definitions with the workload that selects them. External
-consumers import the workload's named outputs directly and decide which
-ones to trust. Keep build files out of Kustomize resources and the published
-OCI tree. See [Woodpecker images](#woodpecker-images).
+Keep Kubernetes trees native. A host that publishes images should supply
+the OCI layout and its immutable pull reference together. Each consumer
+decides which references to deploy or trust. See [Woodpecker images](#woodpecker-images).
 
 Project Nix policy and tools stay in [lib/common/cluster](../../lib/common/cluster)
 and the [dependency registry](../../lib/common/data/cluster.nix). They connect
@@ -158,7 +157,7 @@ For a persistent workstation such as [Edith](workstation-lifecycle.md#ownership)
 | Which runners exist and what they can run         | Flux reconciles the [agent](../../hosts/erebonia/kubernetes/workloads/woodpecker-agent/), [worker VM](../../hosts/erebonia/kubernetes/workloads/woodpecker-worker/) and [build policies](../../hosts/erebonia/kubernetes/workloads/build-policies/). |
 | Which runner gets a job                           | The workflow requests labels. The [server on Saint-Arkh](../../hosts/erebonia/microvm/guests/saint-arkh/modules/woodpecker.nix) queues work for matching registered agents.                                                                          |
 | Which Git plugin can receive checkout credentials | Saint-Arkh sets the [server clone policy](#woodpecker-images). The agent executes the clone step.                                                                                                                                                    |
-| Which bytes a digest identifies                   | Nix builds the [workload images](../../hosts/erebonia/kubernetes/workloads/woodpecker/images.nix). Nginx serves the OCI layouts and k3s containerd pulls the selected images on Erebonia.                                                            |
+| Which image references are available              | [Erebonia’s OCI publications](../../hosts/erebonia/k3s/registry-images.nix) pair each image with its pull reference. Nginx serves the OCI layouts and k3s containerd pulls the selected images on Erebonia.                                          |
 
 Flux decrypts the [agent and worker Secrets](../secrets.md#transfer-woodpecker-credentials-to-flux).
 Rotate both agents during a drain. KubeVirt presents the worker credential
@@ -352,19 +351,19 @@ Before switching distributions, compare each installed CRD's `status.storedVersi
 
 ### Woodpecker images
 
-[Woodpecker’s images.nix](../../hosts/erebonia/kubernetes/workloads/woodpecker/images.nix)
-selects the images and derives references from the final OCI manifests.
-Two consumers use those references at build time.
+[Erebonia’s registry](../../hosts/erebonia/k3s/registry-images.nix)
+publishes six [Nix-built images](../../hosts/erebonia/k3s/woodpecker-images.nix).
+The [OCI helper](../../lib/common/cluster/static-oci/image.nix) returns each
+layout for Nginx and a file containing its digest-qualified pull reference.
+The two consumers of `images.pluginGitInternalCa.reference` use it independently.
 
-- [Erebonia’s Kubernetes build](../../hosts/erebonia/kubernetes/default.nix)
-  inserts the digests into the reviewed slots in the Kyverno policies, agent
-  and worker. It hands the finished Flux bundle and image layouts to
-  [the host](../../hosts/erebonia/k3s/flux.nix) for delivery.
+- [Cluster packaging](../../hosts/erebonia/k3s/cluster-tree.nix) inserts
+  the reference into the Kyverno allowlist that Flux reconciles. The same
+  packaging step fills the agent and worker image slots from their own publications.
 - [Saint-Arkh](../../hosts/erebonia/microvm/guests/saint-arkh/modules/woodpecker.nix)
-  imports one string via the `clonePlugin` reference file. It names the Git
-  plugin image with the internal CA, pinned by digest. The address
-  `localhost:5000` is relative to the node pulling the image on Erebonia.
-  The server can build its configuration without the worker disk or a live cluster.
+  reads just the Git checkout image reference. It can build its configuration
+  without the worker disk or a live cluster. The address `localhost:5000`
+  refers to the node pulling the image on Erebonia.
 
 The [server default](https://woodpecker-ci.org/docs/administration/configuration/server#default_clone_plugin)
 supplies a clone image when a workflow omits its clone step and enables

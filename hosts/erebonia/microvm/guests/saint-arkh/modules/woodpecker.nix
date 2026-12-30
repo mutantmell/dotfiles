@@ -5,9 +5,9 @@
 }: let
   # Workflow labels select agents. The only image input here is for Git checkout.
   # The agent runs the plugin, so localhost refers to the Erebonia node.
-  inherit (import ../../../../kubernetes/workloads/woodpecker/images.nix {inherit pkgs;}) clonePlugin;
+  inherit (import ../../../../k3s/registry-images.nix {inherit pkgs;}) images;
   cloneEnv = pkgs.runCommand "woodpecker-clone.env" {} ''
-    ref=$(cat ${clonePlugin})
+    ref=$(cat ${images.pluginGitInternalCa.reference})
     # The server chooses the fallback for workflows without a clone step
     # and which plugins may receive Git credentials. The local KVM backend
     # uses the separate plugin-git executable.

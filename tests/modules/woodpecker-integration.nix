@@ -1,7 +1,7 @@
 {pkgs}: let
   inherit (pkgs) lib;
-  images =
-    (import ../../hosts/erebonia/kubernetes/workloads/woodpecker/archives.nix {
+  ciArchives =
+    (import ../../hosts/erebonia/k3s/woodpecker-images.nix {
       inherit pkgs;
       nixpkgs = null;
     })
@@ -13,10 +13,10 @@
         contents = [pkgs.hello];
       };
     };
-  woodpecker = import ../../hosts/erebonia/kubernetes/workloads/woodpecker/images.nix {inherit pkgs images;};
-  inherit (woodpecker) refs;
-  cluster = import ../../hosts/erebonia/kubernetes {inherit pkgs woodpecker;};
-  inherit (cluster) repositories;
+  inherit (import ../../hosts/erebonia/k3s/registry-images.nix {
+    inherit pkgs;
+    archives = ciArchives;
+  }) images repositories;
   inherit (import ../../hosts/erebonia/k3s/flux-bootstrap.nix {inherit pkgs;}) bootstrapModule archives;
   kyvernoImage = name: imageDigest: hash:
     pkgs.dockerTools.pullImage {
@@ -36,10 +36,13 @@
     ${python}/bin/python -m grpc_tools.protoc -I. --python_out="$out" --grpc_python_out="$out" woodpecker.proto
     cp ${./woodpecker-coordinator.py} "$out/server.py"
   '';
+  resolved = import ../../hosts/erebonia/k3s/cluster-tree.nix {inherit pkgs images;};
   # Independent registry outside the two configured listeners. No k3s
   # credentials, mirror or routing entry for this origin.
   outside = import ../../lib/common/cluster/static-oci/image.nix {
     inherit pkgs;
+    registry = "127.0.0.1:5002";
+    repository = "outside.v1";
     sourceTag = "localhost/outside:v1";
     archive = pkgs.dockerTools.buildImage {
       name = "localhost/outside";
@@ -53,7 +56,7 @@
     inherit (chart) hash;
   };
   tree = pkgs.runCommand "ci-fixture" {nativeBuildInputs = [pkgs.yq-go];} ''
-    cp -r ${cluster.tree} "$out"
+    cp -r ${resolved} "$out"
     cd "$out"
     chmod -R u+w hosts
     # Exercise the Kubernetes backend without the separate KubeVirt worker.
@@ -94,7 +97,7 @@ in
       services.nginx.virtualHosts.outside = lib.mkMerge [
         (import ../../lib/common/cluster/static-oci {
           inherit pkgs;
-          repositories."outside.v1" = outside;
+          repositories.${outside.repository} = outside.layout;
         })
         {
           listen = [
@@ -154,12 +157,11 @@ in
           machine.wait_until_succeeds("k3s crictl images", timeout=180)
           with subtest("Unrelated registry pulls bypass the host OCI endpoint"):
               machine.wait_for_unit("nginx.service")
-              digest = machine.succeed("jq -er '.manifests[0].digest' ${outside}/index.json").strip()
-              ref = "127.0.0.1:5002/outside.v1@" + digest
+              ref = machine.succeed("cat ${outside.reference}").strip()
               machine.fail("k3s crictl inspecti " + ref)
               machine.succeed("k3s crictl pull " + ref, "k3s crictl inspecti " + ref)
           machine.succeed("ip addr add 192.0.2.1/32 dev lo")
-          machine.succeed("${python}/bin/python -u ${coordinator}/server.py ${refs.dotfilesCiNix} ${woodpecker.clonePlugin} >/tmp/rpc.log 2>&1 &")
+          machine.succeed("${python}/bin/python -u ${coordinator}/server.py ${images.dotfilesCiNix.reference} ${images.pluginGitInternalCa.reference} >/tmp/rpc.log 2>&1 &")
           flux = k + "-n flux-system "
           check = "PATH=${pkgs.jq}/bin:$PATH bash ${../../scripts/check-woodpecker-admission.sh}"
           with subtest("Bootstrap the agent and policies through Flux"):
@@ -192,8 +194,8 @@ in
           pod = json.loads(machine.succeed(builds + "get pod wp-prepare -o json"))
           spec = pod["spec"]
           init, = spec["initContainers"]
-          assert init["image"] == machine.succeed("cat ${refs.workspaceInit}").strip() and init["imagePullPolicy"] == "IfNotPresent", init
-          assert spec["containers"][0]["image"] == machine.succeed("cat ${refs.dotfilesCiNix}").strip()
+          assert init["image"] == machine.succeed("cat ${images.workspaceInit.reference}").strip() and init["imagePullPolicy"] == "IfNotPresent", init
+          assert spec["containers"][0]["image"] == machine.succeed("cat ${images.dotfilesCiNix.reference}").strip()
           assert pod["status"]["initContainerStatuses"][0]["state"]["terminated"]["exitCode"] == 0
           assert spec["serviceAccountName"] == "woodpecker-build-step" and spec["runtimeClassName"] == "runsc"
           assert spec["containers"][0]["resources"]["limits"] == {"cpu": "250m", "memory": "256Mi", "ephemeral-storage": "256Mi"}

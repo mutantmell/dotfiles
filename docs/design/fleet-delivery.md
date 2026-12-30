@@ -24,10 +24,10 @@ shared module can still affect an enrolled guest at its next poll.
 
 ## Selecting a commit
 
-The [Erebonia Kubernetes build](../../hosts/erebonia/kubernetes/default.nix)
+The [Erebonia configuration](../../hosts/erebonia/k3s/delivery.nix)
 packages the host and shared Kubernetes trees as a Flux OCI artifact.
-It applies the [Woodpecker package’s image bindings](cluster-ownership.md#woodpecker-images)
-before handing the finished artifact to [k3s bootstrap](../../hosts/erebonia/k3s/flux.nix). The [OCI module](../../modules/flux/oci.nix)
+It applies the [published image references](cluster-ownership.md#woodpecker-images)
+before publishing the bundle. The [OCI module](../../modules/flux/oci.nix)
 publishes the resulting manifest digest in OCIRepository `flux-system/nixos`
 through the `flux-root` AddOn. The `flux-infrastructure` AddOn points Flux at
 `./hosts/erebonia/kubernetes/infrastructure`. Leave FluxInstance sync unset.
@@ -248,12 +248,14 @@ already resolved source tree with Flux CLI and ORAS. The fixture binds two
 different image builds to their matching configurations. It also exercises
 publisher access boundaries and the platform admission policies.
 
-[The image converter](../../lib/common/cluster/static-oci/image.nix) accepts
-one local dockerTools archive or executable stream and its expected source
-tag. Skopeo writes an OCI layout with gzip layers. Allow temporary space for
-the entire archive when converting a stream. Use the **output** manifest
-digest from `index.json` when resolving workload references. Conversion
-changes the digest from the legacy preload path. Update all consumers together.
+[Erebonia](../../hosts/erebonia/k3s/registry-images.nix) supplies the registry
+address, repository, source tag and one dockerTools archive or executable
+stream to the [OCI helper](../../lib/common/cluster/static-oci/image.nix).
+Skopeo writes a `layout` with gzip layers. Allow temporary space for the
+entire archive when converting a stream. The helper reads the final manifest
+digest from `layout/index.json` at build time and writes
+`registry/repository@sha256:…` to the `reference` file. Conversion can
+change the digest. Update all consumers together.
 
 [The Nginx configuration](../../lib/common/cluster/static-oci/default.nix)
 maps each declared repository to a whole immutable OCI layout output. Nix

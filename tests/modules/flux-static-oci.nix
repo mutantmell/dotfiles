@@ -5,11 +5,12 @@
   release = version: let
     fixture = import ./flux-proof.nix {inherit pkgs version;};
     image = import ../../lib/common/cluster/static-oci/image.nix {
-      inherit pkgs;
+      inherit pkgs registry;
+      repository = "proof";
       archive = fixture.image;
       sourceTag = "${fixture.name}:${version}";
     };
-    tree = pkgs.runCommand "proof-tree" {nativeBuildInputs = [pkgs.kustomize pkgs.jq];} ''
+    tree = pkgs.runCommand "proof-tree" {nativeBuildInputs = [pkgs.kustomize];} ''
       mkdir -p "$out/${infra}" "$out/hosts/erebonia/kubernetes/workloads/pilot"
       cd "$out/${infra}"
       cp ${./flux-pilot}/{pilot,pilot-root}.yaml .
@@ -18,12 +19,9 @@
       kustomize build >/dev/null
       cd ../workloads/pilot
       ${fixture.writeTemplate}
-      digest=$(jq -er '.manifests | select(length == 1) | .[0].digest' ${image}/index.json)
-      # The shared Docker archive has a temporary tag. The workload uses
-      # the same registry name as the host's Woodpecker consumers.
-      substitute template deployment.yaml --replace-fail '@IMAGE@' "${registry}/proof@$digest"
+      substitute template deployment.yaml --replace-fail '@IMAGE@' "$(cat ${image.reference})"
       unlink template
-      grep -F "${registry}/proof@$digest" deployment.yaml
+      grep -Ff ${image.reference} deployment.yaml
     '';
     bundle = import ../../lib/common/cluster/static-oci/bundle.nix {
       inherit pkgs tree;
@@ -44,7 +42,7 @@ in
         bootstrapModule
         (import ../../hosts/erebonia/k3s/registry.nix {
           inherit pkgs bundle;
-          repositories.proof = image;
+          repositories.${image.repository} = image.layout;
         })
       ];
       virtualisation = {
@@ -68,7 +66,7 @@ in
       };
       environment.systemPackages = [pkgs.jq];
       environment.etc = {
-        "proof/index.json".source = "${image}/index.json";
+        "proof/index.json".source = "${image.layout}/index.json";
         "proof/bundle.json".source = "${bundle}/index.json";
       };
       services.nginx.virtualHosts = pkgs.lib.genAttrs ["local-images" "flux-source"] (_: {

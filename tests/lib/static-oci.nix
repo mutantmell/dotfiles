@@ -10,7 +10,7 @@
   source = route "clusters/test[.]v1";
   routes = locations {
     "clusters/test.v1" = extraBlob;
-    images = image;
+    images = image.layout;
   };
   tree = routes.${source "manifests"}.root;
   # Use the same input through both transports so a full layout diff
@@ -28,6 +28,8 @@
     import (static + "/image.nix") (input
       // {
         inherit pkgs;
+        registry = "localhost:5000";
+        repository = "images";
         sourceTag = "${name}:test";
       });
   image = convert {inherit archive;};
@@ -60,9 +62,10 @@ in
   assert tree != routes.${route "images" "manifests"}.root;
     pkgs.runCommand "check-static-oci" {nativeBuildInputs = [pkgs.jq];} ''
       set -euo pipefail
-      diff -r ${image} ${convert {inherit stream;}}
-      cd ${image}
+      diff -r ${image.layout} ${(convert {inherit stream;}).layout}
+      cd ${image.layout}
       digest=$(jq -er '.manifests | select(length == 1) | .[0].digest' index.json)
+      echo "localhost:5000/images@$digest" | cmp - ${image.reference}
       manifest=blobs/sha256/''${digest#*:}
       config=$(jq -er '.config.digest' "$manifest")
       jq -e '.mediaType == "application/vnd.oci.image.manifest.v1+json"

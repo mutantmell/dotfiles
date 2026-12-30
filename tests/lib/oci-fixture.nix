@@ -1,13 +1,13 @@
 # Use the host delivery module without building the multi-GB worker disk.
 {pkgs}: let
-  inherit (pkgs.mmell.lib.data.cluster) localTags;
+  inherit (pkgs.mmell.lib.data.cluster) woodpecker localTags;
   archive = name: tag:
     pkgs.dockerTools.buildImage {
       inherit name tag;
       copyToRoot = pkgs.writeTextDir "image" name;
     };
-  images =
-    (builtins.mapAttrs (_: pin: archive pin.imageName pin.finalImageTag) pkgs.mmell.lib.data.cluster.woodpecker)
+  archives =
+    (builtins.mapAttrs (_: pin: archive pin.imageName pin.finalImageTag) woodpecker)
     // {
       workspaceInit = archive "localhost/woodpecker-workspace-init" localTags.workspaceInit;
       pluginGitInternalCa = archive "localhost/woodpecker-plugin-git" localTags.pluginGitInternalCa;
@@ -18,19 +18,14 @@
         contents = [pkgs.hello];
       };
     };
-  woodpecker = import ../../hosts/erebonia/kubernetes/workloads/woodpecker/images.nix {inherit pkgs images;};
-  cluster = import ../../hosts/erebonia/kubernetes {inherit pkgs woodpecker;};
-  # Saint-Arkh must be able to select the same clone reference without
-  # evaluating any other image, in particular the worker disk.
-  cloneOnly = import ../../hosts/erebonia/kubernetes/workloads/woodpecker/images.nix {
+  publications = import ../../hosts/erebonia/k3s/registry-images.nix {inherit pkgs archives;};
+  # The coordinator needs only the clone plugin, even without a worker disk.
+  cloneOnly = import ../../hosts/erebonia/k3s/registry-images.nix {
     inherit pkgs;
-    images = {inherit (images) pluginGitInternalCa;};
+    archives = {inherit (archives) pluginGitInternalCa;};
   };
 in
-  assert cloneOnly.clonePlugin.drvPath == woodpecker.refs.pluginGitInternalCa.drvPath; {
-    module = import ../../hosts/erebonia/k3s/delivery.nix {
-      inherit pkgs;
-      inherit (cluster) bundle repositories;
-    };
-    inherit (woodpecker) refs;
+  assert cloneOnly.images.pluginGitInternalCa.reference.drvPath == publications.images.pluginGitInternalCa.reference.drvPath; {
+    module = import ../../hosts/erebonia/k3s/delivery.nix {inherit pkgs publications;};
+    refs = builtins.mapAttrs (_: image: image.reference) publications.images;
   }

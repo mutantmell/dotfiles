@@ -90,7 +90,7 @@ environment.
 For a custom publishing image, include the public root from
 `lib/common/data/pki/root_ca.crt`
 in its certificate bundle during the image build, following the existing
-`hosts/erebonia/kubernetes/workloads/woodpecker/archives.nix` internal-CA pattern. Alternatively mount a trusted
+`hosts/erebonia/k3s/woodpecker-images.nix` internal-CA pattern. Alternatively mount a trusted
 bundle and set `SSL_CERT_FILE=/path/to/bundle.pem` in the publishing container.
 Do not disable TLS verification. Each repository configures its own Woodpecker
 pipeline and publishing image.
