@@ -3,10 +3,14 @@
   pkgs,
   ...
 }: let
+  # Workflow labels select agents. The only image input here is for Git checkout.
+  # The agent runs the plugin, so localhost refers to the Erebonia node.
   inherit (import ../../../../kubernetes/workloads/woodpecker/images.nix {inherit pkgs;}) clonePlugin;
   cloneEnv = pkgs.runCommand "woodpecker-clone.env" {} ''
     ref=$(cat ${clonePlugin})
-    # Saint-Arkh trusts only this local repository for digest-pinned clones.
+    # The server chooses the fallback for workflows without a clone step
+    # and which plugins may receive Git credentials. The local KVM backend
+    # uses the separate plugin-git executable.
     [[ $ref =~ ^localhost:5000/woodpecker-plugin-git@sha256:[0-9a-f]{64}$ ]] || exit 1
     echo "WOODPECKER_DEFAULT_CLONE_PLUGIN=$ref" > "$out"
     echo "WOODPECKER_PLUGINS_TRUSTED_CLONE=$ref,plugin-git" >> "$out"

@@ -51,7 +51,8 @@ in
   "Every Woodpecker image must have a unique OCI repository"; {
     repositories = lib.mapAttrs' (name: lib.nameValuePair entries.${name}.repository) layouts;
     inherit refs;
-    # Saint-Arkh queues the same clone image the build policies admit.
+    # Export the Git checkout image with the internal CA. Kyverno admits
+    # this digest on Erebonia. Saint-Arkh decides whether to trust it with Git credentials.
     clonePlugin = refs.pluginGitInternalCa;
     # Approved quoted occurrences in Flux-managed manifests.
     bindings = {

@@ -153,12 +153,12 @@ For a persistent workstation such as [Edith](workstation-lifecycle.md#ownership)
 
 ### Woodpecker on Erebonia
 
-Flux reconciles the agent Deployment, KubeVirt worker VM and
-[build policies](../../hosts/erebonia/kubernetes/workloads/build-policies/).
-The [Woodpecker server on Saint-Arkh](../../hosts/erebonia/microvm/guests/saint-arkh/modules/woodpecker.nix)
-queues work for registered agents. It takes its default clone plugin directly
-from the [workload’s image definitions](../../hosts/erebonia/kubernetes/workloads/woodpecker/images.nix).
-NixOS manages the server state and credentials independently of Flux.
+| Decision                                          | Owner                                                                                                                                                                                                                                                |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Which runners exist and what they can run         | Flux reconciles the [agent](../../hosts/erebonia/kubernetes/workloads/woodpecker-agent/), [worker VM](../../hosts/erebonia/kubernetes/workloads/woodpecker-worker/) and [build policies](../../hosts/erebonia/kubernetes/workloads/build-policies/). |
+| Which runner gets a job                           | The workflow requests labels. The [server on Saint-Arkh](../../hosts/erebonia/microvm/guests/saint-arkh/modules/woodpecker.nix) queues work for matching registered agents.                                                                          |
+| Which Git plugin can receive checkout credentials | Saint-Arkh sets the [server clone policy](#woodpecker-images). The agent executes the clone step.                                                                                                                                                    |
+| Which bytes a digest identifies                   | Nix builds the [workload images](../../hosts/erebonia/kubernetes/workloads/woodpecker/images.nix). Nginx serves the OCI layouts and k3s containerd pulls the selected images on Erebonia.                                                            |
 
 Flux decrypts the [agent and worker Secrets](../secrets.md#transfer-woodpecker-credentials-to-flux).
 Rotate both agents during a drain. KubeVirt presents the worker credential
@@ -361,16 +361,30 @@ Two consumers use those references at build time.
   and worker. It hands the finished Flux bundle and image layouts to
   [the host](../../hosts/erebonia/k3s/flux.nix) for delivery.
 - [Saint-Arkh](../../hosts/erebonia/microvm/guests/saint-arkh/modules/woodpecker.nix)
-  imports only `clonePlugin` without building the worker disk. It checks the
-  repository and digest format before configuring the default and trusted
-  clone plugin. Review changes to the plugin build as changes to trusted code.
+  imports one string via the `clonePlugin` reference file. It names the Git
+  plugin image with the internal CA, pinned by digest. The address
+  `localhost:5000` is relative to the node pulling the image on Erebonia.
+  The server can build its configuration without the worker disk or a live cluster.
+
+The [server default](https://woodpecker-ci.org/docs/administration/configuration/server#default_clone_plugin)
+supplies a clone image when a workflow omits its clone step and enables
+cloning. The [trusted clone list](https://woodpecker-ci.org/docs/administration/configuration/server#plugins_trusted_clone)
+allows plugins to receive Git credentials. Woodpecker 3.21 also adds the
+default image to this list. Review changes to the plugin build as trusted code.
+
+Both workflows here explicitly choose their clone step. The
+[Kubernetes smoke test](../../.woodpecker/k8s-workspace-smoke.yml) requests
+`backend: kubernetes` and pins the internal-CA image. The
+[full checks](../../.woodpecker/full-checks.yml) request `runner: nixos-kvm`
+and use the worker’s local `plugin-git` executable. The server learns these
+step choices from the workflow files when it compiles a run.
 
 The registry exposes only the active generation. Preserve the matching
 closure, including the original QCOW2, and follow the
 [drained cutover and rollback procedure](../operations/erebonia-oci.md).
 
 Keep the [manual smoke workflow](../../.woodpecker/k8s-workspace-smoke.yml)
-pinned to that plugin and the CI toolchain image. The admission check compares
+pinned to the internal-CA plugin and the CI toolchain image. The admission check compares
 each step to its resolved reference. Update source digest, archive hash and
 tag together when changing an external image. The source digest identifies
 the upstream image. The final served digest identifies the OCI conversion.
