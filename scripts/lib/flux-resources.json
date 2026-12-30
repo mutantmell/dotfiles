@@ -1,0 +1,38 @@
+{
+  "resources": {
+    "ClusterIssuer": "clusterissuers",
+    "ClusterPolicy": "clusterpolicies",
+    "ClusterRole": "clusterroles",
+    "ClusterRoleBinding": "clusterrolebindings",
+    "ConfigMap": "configmaps",
+    "CustomResourceDefinition": "customresourcedefinitions",
+    "DaemonSet": "daemonsets",
+    "Deployment": "deployments",
+    "HelmChart": "helmcharts",
+    "HelmRelease": "helmreleases",
+    "HelmRepository": "helmrepositories",
+    "KubeVirt": "kubevirts",
+    "LimitRange": "limitranges",
+    "Namespace": "namespaces",
+    "NetworkAttachmentDefinition": "network-attachment-definitions",
+    "NetworkPolicy": "networkpolicies",
+    "OCIRepository": "ocirepositories",
+    "PersistentVolume": "persistentvolumes",
+    "PersistentVolumeClaim": "persistentvolumeclaims",
+    "PriorityClass": "priorityclasses",
+    "ResourceQuota": "resourcequotas",
+    "Role": "roles",
+    "RoleBinding": "rolebindings",
+    "RuntimeClass": "runtimeclasses",
+    "Secret": "secrets",
+    "ServiceAccount": "serviceaccounts",
+    "VirtualMachine": "virtualmachines"
+  },
+  "protected_resources": [
+    "customresourcedefinitions",
+    "kubevirts",
+    "namespaces",
+    "persistentvolumeclaims",
+    "persistentvolumes"
+  ]
+}

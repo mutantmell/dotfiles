@@ -48,7 +48,9 @@
               -e 's|workloads/runtimeclasses|workloads/retired|' \
               -e 's/runsc, runc-kvm/retired/' "$manifest" > retired.yaml
         else
-          cat "$manifest" > runtimeclasses.yaml
+          # Reuse the KubeVirt publisher name to exercise the real health-only
+          # grant alongside two consumers of one cleanup role.
+          sed 's/publish-runtimeclasses/publish-kubevirt/g; s/runsc, runc-kvm/runsc, runc-kvm, shared/' "$manifest" > runtimeclasses.yaml
         fi
         mkdir -p "../workloads/$child"
         cp ${../../hosts/erebonia/kubernetes/workloads/runtimeclasses}/kustomization.yaml "../workloads/$child/"
@@ -71,6 +73,11 @@
           yq 'del(.spec.values)' ${workloads}/kyverno/release.yaml > ../workloads/kyverno/release.yaml
           runtimeclasses runtimeclasses both
           runtimeclasses retired retired
+          yq 'select(.kind == "Role" or .kind == "RoleBinding") | .metadata.namespace = "flux-system"' ${infrastructure}/compute-roots.yaml > health.yaml
+          yq 'select(.kind == "Kustomization") | .metadata.name = "shared" | .spec.path = "./hosts/erebonia/kubernetes/workloads/shared"' runtimeclasses.yaml > shared.yaml
+          mkdir -p ../workloads/shared
+          cp ../workloads/runtimeclasses/kustomization.yaml ../workloads/shared/
+          yq 'select(.metadata.name == "runsc") | .metadata.name = "shared"' ../workloads/runtimeclasses/classes.yaml > ../workloads/shared/classes.yaml
           ;;
         b)
           runtimeclasses runtimeclasses runsc

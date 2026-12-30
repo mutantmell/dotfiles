@@ -28,13 +28,12 @@ spec:
         apiVersions: [v1]
         resources: [roles, rolebindings, clusterroles, clusterrolebindings]
         operations: [DELETE]
-  # Publisher grants use the account name except the KubeVirt health grant.
-  # Include terminating Kustomizations, which still need to impersonate it.
+  # Cleanup grants share the publisher name. Read-only health grants have
+  # distinct names so they can be retired independently of the publisher.
+  # Terminating Kustomizations still need to impersonate their publisher.
   validations:
     - expression: |
-        !has(params.spec.serviceAccountName) ||
-        params.spec.serviceAccountName != (oldObject.metadata.name == 'flux-kubevirt-health'
-          ? 'publish-kubevirt' : oldObject.metadata.name)
+        !has(params.spec.serviceAccountName) || params.spec.serviceAccountName != oldObject.metadata.name
       message: Wait for all Flux Kustomizations using this publisher to finish termination.
 ---
 apiVersion: admissionregistration.k8s.io/v1
@@ -99,3 +98,45 @@ spec:
     selector: {}
     # An empty namespace is the expected result of the last uninstall.
     parameterNotFoundAction: Allow
+---
+# A suspended child skips cleanup. Require an explicit Orphan handoff or
+# resume it before the administrative parent withdraws its registration.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-flux-registrations
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  failurePolicy: Fail
+  matchConditions:
+    - name: registration
+      expression: request.namespace == 'flux-system'
+  matchConstraints:
+    objectSelector:
+      matchLabels:
+        kustomize.toolkit.fluxcd.io/namespace: flux-system
+      matchExpressions:
+        - key: kustomize.toolkit.fluxcd.io/name
+          operator: In
+          values: [infrastructure, ci-workloads]
+    resourceRules:
+      - apiGroups: [kustomize.toolkit.fluxcd.io]
+        apiVersions: [v1]
+        resources: [kustomizations]
+        operations: [DELETE]
+  validations:
+    - expression: |
+        !has(oldObject.spec.suspend) || !oldObject.spec.suspend ||
+        (has(oldObject.spec.deletionPolicy) && oldObject.spec.deletionPolicy == 'Orphan')
+      message: Resume the Kustomization or explicitly orphan its inventory before deletion.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-flux-registrations
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  policyName: protect-flux-registrations
+  validationActions: [Deny]

@@ -61,7 +61,7 @@
     chmod -R u+w hosts
     # Exercise the Kubernetes backend without the separate KubeVirt worker.
     infra=hosts/erebonia/kubernetes/infrastructure
-    yq -i '.resources = ["platform.yaml", "runtimeclasses.yaml", "ci.yaml", "kyverno-root.yaml", "ci-workloads.yaml", "publisher-bindings.yaml"]' "$infra/kustomization.yaml"
+    yq -i '.resources = ["platform.yaml", "runtimeclasses.yaml", "ci.yaml", "kyverno-root.yaml", "ci-workloads.yaml", "publisher-bindings.yaml", "retirement.yaml"]' "$infra/kustomization.yaml"
     yq -i '.resources = ["build-policies-root.yaml", "woodpecker-agent-root.yaml"]' "$infra/ci/kustomization.yaml"
     root=hosts/erebonia/kubernetes/workloads
     # Exercise adoption with synthetic data. The flux-sops VM covers PQ
@@ -175,6 +175,10 @@ in
               machine.succeed(flux + "get gitrepositories -o json | jq -e '.items == []'")
               for name in ["infrastructure", "ci-workloads", "runtimeclasses", "kyverno", "build-policies", "woodpecker-agent"]:
                   machine.wait_until_succeeds(flux + "wait --for=condition=Ready kustomization/" + name + " --timeout=10s", timeout=300)
+              # The CI parent owns both namespaced bindings and the publisher.
+              for client, resource in ((flux, "sa"), (system, "rolebinding"), (builds, "rolebinding")):
+                  denied = machine.fail(client + "delete " + resource + "/publish-woodpecker-agent --dry-run=server --wait=false 2>&1")
+                  assert "protect-flux-publishers" in denied, denied
               adopted = json.loads(machine.succeed(system + "get secret woodpecker-agent-secret -o json"))
               assert adopted["metadata"]["uid"] == uid
               assert adopted["metadata"]["labels"]["kustomize.toolkit.fluxcd.io/name"] == "woodpecker-agent"

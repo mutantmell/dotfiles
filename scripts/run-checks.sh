@@ -318,8 +318,12 @@ else
   }
 
   for check in "${CHECKS[@]}"; do
-    # Reserve the worker for the 5 GiB k3s VM, including its host-side builds.
-    if [[ $check == woodpecker-integration ]]; then
+    # Reserve the worker for each large k3s VM and its host-side builds.
+    exclusive=false
+    case "$check" in
+    flux-static-oci | woodpecker-integration) exclusive=true ;;
+    esac
+    if [[ $exclusive == true ]]; then
       while [[ $RUNNING -gt 0 ]]; do
         reap_one
       done
@@ -332,7 +336,7 @@ else
     PID_TO_NAME[$!]="$check"
     PID_TO_LOG[$!]="$log"
     RUNNING=$((RUNNING + 1))
-    if [[ $check == woodpecker-integration ]]; then
+    if [[ $exclusive == true ]]; then
       reap_one
     fi
   done

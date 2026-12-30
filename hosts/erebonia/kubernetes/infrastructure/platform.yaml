@@ -67,6 +67,11 @@ spec:
         resources:
           - helmreleases
   validations:
+    # helm-controller releases its finalizer without uninstalling a suspended
+    # release. For intentional handoff, orphan the owning Kustomization.
+    - expression: |
+        request.operation != 'DELETE' || !has(oldObject.spec.suspend) || !oldObject.spec.suspend
+      message: Resume the HelmRelease before deletion.
     - expression: |
         request.operation == 'DELETE'
           ? request.userInfo.username == 'system:serviceaccount:flux-system:publish-platform' &&

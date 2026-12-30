@@ -11,7 +11,7 @@
   evalCheck = name: drv:
     builtins.seq drv.drvPath (pkgs.writeText name "ok\n");
 in {
-  # Keep opt-in VM tests out of the parallel check runner.
+  # Keep direct package targets for VM drivers and the opt-in tests.
   packages = lib.optionalAttrs isX86_64Linux (import ./tests/x86_64.nix {
     inherit pkgs nixosConfigurations;
   });
@@ -54,6 +54,7 @@ in {
           bash ${./tests/lib/dev-machine-credentials.sh}
           touch "$out"
         '';
+      flux-static-oci = import ./tests/modules/flux-static-oci.nix {inherit pkgs;};
       woodpecker-integration = import ./tests/modules/woodpecker-integration.nix {inherit pkgs;};
       woodpecker-worker = import ./tests/lib/woodpecker-worker.nix {inherit pkgs;};
       woodpecker-admission = import ./tests/lib/woodpecker-admission.nix {

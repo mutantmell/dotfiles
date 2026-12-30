@@ -1,4 +1,5 @@
 """Check the actual privileged inventories against the independently tested declarations."""
+import json
 import subprocess
 import sys
 from copy import deepcopy
@@ -82,10 +83,7 @@ def publisher_bindings(objects, account):
     for (kind, namespace, name), binding in objects.items():
         if kind not in ("RoleBinding", "ClusterRoleBinding") or subject not in binding.get("subjects", []):
             continue
-        # Every publisher access path must match the retirement policy's
-        # mapping from the grant name to the consuming ServiceAccount.
-        publisher_name = "publish-kubevirt" if name == "flux-kubevirt-health" else name
-        assert publisher_name == account and binding["subjects"] == [subject], (name, account)
+        assert binding["subjects"] == [subject], (name, account)
         ref = binding["roleRef"]
         assert ref["name"] == name, (name, ref)
         assert ref["apiGroup"] == "rbac.authorization.k8s.io", name
@@ -94,42 +92,22 @@ def publisher_bindings(objects, account):
         key = ref["kind"], namespace if ref["kind"] == "Role" else None, ref["name"]
         assert key in objects, (account, "unresolved role", key)
         assert binding["apiVersion"] == objects[key]["apiVersion"] == "rbac.authorization.k8s.io/v1", name
-        grants[namespace, key] = objects[key]["rules"]
+        # Only publisher-named grants are guarded while a child finalizes.
+        # Keep independent health grants read-only and outside that name space.
+        rules = objects[key]["rules"]
+        if all(set(rule["verbs"]) <= {"get", "list", "watch"} for rule in rules):
+            assert not name.startswith("publish-"), ("guarded read-only grant", name)
+        else:
+            assert name == account, ("unguarded publisher grant", name, account)
+        grants[namespace, key] = rules
     return grants
 
 
 # Use the API resource spelling, including irregular CRD plurals. Require
 # every new rendered kind to declare its RBAC resource here.
-resources = {
-    "ClusterIssuer": "clusterissuers",
-    "ClusterPolicy": "clusterpolicies",
-    "ClusterRole": "clusterroles",
-    "ClusterRoleBinding": "clusterrolebindings",
-    "ConfigMap": "configmaps",
-    "CustomResourceDefinition": "customresourcedefinitions",
-    "DaemonSet": "daemonsets",
-    "Deployment": "deployments",
-    "HelmChart": "helmcharts",
-    "HelmRelease": "helmreleases",
-    "HelmRepository": "helmrepositories",
-    "KubeVirt": "kubevirts",
-    "LimitRange": "limitranges",
-    "Namespace": "namespaces",
-    "NetworkAttachmentDefinition": "network-attachment-definitions",
-    "NetworkPolicy": "networkpolicies",
-    "OCIRepository": "ocirepositories",
-    "PersistentVolume": "persistentvolumes",
-    "PersistentVolumeClaim": "persistentvolumeclaims",
-    "PriorityClass": "priorityclasses",
-    "ResourceQuota": "resourcequotas",
-    "Role": "roles",
-    "RoleBinding": "rolebindings",
-    "RuntimeClass": "runtimeclasses",
-    "Secret": "secrets",
-    "ServiceAccount": "serviceaccounts",
-    "VirtualMachine": "virtualmachines",
-}
-protected_resources = {"namespaces", "customresourcedefinitions", "persistentvolumes", "persistentvolumeclaims", "kubevirts"}
+catalog = json.loads((tree / "scripts/lib/flux-resources.json").read_text())
+resources = catalog["resources"]
+protected_resources = set(catalog["protected_resources"])
 
 
 def verify_package(name, spec, objects, staged):
@@ -187,14 +165,27 @@ objects = platform | workers
 # policies can still be pruned when removed from the administrative inventory.
 retained_policies = {
     "isolate-platform", "publish-platform", "scope-publisher-bindings", "scope-virtualization",
-    "protect-flux-publishers", "protect-helm-installer",
+    "protect-flux-publishers", "protect-helm-installer", "protect-flux-registrations",
 }
 for name in retained_policies:
     policy = platform["ValidatingAdmissionPolicy", None, name]["spec"]
     binding = platform["ValidatingAdmissionPolicyBinding", None, name]["spec"]
     assert policy["failurePolicy"] == "Fail", name
     assert binding["policyName"] == name and binding["validationActions"] == ["Deny"], name
-    if name == "protect-flux-publishers":
+    if name in ("protect-flux-publishers", "protect-flux-registrations"):
+        assert policy["matchConstraints"]["objectSelector"] == {
+            "matchLabels": {"kustomize.toolkit.fluxcd.io/namespace": "flux-system"},
+            "matchExpressions": [{
+                "key": "kustomize.toolkit.fluxcd.io/name", "operator": "In",
+                "values": ["infrastructure", "ci-workloads"],
+            }],
+        }
+    if name == "protect-flux-registrations":
+        assert policy["matchConstraints"]["resourceRules"] == [{
+            "apiGroups": ["kustomize.toolkit.fluxcd.io"], "apiVersions": ["v1"],
+            "operations": ["DELETE"], "resources": ["kustomizations"],
+        }]
+    elif name == "protect-flux-publishers":
         assert policy["paramKind"] == {"apiVersion": "kustomize.toolkit.fluxcd.io/v1", "kind": "Kustomization"}
         assert binding["paramRef"] == {"namespace": "flux-system", "selector": {}, "parameterNotFoundAction": "Deny"}
     elif name == "protect-helm-installer":
@@ -251,3 +242,14 @@ except AssertionError as error:
     assert error.args[0][:3] == ("runtimeclasses", "publish-runtimeclasses", "missing publisher binding")
 else:
     raise AssertionError("accepted a subresource grant for RuntimeClass management")
+
+# A health grant may disappear while the publisher is still in use.
+# Never let that exception become an unguarded path to mutate objects.
+wrong_health = deepcopy(platform)
+wrong_health["Role", "kubevirt", "flux-kubevirt-health"]["rules"][0]["verbs"].append("delete")
+try:
+    publisher_bindings(wrong_health, "publish-kubevirt")
+except AssertionError as error:
+    assert error.args[0] == ("unguarded publisher grant", "flux-kubevirt-health", "publish-kubevirt")
+else:
+    raise AssertionError("accepted a writable health grant outside publisher protection")

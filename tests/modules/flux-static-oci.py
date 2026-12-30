@@ -67,7 +67,7 @@ def check(version: str) -> tuple[str, str]:
     if version != "c":
         children.append("runtimeclasses")
     if version == "a":
-        children.extend(["retired", "kyverno"])
+        children.extend(["retired", "kyverno", "shared"])
     revisions = [("ocirepository/nixos", "artifact.revision")]
     revisions.extend((f"kustomization.kustomize.toolkit.fluxcd.io/{name}", "lastAppliedRevision") for name in children)
     for obj, field in revisions:
@@ -93,6 +93,7 @@ def check(version: str) -> tuple[str, str]:
     machine.succeed(k + "get namespace/flux-platform validatingadmissionpolicy/isolate-platform")
     disposable = (
         "kustomization/retired runtimeclass/retired kustomization/kyverno "
+        "kustomization/shared runtimeclass/shared role/flux-kubevirt-health rolebinding/flux-kubevirt-health "
         "validatingadmissionpolicy/temporary validatingadmissionpolicybinding/temporary "
         "sa/publish-platform " + grants
     )
@@ -109,9 +110,16 @@ def check(version: str) -> tuple[str, str]:
             machine.succeed(client + "wait --for=delete --timeout=90s " + names)
     if version != "a":
         machine.succeed(k + "wait --for=delete --timeout=90s runtimeclass/runc-kvm")
+    shared = grants.replace("publish-retired", "publish-kubevirt")
+    if version == "b":
+        # The auxiliary health grant and one consumer are gone. The remaining
+        # Kustomization must still be able to finalize with the same account.
+        machine.succeed(flux + "get " + shared)
+        denial = machine.fail(flux + "delete sa/publish-kubevirt --dry-run=server --wait=false 2>&1")
+        assert "protect-flux-publishers" in denial, denial
     if version == "c":
         machine.succeed(flux + "wait --for=delete --timeout=90s kustomization/runtimeclasses runtimeclass/runsc "
-                        + grants.replace("publish-retired", "publish-runtimeclasses"))
+                        + shared)
     print("Verified", version, bundle, ref, "in", time.monotonic() - start)
     return image, bundle
 
@@ -293,6 +301,24 @@ YAML""")
         denial = machine.fail("echo " + shlex.quote(json.dumps(pod)) + " | " + k + "create --dry-run=server -f - 2>&1")
         assert "isolate-platform" in denial, denial
 
+    with subtest("Require explicit retention or resumption before retirement"):
+        for client, resource, reason in (
+            (platform, "helmrelease/kyverno", "Resume the HelmRelease"),
+            (flux, "kustomization/kyverno", "Resume the Kustomization"),
+        ):
+            update = client + "patch " + resource + " --field-manager=flux-client-side-apply --type=merge -p "
+            delete = client
+            if client == platform:
+                delete += "--as=system:serviceaccount:flux-system:publish-platform "
+            delete += "delete " + resource + " --dry-run=server --wait=false"
+            machine.succeed(update + """'{"spec":{"suspend":true}}'""")
+            denial = machine.fail(delete + " 2>&1")
+            assert reason in denial, denial
+            if client == flux:
+                machine.succeed(update + """'{"spec":{"deletionPolicy":"Orphan"}}'""", delete)
+                machine.succeed(update + """'{"spec":{"deletionPolicy":null}}'""")
+            machine.succeed(update + """'{"spec":{"suspend":false}}'""", delete)
+        machine.succeed(k + "-n kyverno get configmap/uninstall-proof")
     with subtest("Hold the child on A while only B is served"):
         set_hold(flux, "kustomization/retired", True)
         set_hold(platform, "helmrelease/kyverno", True)
@@ -363,11 +389,20 @@ YAML""")
         assert check("b") == (b, cb)
         for path in ("clusters/erebonia/manifests/" + cb, "clusters/erebonia/blobs/" + source_layer_b, "proof/blobs/" + layer_b):
             machine.succeed(f"grep -F 'GET /v2/{path} HTTP/' /var/log/nginx/registry.log | grep -F ' 200 '")
-    with subtest("Skip B, reboot during blocked retirement and roll back before it completes"):
+    with subtest("Skip B and roll back during blocked retirement"):
         machine.succeed(f"nix-env -p {profile} --set {generation_a}", f"{profile}/bin/switch-to-configuration switch")
         assert check("a") == (a, ca)
         set_hold(flux, "kustomization/retired", True)
         machine.succeed(f"nix-env -p {profile} --set {generation_c}", f"{profile}/bin/switch-to-configuration switch")
+        assert_blocked(flux, "kustomization/retired", grants)
+        machine.succeed(f"nix-env -p {profile} --rollback", f"{profile}/bin/switch-to-configuration switch")
+        assert digest("bundle") == ca
+        set_hold(flux, "kustomization/retired", False)
+        assert check("a") == (a, ca)
+    with subtest("Reboot during A to C retirement and finish without a second activation"):
+        set_hold(flux, "kustomization/retired", True)
+        machine.succeed(f"nix-env -p {profile} --set {generation_c}", f"{profile}/bin/switch-to-configuration switch")
+        selected_c = digest("bundle")
         assert_blocked(flux, "kustomization/retired", grants)
         machine.succeed("sync")
         machine.crash()
@@ -376,13 +411,9 @@ YAML""")
         machine.wait_until_succeeds(flux + "get sa/publish-retired", timeout=limit)
         machine.wait_until_succeeds(flux + "rollout status deployment/kustomize-controller --timeout=30s", timeout=limit)
         assert_blocked(flux, "kustomization/retired", grants)
-        machine.succeed(f"nix-env -p {profile} --rollback", f"{profile}/bin/switch-to-configuration switch")
-        assert digest("bundle") == ca
+        assert digest("bundle") == selected_c
         set_hold(flux, "kustomization/retired", False)
-        assert check("a") == (a, ca)
-    with subtest("Switch directly from A to C and remove both publishers"):
-        machine.succeed(f"nix-env -p {profile} --set {generation_c}", f"{profile}/bin/switch-to-configuration switch")
         image_c, cc = check("c")
-        assert image_c == b and cc != cb
+        assert image_c == b and cc == selected_c and cc != cb
 finally:
     print(machine.execute("tail -50 /var/log/nginx/registry.log; " + flux + "get ocirepository,kustomization -o yaml; " + pilot + "get events; journalctl -u nginx | tail"))

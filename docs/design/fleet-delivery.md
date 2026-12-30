@@ -226,7 +226,7 @@ protect an object that is already missing from that artifact. Check for
 historical objects absent from the current inventory separately. Flux cannot
 garbage-collect an object it has already forgotten.
 
-Confirm both [retirement policies](../../hosts/erebonia/kubernetes/infrastructure/retirement.yaml)
+Confirm all three [retirement policies](../../hosts/erebonia/kubernetes/infrastructure/retirement.yaml)
 and bindings are in the infrastructure inventory. On the operator workstation,
 check that the API denies server-side dry runs with the named policy before
 combining any child and grant removal. Use live consumers for these probes.
@@ -301,19 +301,27 @@ first drain its inventory in place. Deleting it directly orphans its children.
 
 ### Preview administrative removals
 
-On an operator workstation with Kustomize, Python and PyYAML, run this from
-the proposed checkout against the current Erebonia context.
+From the proposed checkout on an operator workstation with kubectl,
+Kustomize, Python and PyYAML, select the live Erebonia context explicitly.
 
 ```bash
-kubectl -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io -o json |
-  python3 scripts/check-flux-retirement.py
+python3 scripts/check-flux-retirement.py --context erebonia --probe
 ```
 
-The preview lists dropped inventory IDs and flags missing guards, an
-unfinished retirement, or missing, suspended or non-pruning targets. It
-compares identities only. Check both parent revisions and review rule and
-subject changes separately. A rebuild neither runs this check nor waits for
-Flux convergence.
+The preview checks the current source digest, both parents' readiness,
+revision and pruning, then lists dropped inventory IDs. It flags unfinished
+deletions, missing guards, suspended children and suspended inventoried
+HelmReleases. The optional `--probe` expects the publisher and installer
+policies to deny server-side dry-run deletes of the two ServiceAccounts
+above. Omit it when those example consumers are no longer present.
+
+For publishers that remain, the preview checks proposed bindings and rules
+for get and delete access to disposable objects in live child inventories.
+Keep chart object names stable when upgrading versions, even for historical
+names such as `kyverno-3-8-1`. If a rename is necessary, authorize both
+names until the old object is gone. Review admission rules, installer
+permissions and ownership changes separately. A rebuild neither runs the
+preview nor waits for Flux convergence.
 
 ### Prune managed resources
 
@@ -336,10 +344,15 @@ Inspect the named consumer, its finalizers, controller events and admission
 denial if this persists. Restore missing permissions or controllers and allow
 reconciliation to retry. Do not strip finalizers.
 
-These checks cover whole grant deletions for the reviewed names and labels.
-They cannot protect against in-place permission reductions, removal of the
-ownership labels, suspended consumers skipping cleanup, or namespace
-deletion. Preserve old grants through an ownership change. The six admission
+Resume suspended HelmReleases and child Kustomizations before retirement.
+Admission blocks their deletion to avoid skipping cleanup, except for an
+explicit Orphan handoff of a child. The read-only KubeVirt health grants can
+retire while a shared publisher remains active.
+
+Grant protection covers whole-object deletion for the reviewed names and
+labels. It cannot prevent in-place permission reductions, removal of the
+ownership labels or namespace deletion. Preserve old grants through an
+ownership change. The seven admission
 policy pairs listed in the inventory test are protected from automatic pruning.
 Retire those boundaries explicitly after verifying all consumers are gone.
 An interrupted rollback cannot cancel an accepted Kubernetes deletion. Wait
@@ -367,7 +380,8 @@ trust and VM replacement still need the [operator checks](../operations/erebonia
 
 Run `./scripts/run-checks.sh static-oci` for the build checks. Run
 `nix build -L --no-link .#flux-static-oci` on x86_64 Linux with KVM for the
-[isolated VM](../../tests/modules/flux-static-oci.nix). The equivalent `flux-generation` target runs the same VM.
+[isolated VM](../../tests/modules/flux-static-oci.nix). The full x86_64 Linux CI suite runs it as `flux-static-oci`.
+The equivalent `flux-generation` target runs the same VM.
 It uses the Erebonia registry module
 without a Git server and exercises a
 small Deployment with a persistent volume and a restricted publisher.
@@ -424,8 +438,10 @@ source readiness, then tests rollback and reboot into the retained generation.
 The retirement test uses a local ConfigMap-only Helm chart, the Kyverno
 release contract and real publisher permissions. It holds test finalizers
 past one minute, interrupts the controller and checks uninstall and grant
-revocation. It also skips a generation, reboots in mid-retirement and rolls
-back before the held object disappears.
+revocation. It checks suspended consumers and removal of read-only health
+grants with a shared publisher. Separate cases roll back during blocked
+retirement and skip a generation, reboot during cleanup and converge on the
+new generation after the test hold is released without another activation.
 This exercise does not qualify the Woodpecker or KubeVirt workloads for
 migration. See [#429](https://forgejo.internal/mutantmell-net/dotfiles/issues/429)
 for the remaining gates.
