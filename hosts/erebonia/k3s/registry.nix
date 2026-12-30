@@ -7,7 +7,7 @@
 }: {config, ...}: let
   inherit (pkgs) lib;
   dir = "/run/static-oci";
-  endpoints = import ../artifacts/registry-endpoints.nix;
+  endpoints = import ./registry-endpoints.nix;
   registry = endpoints.images;
   certSecretName = "nixos-oci-tls";
   vhost = addresses: port: client: exports:

@@ -2,7 +2,7 @@
 # k3s datastore and Flux roots must survive activation in both directions.
 {pkgs}: let
   inherit (pkgs) lib;
-  inherit (import ../../hosts/erebonia/artifacts/registry-endpoints.nix) gateway;
+  inherit (import ../../hosts/erebonia/k3s/registry-endpoints.nix) gateway;
   infrastructurePath = "./hosts/erebonia/kubernetes/infrastructure";
   root = import ../../modules/flux/kubernetes/infrastructure.nix {inherit infrastructurePath;};
   gitRoot = lib.recursiveUpdate root {spec.sourceRef.kind = "GitRepository";};

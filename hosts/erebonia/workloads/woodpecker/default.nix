@@ -6,7 +6,7 @@
   images ? import ./images.nix {inherit pkgs nixpkgs;},
 }: let
   inherit (pkgs) lib;
-  registry = (import ../../artifacts/registry-endpoints.nix).images;
+  registry = (import ../../k3s/registry-endpoints.nix).images;
   inherit (pkgs.mmell.lib.data.cluster) woodpecker localTags;
   local = repository: tag: archive: {
     inherit repository archive;

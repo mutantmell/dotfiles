@@ -5,7 +5,7 @@ pkgs.testers.runNixOSTest {
   nodes.machine = {config, ...}: let
     key = "/run/flux-test.age";
     dir = "/run/proof";
-    inherit (import ../../hosts/erebonia/artifacts/registry-endpoints.nix) gateway;
+    inherit (import ../../hosts/erebonia/k3s/registry-endpoints.nix) gateway;
     certSecretName = "proof-ca";
     template = pkgs.writeText "proof-source.json" (builtins.toJSON (import ../../modules/flux/kubernetes/oci-source.nix {
       inherit certSecretName;
