@@ -91,6 +91,7 @@ def publisher_bindings(objects, account):
 
 def verify_package(name, spec, objects, staged):
     account = spec["serviceAccountName"]
+    assert spec["prune"] is True and spec.get("deletionPolicy", "MirrorPrune") == "MirrorPrune", name
     assert account.startswith("publish-"), name
     assert spec["path"] == f"./hosts/erebonia/kubernetes/workloads/{name}"
     assert spec["sourceRef"] == {"kind": "OCIRepository", "name": "nixos"}
@@ -104,14 +105,23 @@ def verify_package(name, spec, objects, staged):
     assert rendered.strip(), (name, "empty package")
     # Check binding scope and exclude read-only grants (health).
     # Full resource authorization and admission still require a live API.
-    for item in yaml.safe_load_all(rendered):
+    package = list(yaml.safe_load_all(rendered))
+    if name == "runtimeclasses":
+        assert {(item["kind"], item["metadata"]["name"], item["handler"]) for item in package} == {
+            ("RuntimeClass", handler, handler) for handler in ("runsc", "runc-kvm")
+        }
+    for item in package:
+        protected = item["kind"] in {"Namespace", "CustomResourceDefinition", "PersistentVolume", "PersistentVolumeClaim"}
+        disabled = item["metadata"].get("annotations", {}).get("kustomize.toolkit.fluxcd.io/prune") == "disabled"
+        assert disabled == protected, (name, identity(item))
         if item["kind"] == "HelmRelease":
             assert item["spec"].get("serviceAccountName") == "install-platform", name
         namespace = spec.get("targetNamespace", item["metadata"].get("namespace"))
         group = item["apiVersion"].rpartition("/")[0]
         assert any(
             scope in (None, namespace)
-            and "patch" in rule["verbs"]
+            and {"create", "patch"} <= set(rule["verbs"])
+            and ("delete" in rule["verbs"]) != protected
             and group in rule["apiGroups"]
             and (item["kind"] == "Secret") == ("secrets" in rule["resources"])
             and (not rule.get("resourceNames") or item["metadata"]["name"] in rule["resourceNames"])
@@ -131,6 +141,10 @@ ancestors = dependencies(objects)
 for (kind, namespace, name), obj in objects.items():
     if kind in ("ClusterRole", "Role"):
         for rule in obj["rules"]:
+            if "delete" in rule["verbs"]:
+                assert rule.get("resourceNames") or (kind, namespace, name) == ("Role", "flux-platform", "publish-platform")
+                assert not set(rule["resources"]) & {"namespaces", "customresourcedefinitions", "persistentvolumes", "persistentvolumeclaims"}
+            assert "deletecollection" not in rule["verbs"]
             assert not set(rule["resources"]) & {"kustomizations", "gitrepositories", "*"}
             if namespace in (None, "flux-system"):
                 assert "ocirepositories" not in rule["resources"]
@@ -142,7 +156,7 @@ for (kind, namespace, name), obj in objects.items():
                 }[namespace, name]
                 assert kind == "Role" and (kind, namespace, name) in workers
                 assert rule == {"apiGroups": [""], "resources": ["secrets"],
-                                "verbs": ["get", "create", "patch"], "resourceNames": [secret]}
+                                "verbs": ["get", "create", "patch", "delete"], "resourceNames": [secret]}
             assert not set(rule["verbs"]) & {"impersonate", "*"}
     if kind == "Kustomization":
         staged = (kind, namespace, name) in workers

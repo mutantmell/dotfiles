@@ -1,0 +1,47 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: publish-runtimeclasses
+  namespace: flux-system
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: publish-runtimeclasses
+rules:
+  - apiGroups: [node.k8s.io]
+    resources: [runtimeclasses]
+    resourceNames: [runsc, runc-kvm]
+    verbs: [get, create, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: publish-runtimeclasses
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: publish-runtimeclasses
+subjects:
+  - kind: ServiceAccount
+    name: publish-runtimeclasses
+    namespace: flux-system
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: runtimeclasses
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: infrastructure
+  sourceRef:
+    kind: OCIRepository
+    name: nixos
+  path: ./hosts/erebonia/kubernetes/workloads/runtimeclasses
+  serviceAccountName: publish-runtimeclasses
+  interval: 5m
+  timeout: 2m
+  wait: true
+  prune: true

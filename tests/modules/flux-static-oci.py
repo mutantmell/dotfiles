@@ -31,6 +31,7 @@ def check(version: str) -> tuple[str, str]:
     for obj, field in [
         ("ocirepository/nixos", "artifact.revision"),
         ("kustomization.kustomize.toolkit.fluxcd.io/infrastructure", "lastAppliedRevision"),
+        ("kustomization.kustomize.toolkit.fluxcd.io/runtimeclasses", "lastAppliedRevision"),
         (root, "lastAppliedRevision"),
     ]:
         machine.wait_until_succeeds(
@@ -45,6 +46,14 @@ def check(version: str) -> tuple[str, str]:
         timeout=limit,
     )
     machine.wait_until_succeeds(pilot + f"exec deploy/proof -- cat /version | grep -Fx {version}", timeout=90)
+    expected = ["runsc", "runc-kvm"] if version == "a" else ["runsc"]
+    machine.wait_until_succeeds(
+        k + "get runtimeclasses -l kustomize.toolkit.fluxcd.io/name=runtimeclasses -o json "
+        + f"| jq -e '([.items[].handler] | sort) == {json.dumps(sorted(expected))}'",
+        timeout=90,
+    )
+    if version == "b":
+        machine.succeed(k + "wait --for=delete runtimeclass/runc-kvm --timeout=60s")
     print("Verified", version, bundle, ref, "in", time.monotonic() - start)
     return image, bundle
 

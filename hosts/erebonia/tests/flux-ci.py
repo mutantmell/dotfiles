@@ -19,7 +19,7 @@ secrets = {
 for name, filename, dependencies in [
     ("kyverno-chart", "ci.yaml", []),
     ("kyverno", "kyverno-root.yaml", ["kyverno-chart"]),
-    ("build-policies", "build-policies-root.yaml", ["kyverno"]),
+    ("build-policies", "build-policies-root.yaml", ["kyverno", "runtimeclasses"]),
     ("woodpecker-agent", "woodpecker-agent-root.yaml", ["build-policies"]),
     ("woodpecker-worker", "woodpecker-worker-root.yaml", ["woodpecker-agent", "kubevirt"]),
 ]:
@@ -28,7 +28,7 @@ for name, filename, dependencies in [
     *boundary, root = yaml.safe_load_all((infra / filename).read_text())
     spec = root["spec"]
     assert root["metadata"] == {"name": name, "namespace": "flux-system"}
-    assert spec["wait"] and not spec["prune"]
+    assert spec["wait"] and spec["prune"]
     assert [item["name"] for item in spec.get("dependsOn", [])] == dependencies
     assert "postBuild" not in spec
     assert spec["sourceRef"] == {"kind": "OCIRepository", "name": "nixos"}
@@ -38,7 +38,7 @@ for name, filename, dependencies in [
             namespaces.add(item["metadata"]["name"])
         for rule in item.get("rules", []):
             assert not (set(rule["resources"]) & {"*", "gitrepositories", "ocirepositories", "kustomizations"})
-            assert not (set(rule["verbs"]) & {"*", "delete", "impersonate"})
+            assert not (set(rule["verbs"]) & {"*", "deletecollection", "impersonate"})
             if rule.get("resourceNames") is None:
                 assert rule["verbs"] == ["list"] and rule["resources"] in (["replicasets"], ["pods"])
     docs = subprocess.check_output(["kustomize", "build", tree / spec["path"]], stderr=subprocess.PIPE)
@@ -63,6 +63,7 @@ assert namespaces == {"woodpecker-builds", "woodpecker-system", "woodpecker-ci-w
 chart = inventory["HelmChart", "kyverno-3-8-1"]["spec"]
 assert chart["version"] == "3.8.1" and chart["chart"] == "kyverno"
 release = inventory["HelmRelease", "kyverno"]["spec"]
+assert release["values"]["crds"]["annotations"]["helm.sh/resource-policy"] == "keep"
 assert release["targetNamespace"] == release["storageNamespace"] == release["releaseName"] == "kyverno"
 assert release["chartRef"] == {"kind": "HelmChart", "namespace": "flux-system", "name": "kyverno-3-8-1"}
 assert release["serviceAccountName"] == "install-platform"

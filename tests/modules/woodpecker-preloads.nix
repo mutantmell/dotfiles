@@ -69,7 +69,8 @@ in
       assert restored.count("Importing: ") == 1 and "Importing: localhost/ci-worker-base@" in restored, restored
       # Match Woodpecker 3.15's args-only init and tight limits. The streamed
       # worker fixture supplies a shell for the subsequent non-root write.
-      machine.wait_until_succeeds("k3s kubectl get runtimeclass runsc")
+      # This isolated preload test runs without Flux.
+      machine.succeed("k3s kubectl apply -f ${../../hosts/erebonia/kubernetes/workloads/runtimeclasses/classes.yaml}")
       kubectl = "k3s kubectl -n woodpecker-builds "
       machine.wait_until_succeeds(kubectl + "get sa woodpecker-build-step")
       machine.wait_until_succeeds(kubectl + "get limits build-step")

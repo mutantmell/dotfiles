@@ -61,7 +61,7 @@
     chmod -R u+w hosts
     # Exercise the Kubernetes backend without the separate KubeVirt worker.
     infra=hosts/erebonia/kubernetes/infrastructure
-    yq -i '.resources = ["platform.yaml", "ci.yaml", "kyverno-root.yaml", "ci-workloads.yaml", "publisher-bindings.yaml"]' "$infra/kustomization.yaml"
+    yq -i '.resources = ["platform.yaml", "runtimeclasses.yaml", "ci.yaml", "kyverno-root.yaml", "ci-workloads.yaml", "publisher-bindings.yaml"]' "$infra/kustomization.yaml"
     yq -i '.resources = ["build-policies-root.yaml", "woodpecker-agent-root.yaml"]' "$infra/ci/kustomization.yaml"
     root=hosts/erebonia/kubernetes/workloads
     # Exercise adoption with synthetic data. The flux-sops VM covers PQ
@@ -173,7 +173,7 @@ in
               machine.succeed("systemctl start --no-block flux-oci-tls")
               machine.wait_until_succeeds(flux + "wait --for=condition=Ready ocirepository/nixos --timeout=10s", timeout=300)
               machine.succeed(flux + "get gitrepositories -o json | jq -e '.items == []'")
-              for name in ["infrastructure", "ci-workloads", "kyverno", "build-policies", "woodpecker-agent"]:
+              for name in ["infrastructure", "ci-workloads", "runtimeclasses", "kyverno", "build-policies", "woodpecker-agent"]:
                   machine.wait_until_succeeds(flux + "wait --for=condition=Ready kustomization/" + name + " --timeout=10s", timeout=300)
               adopted = json.loads(machine.succeed(system + "get secret woodpecker-agent-secret -o json"))
               assert adopted["metadata"]["uid"] == uid
@@ -182,6 +182,10 @@ in
               machine.succeed(flux + "get kustomization/woodpecker-agent -o json | jq -e '.metadata.labels[\"kustomize.toolkit.fluxcd.io/name\"] == \"ci-workloads\"'")
               machine.succeed("helm history kyverno -n kyverno -o json | jq -e '.[-1].revision==1 and .[-1].status==\"deployed\"'")
               machine.fail(k + "-n kube-system get helmcharts.helm.cattle.io/kyverno")
+              release = "-n flux-platform delete helmrelease/kyverno --dry-run=server --wait=false"
+              assert "publish-platform" in machine.fail(k + release + " 2>&1")
+              machine.succeed(k + "--as=system:serviceaccount:flux-system:publish-platform " + release)
+              machine.succeed(k + "get crd clusterpolicies.kyverno.io -o json | jq -e '.metadata.annotations[\"helm.sh/resource-policy\"] == \"keep\"'")
               machine.succeed(k + "wait --for=condition=Ready clusterpolicies " + policies + " --timeout=120s")
               machine.wait_until_succeeds(check, timeout=120)
               attack = k + "-n woodpecker-builds --as=system:serviceaccount:flux-system:publish-woodpecker-agent patch rolebinding/woodpecker-agent --dry-run=server --type=merge -p "

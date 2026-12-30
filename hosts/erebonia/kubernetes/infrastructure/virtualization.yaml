@@ -20,6 +20,7 @@ rules:
       - get
       - create
       - patch
+      - delete
   - apiGroups:
       - source.toolkit.fluxcd.io
     resources:
@@ -30,6 +31,7 @@ rules:
       - get
       - create
       - patch
+      - delete
   - apiGroups:
       - ""
     resources:
@@ -40,6 +42,7 @@ rules:
       - get
       - create
       - patch
+      - delete
   - apiGroups:
       - apps
     resources:
@@ -50,6 +53,7 @@ rules:
       - get
       - create
       - patch
+      - delete
   - apiGroups:
       - ""
     resources:
@@ -70,6 +74,7 @@ rules:
       - get
       - create
       - patch
+      - delete
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -106,6 +111,7 @@ rules:
       - get
       - create
       - patch
+      - delete
   - apiGroups:
       - apiextensions.k8s.io
     resources:
@@ -126,6 +132,7 @@ rules:
       - get
       - create
       - patch
+      - delete
   - apiGroups:
       - rbac.authorization.k8s.io
     resources:
@@ -137,6 +144,7 @@ rules:
       - get
       - create
       - patch
+      - delete
       - bind
       - escalate
   - apiGroups:
@@ -149,6 +157,7 @@ rules:
       - get
       - create
       - patch
+      - delete
   - apiGroups:
       - rbac.authorization.k8s.io
     resources:
@@ -159,6 +168,7 @@ rules:
       - get
       - create
       - patch
+      - delete
       - bind
       - escalate
   - apiGroups:
@@ -171,6 +181,7 @@ rules:
       - get
       - create
       - patch
+      - delete
   - apiGroups:
       - apps
     resources:
@@ -181,6 +192,7 @@ rules:
       - get
       - create
       - patch
+      - delete
   - apiGroups:
       - kubevirt.io
     resources:
@@ -191,6 +203,7 @@ rules:
       - get
       - create
       - patch
+      - delete
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -217,7 +230,7 @@ spec:
     resourceRules:
       - apiGroups: ["*"]
         apiVersions: ["*"]
-        operations: [CREATE, UPDATE]
+        operations: [CREATE, UPDATE, DELETE]
         resources: ["*"]
         scope: Namespaced
   matchConditions:
@@ -258,4 +271,4 @@ spec:
   interval: 5m
   timeout: 10m
   wait: true
-  prune: false
+  prune: true

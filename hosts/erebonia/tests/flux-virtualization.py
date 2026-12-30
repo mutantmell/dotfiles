@@ -47,7 +47,7 @@ for i, (root, name, publisher) in enumerate(zip(roots, names, publishers, strict
     assert spec["serviceAccountName"] == publisher
     assert spec["sourceRef"] == {"kind": "OCIRepository", "name": "nixos"}
     assert spec["path"] == "./hosts/erebonia/kubernetes/workloads/" + name
-    assert spec["prune"] is False and spec["wait"] is True
+    assert spec["prune"] is True and spec["wait"] is True
     assert spec.get("dependsOn", []) == ([{"name": names[i - 1]}] if i else [])
     assert not (spec.keys() & {"patches", "images", "postBuild", "kubeConfig", "suspend"})
     assert spec.get("targetNamespace") == ("flux-platform" if name == "multus" else None)
@@ -85,9 +85,15 @@ for name, allowed in rights.items():
         resource, = rule["resources"]
         assert "*" not in rule["apiGroups"]
         assert rule["resourceNames"] == allowed.pop(resource)
-        assert rule["verbs"] == ["get", "create", "patch"] + (["bind", "escalate"] if resource in ("roles", "clusterroles") else [])
+        verbs = ["get", "create", "patch"]
+        if resource not in ("customresourcedefinitions", "namespaces"):
+            verbs.append("delete")
+        if resource in ("roles", "clusterroles"):
+            verbs.extend(["bind", "escalate"])
+        assert rule["verbs"] == verbs
     assert not allowed
 policy, binding = boundary[-2:]
+assert "DELETE" in policy["spec"]["matchConstraints"]["resourceRules"][0]["operations"]
 assert policy["spec"]["failurePolicy"] == "Fail"
 assert binding["spec"] == {"policyName": "scope-virtualization", "validationActions": ["Deny"]}
 
@@ -111,6 +117,8 @@ assert hr["releaseName"] == "multus" and hr["serviceAccountName"] == "install-pl
 assert hr["storageNamespace"] == hr["targetNamespace"] == "kube-system"
 assert hr["values"]["config"] == expected_inventory["multus"]
 render = subprocess.check_output(["helm", "template", "multus", archive, "-n", "kube-system", "-f", "-"], input=json.dumps(hr["values"]).encode())
+crd, = [o for o in yaml.safe_load_all(render) if o and o["kind"] == "CustomResourceDefinition"]
+assert crd["metadata"]["annotations"]["helm.sh/resource-policy"] == "keep"
 ds, = [o for o in yaml.safe_load_all(render) if o and o["kind"] == "DaemonSet"]
 pod = ds["spec"]["template"]["spec"]
 for c, image in zip(pod["containers"] + pod["initContainers"], ["hardened-multus-cni", "hardened-cni-plugins"], strict=True):
@@ -123,6 +131,8 @@ for c in pod["containers"] + pod["initContainers"]:
     assert digest == pins["macvtap-cni"]["digest"]
     c["image"] = original
 assert [cm, ds] == expected_inventory["macvtap-cni"]
+guest_ns, = [o for o in inventory["guest-network"] if o["kind"] == "Namespace"]
+assert guest_ns["metadata"].pop("annotations") == {"kustomize.toolkit.fluxcd.io/prune": "disabled"}
 assert inventory["guest-network"] == expected_inventory["guest-network"]
 assert inventory["kubevirt"] == expected_inventory["kubevirt"]
 upstream = tree / "kubernetes/bases/kubevirt-operator/kubevirt-operator.yaml"

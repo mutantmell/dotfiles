@@ -117,8 +117,9 @@ both writers and [restore independently](operations/cert-manager-recovery.md#ind
 - Treat edits to these protected roots as administrative. The publishers
   can change privileged host plugins and operator RBAC. Scope them to
   reviewed object names and namespaces. Keep per-session Secrets and VMs
-  outside their inventory. The roots disable pruning to avoid deleting
-  shared cluster state on a path change.
+  outside their inventory. The scoped roots prune on a path change.
+  [Review removals](design/fleet-delivery.md#deletion-boundaries) and
+  preserve the guest namespace, CRDs and persistent volumes.
 - For Calvard provision a separate source and permissions and qualify
   its own lower device, resource allocation, CNI paths, guest access,
   recovery and storage. Never deploy the Erebonia-specific attachment there

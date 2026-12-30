@@ -82,7 +82,7 @@ in
   assert host.k3s.manifests.flux-root.target == "flux-root.yaml";
   # Check the real host inventory here instead of teaching the host about individual releases.
   assert builtins.attrNames erebonia.autoDeployCharts == ["flux-operator"];
-  assert builtins.attrNames erebonia.manifests == ["flux-infrastructure" "flux-root" "oidc-admin-rbac" "runtimeclasses"];
+  assert builtins.attrNames erebonia.manifests == ["flux-infrastructure" "flux-root" "oidc-admin-rbac"];
   assert standalone.failures == [];
   assert builtins.all (item: item.source.drvPath != "") [
     standalone.k3s.autoDeployCharts.flux-operator

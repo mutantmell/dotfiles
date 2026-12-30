@@ -113,8 +113,13 @@ The bootstrap guard evaluates the module in isolation and exercises
 `hosts/erebonia/k3s/flux.nix` imports the shared bootstrap. NixOS supplies the pinned Operator HelmChart and FluxInstance. The Operator reconciles the four selected controllers and Flux CRDs. The [trusted infrastructure root](../../modules/flux/kubernetes/infrastructure.nix) publishes child roots, namespaces, grants and admission boundaries from [Git](../../hosts/erebonia/kubernetes/infrastructure/). Follow the [existing-cluster transfer](fleet-delivery.md#transfer-the-existing-erebonia-cluster) before switching from direct AddOns.
 
 NixOS retains direct delivery of the Operator, FluxInstance, trusted source,
-client identity and infrastructure root. Host OIDC administration, RuntimeClasses
-and bootstrap image imports remain host responsibilities. Flux reconciles
+client identity and infrastructure root. The four custom k3s AddOns are
+`flux-operator`, `flux-root`, `flux-infrastructure` and `oidc-admin-rbac`.
+Keep OIDC administration available during Flux recovery. NixOS installs the
+containerd handlers and bootstrap images. The scoped `runtimeclasses` child
+publishes `runsc` and `runc-kvm` before build policies and CI agents.
+Follow the [handoff and pruning procedure](fleet-delivery.md#enabling-pruning-on-an-existing-cluster)
+when upgrading from the k3s RuntimeClass writer. Flux reconciles
 the native packages from [the local OCI artifact](fleet-delivery.md) and
 decrypts workload credentials. Adding a workload to the inventory requires
 no new k3s AddOn.
@@ -241,7 +246,7 @@ Before adding a path on any cluster, including a new installation:
    separate approval. HelmRelease deletion can uninstall a release. Verify
    the approved disposition before removing the remaining grants.
 
-Treat the entire platform publisher as cluster administration. It can select arbitrary charts for a shared privileged installer. Admission constrains release shape and prevents retargeting and deletion. New names and initial targets are reviewed in Git. No per-release enrollment happens on the host. The dedicated issuer publisher retains its named grant. Neither publisher gets direct write access to Flux roots or RBAC. A malicious chart can still take over the cluster. Restrict writers, credentials and artifact access accordingly. Keep ordinary workloads and their publishers outside that boundary.
+Treat the entire platform publisher as cluster administration. It can select arbitrary charts for a shared privileged installer. Admission constrains release shape and prevents retargeting. Only `publish-platform` may delete an installer release bearing its matching Flux inventory labels. New names and initial targets are reviewed in Git. No per-release enrollment happens on the host. The dedicated issuer publisher retains its named grant. Neither publisher gets direct write access to Flux roots or RBAC. A malicious chart can still take over the cluster. Restrict writers, credentials and artifact access accordingly. Keep ordinary workloads and their publishers outside that boundary.
 
 ### Bootstrap and recovery
 

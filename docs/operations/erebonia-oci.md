@@ -27,15 +27,17 @@ and agree on the availability tradeoff before deploying.
    reviewed checkout with administrative access.
 
    ```bash
-   bash hosts/erebonia/k3s/retire-ci-publisher.sh --check
+   bash hosts/erebonia/k3s/retire-manifests.sh --check
    ```
 
    Stop if this fails. Inspect and resolve the unexpected entry with its
    owner before switching. The k3s startup guard refuses to start with a
-   regular file or an unknown symlink at the old manifest path. It removes
-   only a direct link matching the previous publisher's
-   `/nix/store/<store-hash>-ci-inputs.json` pattern, including a dangling
-   link after garbage collection. An absent path is safe on reactivation.
+   regular file or an unknown symlink at either retired path. It accepts
+   direct store links ending in `-ci-inputs.json` for the earlier publisher
+   or `-runtimeclasses-manifest-runtimeclasses` for the old RuntimeClasses,
+   including dangling links after garbage collection. Follow the
+   [RuntimeClass handoff](../design/fleet-delivery.md#enabling-pruning-on-an-existing-cluster)
+   for that ownership change. Absent paths are safe on reactivation.
 
 ## CI availability during generation switches
 

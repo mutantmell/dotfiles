@@ -5,6 +5,7 @@ from datetime import timedelta
 flux = "k3s kubectl -n flux-system "
 root = "kustomization.kustomize.toolkit.fluxcd.io/"
 old = "/var/lib/rancher/k3s/server/manifests/flux-ci-inputs.yaml"
+runtime = "/var/lib/rancher/k3s/server/manifests/runtimeclasses.yaml"
 retire = "bash /etc/proof/retire.sh "
 machine.wait_for_unit("k3s.service")
 legacy = machine.succeed("readlink -f /run/current-system").strip()
@@ -33,12 +34,19 @@ def check(origin: str) -> list[str]:
     if git:
         machine.succeed(
             retire + "--check",
-            f"test -L {old}",
+            f"test -L {old} && test -L {runtime}",
             "k3s kubectl -n kube-system get addon/flux-ci-inputs",
             flux + f"get cm/ci-selection -o json | jq -e '.data.ciSource == \"ci-{revision}\"'",
         )
     else:
-        machine.succeed(f"test ! -L {old} && test ! -e {old}", retire + "--retire")
+        machine.succeed(f"test ! -L {old} && test ! -e {old} && test ! -L {runtime}", retire + "--retire")
+        machine.wait_until_succeeds(
+            flux + "wait --for=condition=Ready kustomization/runtimeclasses --timeout=5s",
+            timeout=180,
+        )
+        machine.succeed("k3s kubectl get runtimeclass runsc -o json | jq -e '.metadata.labels[\"kustomize.toolkit.fluxcd.io/name\"] == \"runtimeclasses\"'")
+    machine.wait_until_succeeds("k3s kubectl get runtimeclass runsc")
+    ids.append(machine.succeed("k3s kubectl get runtimeclass runsc -o jsonpath='{.metadata.uid}'"))
     return ids
 
 
@@ -51,8 +59,14 @@ with subtest("activate OCI with production cleanup"):
     machine.succeed("sha256sum /run/static-oci/*.crt > /run/identities.sha256")
 
 with subtest("rollback recreates the publisher link and restores Git selection"):
-    machine.succeed(legacy + "/bin/switch-to-configuration test")
+    # Leave the classes available while handing them back to the old writer.
+    machine.succeed(
+        flux + "patch kustomization/runtimeclasses --field-manager=flux-client-side-apply --type=merge "
+        + """'{"spec":{"suspend":true,"deletionPolicy":"Orphan"}}'""",
+        legacy + "/bin/switch-to-configuration test",
+    )
     assert check("git") == roots
+    machine.succeed(flux + "delete kustomization/runtimeclasses")
 
 with subtest("reactivation reuses identities and retires the restored link"):
     machine.succeed(legacy + "/specialisation/oci/bin/switch-to-configuration test")
@@ -60,7 +74,9 @@ with subtest("reactivation reuses identities and retires the restored link"):
     machine.succeed("sha256sum --check /run/identities.sha256")
 
 with subtest("reject unexpected entries and tolerate collected publisher outputs"):
-    machine.succeed("systemctl stop k3s", f"touch {old}")
+    machine.succeed("systemctl stop k3s", f"ln -s /missing {runtime}")
+    machine.fail(retire + "--retire")
+    machine.succeed(f"test -L {runtime}", f"rm {runtime}", f"touch {old}")
     machine.fail(retire + "--retire")
     machine.succeed(f"test -f {old}", f"rm {old}", f"ln -s /etc/os-release {old}")
     machine.fail(retire + "--check")

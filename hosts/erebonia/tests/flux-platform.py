@@ -81,7 +81,7 @@ def render(name):
     assert spec["sourceRef"] == {"kind": "OCIRepository", "name": "nixos"}
     assert spec["path"] == f"./hosts/erebonia/kubernetes/workloads/{name}"
     assert spec["serviceAccountName"] == ("publish-platform" if name == "cert-manager" else "publish-issuers")
-    assert spec["wait"] is True and spec["prune"] is False
+    assert spec["wait"] is True and spec["prune"] is True
     if name == "cert-manager":
         assert spec["targetNamespace"] == "flux-platform"
     else:
@@ -128,11 +128,11 @@ assert len(boundary) == len(expected) and actual == expected, actual ^ expected
 issuer_rule, = find("ClusterRole", "publish-issuers")["rules"]
 assert issuer_rule["apiGroups"] == ["cert-manager.io"]
 assert issuer_rule["resources"] == ["clusterissuers"]
-assert issuer_rule["verbs"] == ["get", "create", "patch"]
+assert issuer_rule["verbs"] == ["get", "create", "patch", "delete"]
 publisher = find("Role", "publish-platform")
 assert publisher["metadata"]["namespace"] == "flux-platform"
 assert publisher["rules"] == [
-    {"apiGroups": [group], "resources": [resource], "verbs": ["get", "list", "watch", "create", "patch"]}
+    {"apiGroups": [group], "resources": [resource], "verbs": ["get", "list", "watch", "create", "patch", "delete"]}
     for group, resource in [("helm.toolkit.fluxcd.io", "helmreleases"), ("source.toolkit.fluxcd.io", "ocirepositories")]
 ]
 for name in ("publish-platform", "isolate-platform"):
@@ -166,7 +166,7 @@ assert hr["chartRef"] == {"kind": "OCIRepository", "name": chart["metadata"]["na
 assert hr["releaseName"] == hr["targetNamespace"] == hr["storageNamespace"] == "cert-manager"
 assert hr["install"] == {"createNamespace": True, "remediation": {"retries": 0}}
 assert hr["maxHistory"] == 10 and "kubeConfig" not in hr
-assert hr["serviceAccountName"] == "install-platform" and hr["values"]["crds"]["enabled"]
+assert hr["serviceAccountName"] == "install-platform" and hr["values"]["crds"] == {"enabled": True, "keep": True}
 assert hr["upgrade"]["remediation"] == {"retries": 0, "remediateLastFailure": False}
 values = hr["values"]
 images = [values] + [values[key] for key in ("webhook", "cainjector", "acmesolver", "startupapicheck")]

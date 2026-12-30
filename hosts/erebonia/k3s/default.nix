@@ -171,7 +171,7 @@ in {
   # arrive as the `oidc:k8s-admins` group (oidc-groups-prefix above) and are
   # granted the built-in cluster-admin ClusterRole. Group-keyed, so adding/
   # removing operators is an lldap membership change — no cluster edit. Auto-
-  # applied from the k3s server manifests dir like the runtimeclasses/issuer.
+  # applied from the k3s server manifests dir for access during Flux recovery.
   services.k3s.manifests.oidc-admin-rbac.content = [
     {
       apiVersion = "rbac.authorization.k8s.io/v1";

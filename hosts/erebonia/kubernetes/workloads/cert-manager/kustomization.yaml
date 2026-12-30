@@ -10,3 +10,6 @@ patches:
       - op: add
         path: /spec/serviceAccountName
         value: install-platform
+      - op: add
+        path: /spec/values/crds/keep
+        value: true

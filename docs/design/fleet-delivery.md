@@ -43,7 +43,13 @@ write Kustomizations, impersonate installers or change their own permissions.
 
 The root applies namespaces, publisher accounts, admission controls and
 child Kustomizations. Each chain starts after its parent's apply succeeds.
-The parents disable pruning and do not wait on their children.
+The two administrative parents (`infrastructure` and `ci-workloads`) disable
+pruning, orphan on deletion and do not wait on their children. Their
+inventories include the permissions needed to finish child removal.
+All scoped children enable pruning and use the default `MirrorPrune`
+deletion policy. Removing an item within a child triggers garbage collection.
+Removing the child's declaration from its parent alone leaves it running.
+Follow [the retirement procedure](#retiring-a-root) to finish removal.
 An invalid CI image blocks the generation build. After publication,
 unrelated chains can reconcile independently of a failed CI workload.
 Check the children individually. Root readiness only confirms publication.
@@ -208,6 +214,52 @@ generation, source revision, image availability and prune scope. Resume the
 source first if needed and wait for its artifact to match. Select a retained
 generation to restore the old pin. Persisted workloads may run before Flux
 converges.
+
+## Enabling pruning on an existing cluster
+
+Review the live `status.inventory.entries` of each child against the new
+rendered tree, including objects left by earlier writers. Check `managedFields`
+and labels before adoption. An omitted object can disappear on the first
+successful reconciliation. Back up mutable data and retain both generations.
+Drain CI and avoid combining this switch with removal of any platform service.
+
+1. On Erebonia run `bash hosts/erebonia/k3s/retire-manifests.sh --check`
+   from the reviewed checkout. Inspect the old `runtimeclasses` AddOn and
+   record both RuntimeClass UIDs and handlers. Resolve any unexpected link
+   or differing handler before activation.
+2. Activate the new generation. Before k3s starts, the host removes only
+   recognized legacy manifest links. Confirm `runtimeclasses.yaml` is absent
+   under `/var/lib/rancher/k3s/server/manifests` including dangling symlinks.
+   Verify that `flux-system/runtimeclasses` is Ready at the selected revision,
+   both classes retain their UIDs and the Flux inventory owns both. Verify
+   all children, an actual runsc build, and the same state after a restart.
+3. Once accepted, inspect the inactive AddOn again and retire its tracking
+   record with `k3s kubectl -n kube-system delete addon/runtimeclasses --cascade=orphan --ignore-not-found`.
+   Confirm the classes survive and the AddOn stays absent.
+4. To roll back across this handoff, first suspend the `runtimeclasses`
+   Kustomization and set its deletion policy to `Orphan`. Verify both fields.
+   Restore the older generation, confirm the old manifest and handlers and
+   wait for the parent to apply the old digest. Delete the orphaning child
+   and retire only the unused `publish-runtimeclasses` binding, role and
+   ServiceAccount. Check UIDs and CI before resuming traffic.
+
+### Deletion boundaries
+
+Keep namespaces, CRDs, PVs and claims outside disposable inventories. For
+the guest namespace and KubeVirt CRD, `kustomize.toolkit.fluxcd.io/prune: disabled`
+and withheld delete grants protect the live objects. Keep chart CRDs via
+Helm's `helm.sh/resource-policy: keep`. Verify retention in the installed
+release manifest before decommissioning. An annotation on an individual
+object cannot protect it from namespace deletion or operator cleanup.
+
+For a Helm uninstall, drain consumers and remove dependent custom resources
+first. Leave controllers, webhooks, source, installer identity and publisher
+permissions available until finalizers finish. Check the HelmRelease is gone,
+review retained resources and only then retire its source and grants. Keep
+the former name in scoped RBAC through the removal generation. Reverse
+`dependsOn` ordering is not automatic. Rollback can restore declarations
+and images but cannot restore deleted volume contents or an in-flight job.
+Image caches and old Nix closures follow their own garbage collection policies.
 
 ## Retiring a root
 

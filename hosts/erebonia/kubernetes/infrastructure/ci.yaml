@@ -19,6 +19,7 @@ rules:
       - get
       - create
       - patch
+      - delete
     resourceNames:
       - kyverno
   - apiGroups:
@@ -29,6 +30,7 @@ rules:
       - get
       - create
       - patch
+      - delete
     resourceNames:
       - kyverno-3-8-1
 ---
@@ -60,4 +62,4 @@ spec:
   interval: 5m
   timeout: 10m
   wait: true
-  prune: false
+  prune: true

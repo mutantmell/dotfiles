@@ -15,6 +15,15 @@
       cd "$out/${infra}"
       cp ${./flux-pilot}/{pilot,pilot-root}.yaml .
       cp ${../../hosts/erebonia/kubernetes/infrastructure}/{platform,publisher-bindings}.yaml .
+      cp ${../../hosts/erebonia/kubernetes/infrastructure/runtimeclasses.yaml} runtimeclasses.yaml
+      mkdir -p ../workloads/runtimeclasses
+      cp ${../../hosts/erebonia/kubernetes/workloads/runtimeclasses}/kustomization.yaml ../workloads/runtimeclasses/
+      # B removes only the unused class, exercising production RBAC and real GC.
+      ${
+        if version == "a"
+        then "cat"
+        else "sed '/^---/,$d'"
+      } ${../../hosts/erebonia/kubernetes/workloads/runtimeclasses/classes.yaml} > ../workloads/runtimeclasses/classes.yaml
       kustomize create --autodetect
       kustomize build >/dev/null
       cd ../workloads/pilot

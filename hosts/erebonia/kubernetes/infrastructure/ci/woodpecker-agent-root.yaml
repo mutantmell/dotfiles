@@ -36,6 +36,7 @@ rules:
       - get
       - create
       - patch
+      - delete
     resourceNames:
       - woodpecker-agent-secret
   - apiGroups:
@@ -46,6 +47,7 @@ rules:
       - get
       - create
       - patch
+      - delete
     resourceNames:
       - woodpecker-agent
   - apiGroups:
@@ -56,6 +58,7 @@ rules:
       - get
       - create
       - patch
+      - delete
     resourceNames:
       - woodpecker-agent
   - apiGroups:
@@ -99,6 +102,7 @@ rules:
       - get
       - create
       - patch
+      - delete
     resourceNames:
       - build-step
   - apiGroups:
@@ -109,6 +113,7 @@ rules:
       - get
       - create
       - patch
+      - delete
     resourceNames:
       - builds
   - apiGroups:
@@ -119,6 +124,7 @@ rules:
       - get
       - create
       - patch
+      - delete
     resourceNames:
       - woodpecker-build-step
   - apiGroups:
@@ -129,6 +135,7 @@ rules:
       - get
       - create
       - patch
+      - delete
     resourceNames:
       - default-deny
       - allow-required-egress
@@ -140,6 +147,7 @@ rules:
       - get
       - create
       - patch
+      - delete
       - bind
       - escalate
     resourceNames:
@@ -152,6 +160,7 @@ rules:
       - get
       - create
       - patch
+      - delete
     resourceNames:
       - woodpecker-agent
 ---
@@ -187,6 +196,6 @@ spec:
   interval: 5m
   timeout: 10m
   wait: true
-  prune: false
+  prune: true
   dependsOn:
     - name: build-policies

@@ -65,8 +65,8 @@ in {
       tls
       // {
         restartTriggers = [config.environment.etc."rancher/k3s/registries.yaml".source];
-        # A retained Git generation recreates this link on rollback.
-        preStart = "${pkgs.bash}/bin/bash ${./retire-ci-publisher.sh} --retire";
+        # Older generations recreate their links on rollback.
+        preStart = "${pkgs.bash}/bin/bash ${./retire-manifests.sh} --retire";
       };
     # Keep the same keys across generation switches. Regenerate on every boot.
     static-oci-pki = {

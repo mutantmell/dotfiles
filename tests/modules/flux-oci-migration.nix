@@ -50,6 +50,11 @@
       cd "$out/${infrastructurePath}"
       printf "%s\n" "apiVersion: kustomize.config.k8s.io/v1beta1" "kind: Kustomization" "resources: [ci.yaml]" > kustomization.yaml
       echo '${builtins.toJSON ci}' > ci.yaml
+      ${lib.optionalString (!git) ''
+        echo '---' >> ci.yaml
+        cat ${../../hosts/erebonia/kubernetes/infrastructure/runtimeclasses.yaml} >> ci.yaml
+        cp -r ${../../hosts/erebonia/kubernetes/workloads/runtimeclasses} ../workloads/runtimeclasses
+      ''}
       echo '${builtins.toJSON child}' > ci/pilot.yaml
       echo '${builtins.toJSON marker}' > ../workloads/pilot/proof.yaml
     '';
@@ -102,7 +107,7 @@ in
       environment.etc = {
         "proof/revision".source = "${remote}/revision";
         "proof/index.json".source = "${bundle}/index.json";
-        "proof/retire.sh".source = ../../hosts/erebonia/k3s/retire-ci-publisher.sh;
+        "proof/retire.sh".source = ../../hosts/erebonia/k3s/retire-manifests.sh;
       };
       services.k3s = {
         enable = true;
@@ -110,6 +115,16 @@ in
         images = [config.services.k3s.package.airgap-images];
         disable = ["traefik" "servicelb" "metrics-server" "local-storage"];
         manifests = {
+          runtimeclasses = lib.mkIf (!config.services.flux.oci.enable) {
+            content = [
+              {
+                apiVersion = "node.k8s.io/v1";
+                kind = "RuntimeClass";
+                metadata.name = "runsc";
+                handler = "runsc";
+              }
+            ];
+          };
           flux-root.source = lib.mkDefault gitSource;
           flux-infrastructure.source = lib.mkDefault (pkgs.writeText "git-root.json" (builtins.toJSON gitRoot));
         };

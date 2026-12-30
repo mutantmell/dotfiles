@@ -7,6 +7,7 @@ controllers:
 infrastructure:
   sources:
     - platform.yaml
+    - runtimeclasses.yaml
     - roots.yaml
     - virtualization.yaml
     - network-roots.yaml
