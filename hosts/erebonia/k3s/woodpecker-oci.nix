@@ -14,7 +14,14 @@
       ciWorker = "localhost/ci-worker-base:latest";
     }
     // lib.mapAttrs (_: pin: "${pin.imageName}:${pin.finalImageTag}") woodpecker;
-  repository = name: lib.removePrefix "docker.io/" (lib.removePrefix "localhost/" (builtins.head (lib.splitString ":" tags.${name})));
+  names = {
+    workspaceInit = "woodpecker-workspace-init";
+    pluginGitInternalCa = "woodpecker-plugin-git";
+    dotfilesCiNix = "dotfiles-ci-nix";
+    ciWorker = "ci-worker-base";
+    pluginGit = "woodpeckerci/plugin-git";
+    agent = "woodpeckerci/woodpecker-agent";
+  };
   layouts =
     lib.mapAttrs (name: sourceTag:
       import ../../../lib/common/cluster/static-oci/image.nix ({
@@ -26,15 +33,17 @@
           else {archive = images.${name};}
         )))
     tags;
-in {
-  repositories = lib.mapAttrs' (name: lib.nameValuePair (repository name)) layouts;
-  refs =
-    lib.mapAttrs (name: layout:
-      pkgs.runCommand "${name}-oci-reference" {} ''
-        ${pkgs.jq}/bin/jq -er '
-          .manifests | select(length == 1) | .[0].digest |
-          select(test("^sha256:[0-9a-f]{64}$")) | "${endpoints.images}/${repository name}@" + .
-        ' ${layout}/index.json > "$out"
-      '')
-    layouts;
-}
+in
+  assert lib.assertMsg (builtins.attrNames names == builtins.attrNames tags && lib.allUnique (builtins.attrValues names))
+  "Every Woodpecker image must have a unique OCI repository"; {
+    repositories = lib.mapAttrs' (name: lib.nameValuePair names.${name}) layouts;
+    refs =
+      lib.mapAttrs (name: layout:
+        pkgs.runCommand "${name}-oci-reference" {} ''
+          ${pkgs.jq}/bin/jq -er '
+            .manifests | select(length == 1) | .[0].digest |
+            select(test("^sha256:[0-9a-f]{64}$")) | "${endpoints.images}/${names.${name}}@" + .
+          ' ${layout}/index.json > "$out"
+        '')
+      layouts;
+  }

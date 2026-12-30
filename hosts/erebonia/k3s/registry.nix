@@ -61,7 +61,13 @@ in {
   };
   systemd.services = {
     nginx = tls;
-    k3s = tls // {restartTriggers = [config.environment.etc."rancher/k3s/registries.yaml".source];};
+    k3s =
+      tls
+      // {
+        restartTriggers = [config.environment.etc."rancher/k3s/registries.yaml".source];
+        # A retained Git generation recreates this link on rollback.
+        preStart = "${pkgs.bash}/bin/bash ${./retire-ci-publisher.sh} --retire";
+      };
     # Keep the same keys across generation switches. Regenerate on every boot.
     static-oci-pki = {
       path = [pkgs.openssl];
@@ -72,7 +78,18 @@ in {
       };
       script = ''
         set -eu
-        if test -d ${dir}; then exit 0; fi
+        if test -d ${dir}; then
+          cd ${dir}
+          trap 'echo "Invalid static OCI identities. Reboot to regenerate them." >&2' ERR
+          openssl verify -CAfile server.crt -verify_ip ${endpoints.gateway} server.crt
+          openssl verify -CAfile server.crt -verify_hostname localhost server.crt
+          for name in server client runtime; do
+            cert=$(openssl x509 -in "$name.crt" -noout -pubkey)
+            key=$(openssl pkey -in "$name.key" -pubout -passin pass:)
+            test "$cert" = "$key"
+          done
+          exit 0
+        fi
         tmp=$(mktemp -d /run/static-oci.XXXXXX)
         trap 'rm -rf "$tmp"' EXIT
         cd "$tmp"

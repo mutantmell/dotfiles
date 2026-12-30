@@ -23,6 +23,19 @@ and agree on the availability tradeoff before deploying.
 3. Pause normal scheduling on **both** agents. Let jobs finish. Record the
    current VM and VMI UIDs, running images, applied revisions and existing
    publisher grants. Keep unrelated changes frozen through verification.
+4. Before activating anything, run the following on Erebonia from the
+   reviewed checkout with administrative access.
+
+   ```bash
+   bash hosts/erebonia/k3s/retire-ci-publisher.sh --check
+   ```
+
+   Stop if this fails. Inspect and resolve the unexpected entry with its
+   owner before switching. The k3s startup guard refuses to start with a
+   regular file or an unknown symlink at the old manifest path. It removes
+   only a direct link matching the previous publisher's
+   `/nix/store/<store-hash>-ci-inputs.json` pattern, including a dangling
+   link after garbage collection. An absent path is safe on reactivation.
 
 Only the active generation serves its digests. A cached workload can restart
 during a stalled update, but a cold replacement can receive a 404 until
@@ -41,14 +54,24 @@ The first switch can restart k3s. Allow the API and controllers to recover.
 Run on Erebonia with administrative access.
 
 ```bash
-systemctl is-active nginx k3s
-test ! -L /var/lib/rancher/k3s/server/manifests/flux-ci-inputs.yaml
-k3s kubectl -n flux-system get ocirepository/nixos -o yaml
-k3s kubectl -n flux-system get kustomizations -o custom-columns='NAME:.metadata.name,SOURCE:.spec.sourceRef.kind,REF:.spec.sourceRef.name,APPLIED:.status.lastAppliedRevision'
-k3s kubectl -n woodpecker-system rollout status deployment/woodpecker-agent
-k3s kubectl -n woodpecker-ci-workers get vm,vmi
-bash scripts/check-woodpecker-admission.sh
+(
+  set -euo pipefail
+  systemctl is-active nginx.service
+  systemctl is-active k3s.service
+  test "$(systemctl show -p ActiveState --value woodpecker-ci-import-images.service)" = inactive
+  old=/var/lib/rancher/k3s/server/manifests/flux-ci-inputs.yaml
+  test ! -e "$old"
+  test ! -L "$old"
+  k3s kubectl -n flux-system get ocirepository/nixos -o yaml
+  k3s kubectl -n flux-system get kustomizations -o custom-columns='NAME:.metadata.name,SOURCE:.spec.sourceRef.kind,REF:.spec.sourceRef.name,APPLIED:.status.lastAppliedRevision'
+  k3s kubectl -n woodpecker-system rollout status deployment/woodpecker-agent
+  k3s kubectl -n woodpecker-ci-workers get vm,vmi
+  bash scripts/check-woodpecker-admission.sh
+)
 ```
+
+Stop on any failure. The old publisher was a oneshot, so also confirm the
+current generation no longer installs or schedules that service.
 
 Compare the selected OCI manifest digest with the source's
 `spec.ref.digest`, artifact revision and each managed child's applied
@@ -91,11 +114,18 @@ namespaces and cluster-scoped grants. Check for recreation before resuming CI.
 
 ## Recovery
 
-Keep both lanes drained on failure. Repair TLS, routing or the selected
-closure first. If necessary restore both matching generations, verify the
-source and all applied revisions again, then replace the drained VMI if its
-disk differs. A rollback to the former publisher needs Forgejo, the old
-image import and CI selector. Verify the old Git source, ConfigMap grants
+Keep both lanes drained on failure. The registry reuses its keys across
+live switches. If the CNI gateway changes or the runtime keys and certificates
+are incomplete or inconsistent, boot the intended generation to regenerate
+the identities together. Check `static-oci-pki.service`, `flux-oci-tls.service`
+and controller readiness before continuing. Avoid deleting individual live
+keys or copying them into the store.
+
+Repair TLS, routing or the selected closure first. If necessary restore
+both matching generations, verify the source and all applied revisions
+again, then replace the drained VMI if its disk differs. A rollback to the
+former publisher needs Forgejo, the old image import and CI selector.
+Verify the old Git source, ConfigMap grants
 and references before retiring any new OCI resources. Never run both
 publishers against the same roots or delete a pruning root to force recovery.
 A host rollback does not restore mutable cluster or application data.

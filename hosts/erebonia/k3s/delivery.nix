@@ -10,10 +10,4 @@ in {
   imports = [bootstrapModule (import ./registry.nix {inherit pkgs bundle repositories;})];
 
   services.k3s.images = archives;
-  # Retire only the symlink managed by the old publisher. A retained Git
-  # generation recreates it after verifying its own preloads on rollback.
-  systemd.services.k3s.preStart = ''
-    old=/var/lib/rancher/k3s/server/manifests/flux-ci-inputs.yaml
-    if test -L "$old"; then rm "$old"; fi
-  '';
 }

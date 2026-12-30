@@ -225,6 +225,15 @@ resources. Deleting a pruning Kustomization can delete its workloads.
 
 ## Disposable local OCI proof
 
+Run `nix build -L --no-link .#flux-oci-migration` on x86_64 Linux with KVM
+for the [Git migration test](../../tests/modules/flux-oci-migration.nix).
+A disposable Git remote and k3s CI AddOn supply the old revision and
+selector. The test switches the running host to the production OCI module,
+rolls back to Git and activates OCI again. It checks the same three Flux
+roots and a workload ConfigMap throughout. This exercises source selection
+and retirement of the old link. Actual Woodpecker image imports, Forgejo
+trust and VM replacement still need the [operator checks](../operations/erebonia-oci.md).
+
 Run `./scripts/run-checks.sh static-oci` for the build checks. Run
 `nix build -L --no-link .#flux-static-oci` on x86_64 Linux with KVM for the
 [isolated VM](../../tests/modules/flux-static-oci.nix). The equivalent `flux-generation` target runs the same VM.
