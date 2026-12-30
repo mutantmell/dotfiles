@@ -1,9 +1,9 @@
 {
   pkgs,
-  images,
+  catalog,
 }: let
   inherit (import ./flux-bootstrap.nix {inherit pkgs;}) bootstrapModule archives;
-  inherit (import ./woodpecker-oci.nix {inherit pkgs images;}) repositories refs;
+  inherit (catalog) repositories refs;
   tree = import ./cluster-tree.nix {inherit pkgs refs;};
   bundle = import ../../../lib/common/cluster/static-oci/bundle.nix {inherit pkgs tree;};
 in {

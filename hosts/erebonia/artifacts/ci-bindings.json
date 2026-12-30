@@ -1,0 +1,11 @@
+{
+  "build-policies/policies.yaml": {
+    "workspaceInit": 2,
+    "agent": 1,
+    "pluginGit": 1,
+    "pluginGitInternalCa": 1,
+    "dotfilesCiNix": 1
+  },
+  "woodpecker-agent/agent.yaml": { "agent": 1 },
+  "woodpecker-worker/worker.yaml": { "ciWorker": 1 }
+}

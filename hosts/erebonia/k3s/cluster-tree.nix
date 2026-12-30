@@ -7,26 +7,13 @@
     inherit lib;
     host = "erebonia";
   };
-  # Only reviewed, quoted image slots can be replaced. Keep encrypted Secrets
-  # and shared packages byte-for-byte unchanged.
-  bindings = {
-    "build-policies/policies.yaml" = ["workspaceInit" "agent" "pluginGit" "pluginGitInternalCa" "dotfilesCiNix"];
-    "woodpecker-agent/agent.yaml" = ["agent"];
-    "woodpecker-worker/worker.yaml" = ["ciWorker"];
-  };
+  bindings = lib.importJSON ../artifacts/ci-bindings.json;
 in
   pkgs.runCommand "erebonia-cluster" {} ''
     set -euo pipefail
     cp -r ${source} "$out"
     cd "$out/hosts/erebonia/kubernetes/workloads"
-    ${lib.concatStrings (lib.mapAttrsToList (file: keys: ''
-        chmod u+w ${file}
-        ${lib.concatMapStrings (key: ''
-            substituteInPlace ${file} --replace-fail '"${"$"}{${key}}"' "\"$(cat ${refs.${key}})\""
-          '')
-          keys}
-      '')
-      bindings)}
+    ${import ../../../lib/common/cluster/bind-images.nix {inherit lib bindings refs;}}
     if grep -rFn --include='*.yaml' '${"$"}{' "$out"; then
       echo "Unresolved Kubernetes artifact reference" >&2
       exit 1

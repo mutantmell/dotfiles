@@ -5,7 +5,7 @@
 }:
 import ./delivery.nix {
   inherit pkgs;
-  images = import ./woodpecker-images.nix {
+  catalog = import ../artifacts {
     inherit pkgs;
     inherit (inputs) nixpkgs;
   };

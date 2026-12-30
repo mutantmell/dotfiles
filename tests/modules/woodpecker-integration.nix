@@ -1,7 +1,7 @@
 {pkgs}: let
   inherit (pkgs) lib;
   images =
-    (import ../../hosts/erebonia/k3s/woodpecker-images.nix {
+    (import ../../lib/common/artifacts/woodpecker/images.nix {
       inherit pkgs;
       nixpkgs = null;
     })
@@ -13,7 +13,7 @@
         contents = [pkgs.hello];
       };
     };
-  inherit (import ../../hosts/erebonia/k3s/woodpecker-oci.nix {inherit pkgs images;}) refs repositories;
+  inherit (import ../../hosts/erebonia/artifacts {inherit pkgs images;}) refs repositories;
   inherit (import ../../hosts/erebonia/k3s/flux-bootstrap.nix {inherit pkgs;}) bootstrapModule archives;
   kyvernoImage = name: imageDigest: hash:
     pkgs.dockerTools.pullImage {

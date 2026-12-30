@@ -39,7 +39,17 @@ assert source["spec"] == {
 layer, = manifest["layers"]
 assert layer["mediaType"] == "application/vnd.cncf.flux.content.v1.tar+gzip"
 refs = {key: pathlib.Path(file).read_bytes().strip() for key, file in json.loads(sys.argv[6]).items()}
-assert len(refs) == 6
+repositories = {
+    "agent": "woodpeckerci/woodpecker-agent",
+    "pluginGit": "woodpeckerci/plugin-git",
+    "workspaceInit": "woodpecker-workspace-init",
+    "pluginGitInternalCa": "woodpecker-plugin-git",
+    "dotfilesCiNix": "dotfiles-ci-nix",
+    "ciWorker": "ci-worker-base",
+}
+assert {key: ref.split(b"@")[0].decode() for key, ref in refs.items()} == {
+    key: "localhost:5000/" + repo for key, repo in repositories.items()
+}
 assert all(re.fullmatch(rb"localhost:5000/[a-z0-9./-]+@sha256:[0-9a-f]{64}", ref) for ref in refs.values())
 with tarfile.open(layout / "blobs/sha256" / layer["digest"][7:], "r:gz") as archive:
     members = [member for member in archive if not member.isdir()]

@@ -9,7 +9,7 @@
   internalCaBundle = pkgs.runCommand "internal-ca-bundle.crt" {} ''
     cat ${pki.root} ${pki.intermediate} > "$out"
   '';
-  ciWorkerImage = import ../../../packages/ci-worker-image {
+  ciWorkerImage = import ../../../../packages/ci-worker-image {
     inherit nixpkgs;
     system = pkgs.stdenv.hostPlatform.system;
     caCerts = with pki; [root intermediate];

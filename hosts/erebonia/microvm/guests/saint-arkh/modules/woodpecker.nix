@@ -4,11 +4,10 @@
   inputs,
   ...
 }: let
-  images = import ../../../../k3s/woodpecker-images.nix {
+  local = import ../../../../artifacts {
     inherit pkgs;
     inherit (inputs) nixpkgs;
   };
-  local = import ../../../../k3s/woodpecker-oci.nix {inherit pkgs images;};
   cloneEnv = pkgs.runCommand "woodpecker-clone.env" {} ''
     ref=$(cat ${local.refs.pluginGitInternalCa})
     echo "WOODPECKER_DEFAULT_CLONE_PLUGIN=$ref" > "$out"

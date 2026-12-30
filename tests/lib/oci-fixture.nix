@@ -18,7 +18,15 @@
         contents = [pkgs.hello];
       };
     };
-in {
-  module = import ../../hosts/erebonia/k3s/delivery.nix {inherit pkgs images;};
-  inherit (import ../../hosts/erebonia/k3s/woodpecker-oci.nix {inherit pkgs images;}) refs;
-}
+  catalog = import ../../hosts/erebonia/artifacts {inherit pkgs images;};
+  # Saint-Arkh must be able to select the same clone reference without
+  # evaluating any other image, in particular the worker disk.
+  cloneOnly = import ../../hosts/erebonia/artifacts {
+    inherit pkgs;
+    images = {inherit (images) pluginGitInternalCa;};
+  };
+in
+  assert cloneOnly.refs.pluginGitInternalCa.drvPath == catalog.refs.pluginGitInternalCa.drvPath; {
+    module = import ../../hosts/erebonia/k3s/delivery.nix {inherit pkgs catalog;};
+    inherit (catalog) refs;
+  }
