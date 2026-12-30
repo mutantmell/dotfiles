@@ -24,7 +24,7 @@ shared module can still affect an enrolled guest at its next poll.
 
 ## Selecting a commit
 
-The [Erebonia workload build](../../hosts/erebonia/workloads/default.nix)
+The [Erebonia Kubernetes build](../../hosts/erebonia/kubernetes/default.nix)
 packages the host and shared Kubernetes trees as a Flux OCI artifact.
 It applies the [Woodpecker package’s image bindings](cluster-ownership.md#woodpecker-images)
 before handing the finished artifact to [k3s bootstrap](../../hosts/erebonia/k3s/flux.nix). The [OCI module](../../modules/flux/oci.nix)

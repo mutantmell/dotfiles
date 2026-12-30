@@ -7,11 +7,21 @@ Keep the separately gated [CI parent](infrastructure/ci-workloads.yaml) under
 the same review. Record intentional changes to administrative inputs in the
 [independent inventory](../tests/flux-inventory.yaml).
 
-Flux reads the generation's `OCIRepository/nixos` for both parents and all
-children. Keep the six image placeholders in quoted YAML string values.
-[The workload build](../workloads/default.nix) replaces only declared slots with
-digest references before packaging. The encrypted workload Secrets remain
-unchanged. See the [cutover runbook](../../../docs/operations/erebonia-oci.md).
+## Woodpecker ownership
+
+Flux reconciles the [Kubernetes agent](workloads/woodpecker-agent/),
+[KubeVirt worker](workloads/woodpecker-worker/) and
+[build policies](workloads/build-policies/) through separate roots.
+[Saint-Arkh](../microvm/guests/saint-arkh/modules/woodpecker.nix) queues jobs
+for these agents and imports the default clone plugin directly from
+[Woodpecker’s image definitions](workloads/woodpecker/images.nix).
+
+The [build](default.nix) fills only declared, quoted image slots with OCI
+digests. It excludes the Nix files from the published tree and preserves
+the encrypted Secrets. Flux reads the result through `OCIRepository/nixos`.
+See the [cutover runbook](../../../docs/operations/erebonia-oci.md).
+
+## Adding a workload
 
 Give each ordinary child its own `workloads/<child-name>/kustomization.yaml`.
 Use local files and [shared bases](../../../kubernetes/) only. Select the

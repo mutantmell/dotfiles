@@ -72,11 +72,10 @@ live. The [ownership tiers](#three-tiers-of-ownership) describe who reconciles t
    consuming hosts when changing a shared base. Render both native trees with
    Kustomize alone, from a checkout that preserves their relative positions.
 
-When a workload supplies artifacts to multiple consumers, declare their roles
-once in the workload package and export only what each consumer needs.
-Keep authorization decisions with the consumer. On Erebonia,
-[workloads/](../../hosts/erebonia/workloads/) holds these build definitions
-outside the native Kubernetes trees. See [Woodpecker images](#woodpecker-images).
+Keep image definitions with the workload that selects them. External
+consumers import the workload's named outputs directly and decide which
+ones to trust. Keep build files out of Kustomize resources and the published
+OCI tree. See [Woodpecker images](#woodpecker-images).
 
 Project Nix policy and tools stay in [lib/common/cluster](../../lib/common/cluster)
 and the [dependency registry](../../lib/common/data/cluster.nix). They connect
@@ -154,7 +153,17 @@ For a persistent workstation such as [Edith](workstation-lifecycle.md#ownership)
 
 ### Woodpecker on Erebonia
 
-The [server on Saint-Arkh](../../hosts/erebonia/microvm/guests/saint-arkh/modules/woodpecker.nix) coordinates both backends. Keeping its state and credentials under NixOS lets the service start independently of cluster reconciliation. Flux owns the controller, build policies and both worker definitions after the [CI handoff](../ci-handoff.md). Flux decrypts the [agent and worker Secrets](../secrets.md#transfer-woodpecker-credentials-to-flux) in their respective workloads. The host serves verified local images through Nginx. Rotate both agents explicitly during a drain. KubeVirt presents the worker credential as a read-only ISO disk. The guest pins the disk by virtio serial and systemd reads its root-only environment file. Replace the VMI to pick up changes.
+Flux reconciles the agent Deployment, KubeVirt worker VM and
+[build policies](../../hosts/erebonia/kubernetes/workloads/build-policies/).
+The [Woodpecker server on Saint-Arkh](../../hosts/erebonia/microvm/guests/saint-arkh/modules/woodpecker.nix)
+queues work for registered agents. It takes its default clone plugin directly
+from the [workload’s image definitions](../../hosts/erebonia/kubernetes/workloads/woodpecker/images.nix).
+NixOS manages the server state and credentials independently of Flux.
+
+Flux decrypts the [agent and worker Secrets](../secrets.md#transfer-woodpecker-credentials-to-flux).
+Rotate both agents during a drain. KubeVirt presents the worker credential
+as a read-only ISO disk. The guest pins the disk by virtio serial and systemd
+reads its root-only environment file. Replace the VMI to pick up changes.
 
 - **Kubernetes builds.** Flux declares the [agent Deployment, service accounts, RBAC and network policies](../../hosts/erebonia/kubernetes/workloads/woodpecker-agent/). The agent creates temporary build pods and manages their cleanup. Admission policies constrain the pods even though they never appear in Git.
 - **Nested virtualization.** The [full checks](../../.woodpecker/full-checks.yml) need KVM inside the worker for NixOS VM tests. Today KubeVirt keeps a [worker VM](../../hosts/erebonia/kubernetes/workloads/woodpecker-worker/worker.yaml) running with `runStrategy: Always`. Its local agent starts job processes inside the guest. Those processes end, but worker state can cross job boundaries. Moving the VM definition to Flux leaves that risk unchanged. Test both backends separately.
@@ -343,24 +352,18 @@ Before switching distributions, compare each installed CRD's `status.storedVersi
 
 ### Woodpecker images
 
-The [Woodpecker workload package](../../hosts/erebonia/workloads/woodpecker/)
-selects the runner images and clone plugin. It converts five archives and
-a streamed worker disk with Skopeo and derives immutable references from
-the final OCI manifests. Both consumers use the same declaration at build
-time. Neither needs a running cluster.
+[Woodpecker’s images.nix](../../hosts/erebonia/kubernetes/workloads/woodpecker/images.nix)
+selects the images and derives references from the final OCI manifests.
+Two consumers use those references at build time.
 
-- [Erebonia’s workload build](../../hosts/erebonia/workloads/default.nix)
-  uses the package’s [bindings](../../hosts/erebonia/workloads/woodpecker/bindings.json)
-  to insert the selected references into the Kyverno policies, agent and
-  KubeVirt worker. It passes the finished Flux bundle and image layouts to
-  [the host](../../hosts/erebonia/k3s/flux.nix) for delivery. Flux reconciles
-  the native manifests and decrypts the workload Secrets.
+- [Erebonia’s Kubernetes build](../../hosts/erebonia/kubernetes/default.nix)
+  inserts the digests into the reviewed slots in the Kyverno policies, agent
+  and worker. It hands the finished Flux bundle and image layouts to
+  [the host](../../hosts/erebonia/k3s/flux.nix) for delivery.
 - [Saint-Arkh](../../hosts/erebonia/microvm/guests/saint-arkh/modules/woodpecker.nix)
-  consumes only `coordinator.clonePlugin` without building the worker disk.
-  The coordinator checks the repository and digest format before using
-  this reference as the default and trusted clone plugin. Review changes
-  to the plugin build as changes to trusted code. Agents register with
-  the server at runtime.
+  imports only `clonePlugin` without building the worker disk. It checks the
+  repository and digest format before configuring the default and trusted
+  clone plugin. Review changes to the plugin build as changes to trusted code.
 
 The registry exposes only the active generation. Preserve the matching
 closure, including the original QCOW2, and follow the
