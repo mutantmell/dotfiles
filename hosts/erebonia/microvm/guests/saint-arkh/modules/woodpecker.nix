@@ -3,9 +3,13 @@
   pkgs,
   ...
 }: let
-  inherit (import ../../../../workloads/woodpecker {inherit pkgs;}) coordinator;
+  inherit (import ../../../../kubernetes/workloads/woodpecker/images.nix {inherit pkgs;}) clonePlugin;
   cloneEnv = pkgs.runCommand "woodpecker-clone.env" {} ''
-    bash ${./woodpecker-clone.sh} ${coordinator.clonePlugin} > "$out"
+    ref=$(cat ${clonePlugin})
+    # Saint-Arkh trusts only this local repository for digest-pinned clones.
+    [[ $ref =~ ^localhost:5000/woodpecker-plugin-git@sha256:[0-9a-f]{64}$ ]] || exit 1
+    echo "WOODPECKER_DEFAULT_CLONE_PLUGIN=$ref" > "$out"
+    echo "WOODPECKER_PLUGINS_TRUSTED_CLONE=$ref,plugin-git" >> "$out"
   '';
 in {
   services.woodpecker-server = {

@@ -5,7 +5,7 @@
 }:
 import ./delivery.nix {
   inherit pkgs;
-  inherit (import ../workloads {
+  inherit (import ../kubernetes {
     inherit pkgs;
     inherit (inputs) nixpkgs;
   }) bundle repositories;

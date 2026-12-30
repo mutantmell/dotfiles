@@ -4,6 +4,14 @@
     lib.filter (name: builtins.pathExists (../../hosts + "/${name}/kubernetes"))
     (builtins.attrNames (builtins.readDir ../../hosts));
   checkHost = host: let
+    # Audit the checkout before flux-tree removes build-only Nix files.
+    root = ../../hosts + "/${host}/kubernetes";
+    nixFiles = lib.filter (path: lib.hasSuffix ".nix" (toString path)) (lib.filesystem.listFilesRecursive root);
+    approved = lib.optionals (host == "erebonia") [
+      (root + "/default.nix")
+      (root + "/workloads/woodpecker/archives.nix")
+      (root + "/workloads/woodpecker/images.nix")
+    ];
     tree = import ../../lib/common/cluster/flux-tree.nix {inherit lib host;};
     fixture = import ./oci-fixture.nix {inherit pkgs;};
     k3s =
@@ -22,11 +30,13 @@
           services.k3s.package = pkgs.mmell.k3s;
         };
       }).config.services.k3s;
-  in ''
-    python ${./kubernetes_ownership.py} ${tree} ${lib.escapeShellArg host} \
-      ${k3s.manifests.flux-infrastructure.source} ${k3s.manifests.flux-root.source} \
-      ${k3s.autoDeployCharts.flux-operator.source}
-  '';
+  in
+    assert lib.assertMsg (lib.subtractLists approved nixFiles == [] && lib.all (path: builtins.readFileType path == "regular") approved)
+    "Unexpected or missing build files under hosts/${host}/kubernetes"; ''
+      python ${./kubernetes_ownership.py} ${tree} ${lib.escapeShellArg host} \
+        ${k3s.manifests.flux-infrastructure.source} ${k3s.manifests.flux-root.source} \
+        ${k3s.autoDeployCharts.flux-operator.source}
+    '';
 in
   pkgs.runCommand "kubernetes-ownership" {
     nativeBuildInputs = [pkgs.kustomize pkgs.age pkgs.sops (pkgs.python3.withPackages (p: [p.pyyaml]))];

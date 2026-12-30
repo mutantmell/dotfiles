@@ -3,10 +3,10 @@
 {
   pkgs,
   nixpkgs ? null,
-  images ? import ./images.nix {inherit pkgs nixpkgs;},
+  images ? import ./archives.nix {inherit pkgs nixpkgs;},
 }: let
   inherit (pkgs) lib;
-  registry = (import ../../k3s/registry-endpoints.nix).images;
+  registry = (import ../../../k3s/registry-endpoints.nix).images;
   inherit (pkgs.mmell.lib.data.cluster) woodpecker localTags;
   local = repository: tag: archive: {
     inherit repository archive;
@@ -33,7 +33,7 @@
   };
   layouts =
     lib.mapAttrs (_: entry:
-      import ../../../../lib/common/cluster/static-oci/image.nix (removeAttrs entry ["repository"] // {inherit pkgs;}))
+      import ../../../../../lib/common/cluster/static-oci/image.nix (removeAttrs entry ["repository"] // {inherit pkgs;}))
     entries;
   refs =
     lib.mapAttrs (name: layout:
@@ -49,10 +49,20 @@
 in
   assert lib.assertMsg (lib.allUnique (map (entry: entry.repository) (builtins.attrValues entries)))
   "Every Woodpecker image must have a unique OCI repository"; {
-    artifacts.repositories = lib.mapAttrs' (name: lib.nameValuePair entries.${name}.repository) layouts;
-    kubernetes = {
-      inherit refs;
-      bindings = lib.importJSON ./bindings.json;
+    repositories = lib.mapAttrs' (name: lib.nameValuePair entries.${name}.repository) layouts;
+    inherit refs;
+    # Saint-Arkh queues the same clone image the build policies admit.
+    clonePlugin = refs.pluginGitInternalCa;
+    # Approved quoted occurrences in Flux-managed manifests.
+    bindings = {
+      "build-policies/policies.yaml" = {
+        workspaceInit = 2;
+        agent = 1;
+        pluginGit = 1;
+        pluginGitInternalCa = 1;
+        dotfilesCiNix = 1;
+      };
+      "woodpecker-agent/agent.yaml".agent = 1;
+      "woodpecker-worker/worker.yaml".ciWorker = 1;
     };
-    coordinator.clonePlugin = refs.pluginGitInternalCa;
   }

@@ -6,7 +6,9 @@
 lib.fileset.toSource {
   root = ../../..;
   fileset = lib.fileset.unions [
-    (../../../hosts + "/${host}/kubernetes")
+    # Colocated Nix builds the release but is never published to Flux.
+    # kubernetes-ownership checks the unfiltered build files separately.
+    (lib.fileset.fileFilter (file: !(file.hasExt "nix")) (../../../hosts + "/${host}/kubernetes"))
     ../../../kubernetes
   ];
 }

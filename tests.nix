@@ -60,7 +60,7 @@ in {
         inherit pkgs;
         inherit (import ./tests/lib/woodpecker-fixture.nix {
           inherit pkgs;
-          images = import ./hosts/erebonia/workloads/woodpecker/images.nix {
+          images = import ./hosts/erebonia/kubernetes/workloads/woodpecker/archives.nix {
             inherit pkgs;
             nixpkgs = null;
           };

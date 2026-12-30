@@ -1,7 +1,7 @@
 {pkgs}: let
   inherit (pkgs) lib;
   images =
-    (import ../../hosts/erebonia/workloads/woodpecker/images.nix {
+    (import ../../hosts/erebonia/kubernetes/workloads/woodpecker/archives.nix {
       inherit pkgs;
       nixpkgs = null;
     })
@@ -13,10 +13,10 @@
         contents = [pkgs.hello];
       };
     };
-  woodpecker = import ../../hosts/erebonia/workloads/woodpecker {inherit pkgs images;};
-  inherit (woodpecker.kubernetes) refs;
-  workloads = import ../../hosts/erebonia/workloads {inherit pkgs woodpecker;};
-  inherit (workloads) repositories;
+  woodpecker = import ../../hosts/erebonia/kubernetes/workloads/woodpecker/images.nix {inherit pkgs images;};
+  inherit (woodpecker) refs;
+  cluster = import ../../hosts/erebonia/kubernetes {inherit pkgs woodpecker;};
+  inherit (cluster) repositories;
   inherit (import ../../hosts/erebonia/k3s/flux-bootstrap.nix {inherit pkgs;}) bootstrapModule archives;
   kyvernoImage = name: imageDigest: hash:
     pkgs.dockerTools.pullImage {
@@ -53,7 +53,7 @@
     inherit (chart) hash;
   };
   tree = pkgs.runCommand "ci-fixture" {nativeBuildInputs = [pkgs.yq-go];} ''
-    cp -r ${workloads.tree} "$out"
+    cp -r ${cluster.tree} "$out"
     cd "$out"
     chmod -R u+w hosts
     # Exercise the Kubernetes backend without the separate KubeVirt worker.
@@ -159,7 +159,7 @@ in
               machine.fail("k3s crictl inspecti " + ref)
               machine.succeed("k3s crictl pull " + ref, "k3s crictl inspecti " + ref)
           machine.succeed("ip addr add 192.0.2.1/32 dev lo")
-          machine.succeed("${python}/bin/python -u ${coordinator}/server.py ${refs.dotfilesCiNix} ${woodpecker.coordinator.clonePlugin} >/tmp/rpc.log 2>&1 &")
+          machine.succeed("${python}/bin/python -u ${coordinator}/server.py ${refs.dotfilesCiNix} ${woodpecker.clonePlugin} >/tmp/rpc.log 2>&1 &")
           flux = k + "-n flux-system "
           check = "PATH=${pkgs.jq}/bin:$PATH bash ${../../scripts/check-woodpecker-admission.sh}"
           with subtest("Bootstrap the agent and policies through Flux"):

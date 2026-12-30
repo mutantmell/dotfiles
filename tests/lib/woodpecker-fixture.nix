@@ -4,8 +4,8 @@
   images,
 }: let
   inherit (pkgs) lib;
-  woodpecker = import ../../hosts/erebonia/workloads/woodpecker {inherit pkgs images;};
-  inherit (woodpecker.kubernetes) bindings refs;
+  woodpecker = import ../../hosts/erebonia/kubernetes/workloads/woodpecker/images.nix {inherit pkgs images;};
+  inherit (woodpecker) bindings refs;
   tree = import ../../lib/common/cluster/flux-tree.nix {
     inherit (pkgs) lib;
     host = "erebonia";

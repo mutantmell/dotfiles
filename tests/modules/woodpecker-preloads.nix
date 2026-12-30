@@ -2,7 +2,7 @@
   # Exercise the real CA plugin and both dockerTools output formats without
   # building an entire KubeVirt disk or the CI toolchain for every VM test.
   images =
-    (import ../../hosts/erebonia/workloads/woodpecker/images.nix {
+    (import ../../hosts/erebonia/kubernetes/workloads/woodpecker/archives.nix {
       inherit pkgs;
       nixpkgs = null;
     })

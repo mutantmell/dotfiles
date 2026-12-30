@@ -18,20 +18,19 @@
         contents = [pkgs.hello];
       };
     };
-  woodpecker = import ../../hosts/erebonia/workloads/woodpecker {inherit pkgs images;};
-  workloads = import ../../hosts/erebonia/workloads {inherit pkgs woodpecker;};
+  woodpecker = import ../../hosts/erebonia/kubernetes/workloads/woodpecker/images.nix {inherit pkgs images;};
+  cluster = import ../../hosts/erebonia/kubernetes {inherit pkgs woodpecker;};
   # Saint-Arkh must be able to select the same clone reference without
   # evaluating any other image, in particular the worker disk.
-  cloneOnly = import ../../hosts/erebonia/workloads/woodpecker {
+  cloneOnly = import ../../hosts/erebonia/kubernetes/workloads/woodpecker/images.nix {
     inherit pkgs;
     images = {inherit (images) pluginGitInternalCa;};
   };
 in
-  assert cloneOnly.coordinator.clonePlugin.drvPath == woodpecker.kubernetes.refs.pluginGitInternalCa.drvPath; {
+  assert cloneOnly.clonePlugin.drvPath == woodpecker.refs.pluginGitInternalCa.drvPath; {
     module = import ../../hosts/erebonia/k3s/delivery.nix {
       inherit pkgs;
-      inherit (workloads) bundle repositories;
+      inherit (cluster) bundle repositories;
     };
-    inherit (woodpecker.kubernetes) refs;
-    inherit (woodpecker.coordinator) clonePlugin;
+    inherit (woodpecker) refs;
   }

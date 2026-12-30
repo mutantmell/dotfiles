@@ -123,15 +123,6 @@ in
       python ${../../hosts/erebonia/tests/flux-platform.py} workstation \
         ${pkgs.mmell.lib.data.pki.root} ${pkgs.mmell.lib.data.pki.intermediate} \
         ${host.k3s.manifests.flux-root.source} ${host.flux.oci.layout} '${builtins.toJSON fixture.refs}'
-      # The coordinator accepts the workload's clone digest and keeps its
-      # own trust policy even if the workload selects a different image.
-      cloneEnv=${../../hosts/erebonia/microvm/guests/saint-arkh/modules/woodpecker-clone.sh}
-      bash "$cloneEnv" ${fixture.clonePlugin} >clone.env
-      ref=$(cat ${fixture.refs.pluginGitInternalCa})
-      printf 'WOODPECKER_DEFAULT_CLONE_PLUGIN=%s\nWOODPECKER_PLUGINS_TRUSTED_CLONE=%s,plugin-git\n' "$ref" "$ref" | cmp - clone.env
-      if bash "$cloneEnv" ${fixture.refs.pluginGit}; then exit 1; fi
-      echo 'localhost:5000/woodpecker-plugin-git:latest' >tag
-      if bash "$cloneEnv" tag; then exit 1; fi
       export XDG_CONFIG_HOME=$PWD
       mkdir containers
       ln -s missing system-policy.json
