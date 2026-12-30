@@ -12,5 +12,5 @@ spec:
   interval: 5m
   retryInterval: 30s
   wait: false
-  prune: false
+  prune: true
   deletionPolicy: Orphan

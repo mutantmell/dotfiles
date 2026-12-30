@@ -33,13 +33,16 @@ def verify(root, name, path, sources, gated):
         "serviceAccountName": "kustomize-controller",
         "interval": "5m",
         "retryInterval": "30s",
-        "prune": False,
+        "prune": True,
         "wait": False,
         "deletionPolicy": "Orphan",
     }
     assert root["spec"] == spec
     rendered = subprocess.check_output(["kustomize", "build", path], text=True, stderr=subprocess.PIPE)
     expected = inventory([item for file in sources for item in yaml.safe_load_all((path / file).read_text())])
+    for (kind, _, _), item in expected.items():
+        if kind == "Namespace":
+            item["metadata"].setdefault("annotations", {})["kustomize.toolkit.fluxcd.io/prune"] = "disabled"
     for child in gated:
         child_spec = expected[("Kustomization", "flux-system", child)]["spec"]
         child_spec.setdefault("dependsOn", []).append({"name": name})
@@ -175,6 +178,15 @@ assert not platform.keys() & workers.keys()
 objects = platform | workers
 ancestors = dependencies(objects)
 for (kind, namespace, name), obj in objects.items():
+    # Every new administrative kind needs an explicit retirement decision.
+    assert kind in {
+        "Namespace", "Kustomization", "ServiceAccount", "Role", "RoleBinding",
+        "ClusterRole", "ClusterRoleBinding", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding",
+    }, identity(obj)
+    for field in ("annotations", "labels"):
+        metadata = obj["metadata"].get(field, {})
+        expected = "disabled" if kind == "Namespace" and field == "annotations" else None
+        assert metadata.get("kustomize.toolkit.fluxcd.io/prune") == expected, identity(obj)
     if kind in ("ClusterRole", "Role"):
         for rule in obj["rules"]:
             if "delete" in rule["verbs"]:

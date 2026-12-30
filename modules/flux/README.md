@@ -17,8 +17,10 @@ from explicit inputs so they can render with the module alone.
   layout and provides TLS credentials in the named `flux-system` Secret.
   Resolve artifact references before packaging the tree.
 - [Infrastructure root](kubernetes/infrastructure.nix) delegates to one
-  repository path. The root does not wait for dependent children or prune
-  administrative resources.
+  repository path. The root never waits for dependent children. It orphans
+  its inventory on root deletion. Set `services.flux.oci.pruneInfrastructure`
+  only after protecting durable objects and planning staged grant removal.
+  This enables cleanup of entries omitted from subsequent revisions.
 
 Leave `services.flux.oci.enable` off to bootstrap the Operator alone.
 

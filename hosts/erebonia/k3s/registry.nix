@@ -42,6 +42,7 @@ in {
     inherit certSecretName;
     url = endpoints.source;
     layout = bundle;
+    pruneInfrastructure = true;
     infrastructurePath = "./hosts/erebonia/kubernetes/infrastructure";
   };
   services.nginx = {

@@ -14,6 +14,17 @@ resources:
 # Gate each dependency chain on completion of the grants and admission
 # policies in this inventory. The parent never waits on its children.
 patches:
+  # Namespace deletion would cascade through resources outside this inventory.
+  - target:
+      version: v1
+      kind: Namespace
+    patch: |-
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: ignored
+        annotations:
+          kustomize.toolkit.fluxcd.io/prune: disabled
   - target:
       group: kustomize.toolkit.fluxcd.io
       kind: Kustomization

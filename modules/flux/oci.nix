@@ -26,6 +26,7 @@ in {
       type = types.str;
       description = "TLS Secret provisioned in flux-system outside the store.";
     };
+    pruneInfrastructure = lib.mkEnableOption "pruning retired infrastructure entries after protecting durable resources";
     infrastructurePath = mkOption {
       type = types.strMatching "[.]/[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)*";
       description = "Trusted Kustomize entry point in the artifact.";
@@ -46,7 +47,7 @@ in {
         ' ${template} > "$out"
       '';
       flux-infrastructure.source = pkgs.writeText "flux-infrastructure.json" (builtins.toJSON (import ./kubernetes/infrastructure.nix {
-        inherit (cfg) infrastructurePath;
+        inherit (cfg) infrastructurePath pruneInfrastructure;
       }));
     };
   };

@@ -28,12 +28,14 @@ def check(version: str) -> tuple[str, str]:
     image = digest("index")
     bundle = digest("bundle")
     ref = registry + "/proof@" + image
-    for obj, field in [
-        ("ocirepository/nixos", "artifact.revision"),
-        ("kustomization.kustomize.toolkit.fluxcd.io/infrastructure", "lastAppliedRevision"),
-        ("kustomization.kustomize.toolkit.fluxcd.io/runtimeclasses", "lastAppliedRevision"),
-        (root, "lastAppliedRevision"),
-    ]:
+    children = ["infrastructure", "nixos"]
+    if version != "c":
+        children.append("runtimeclasses")
+    if version == "a":
+        children.append("retired")
+    revisions = [("ocirepository/nixos", "artifact.revision")]
+    revisions.extend((f"kustomization.kustomize.toolkit.fluxcd.io/{name}", "lastAppliedRevision") for name in children)
+    for obj, field in revisions:
         machine.wait_until_succeeds(
             flux + f"get {obj} -o json | jq -e '"
             f'(.status.{field} // "" | endswith("{bundle}")) and '
@@ -45,15 +47,33 @@ def check(version: str) -> tuple[str, str]:
         f'.items | length == 1 and (.[0].status.containerStatuses[0] | .ready and .imageID == "{ref}")\'',
         timeout=limit,
     )
-    machine.wait_until_succeeds(pilot + f"exec deploy/proof -- cat /version | grep -Fx {version}", timeout=90)
-    expected = ["runsc", "runc-kvm"] if version == "a" else ["runsc"]
+    image_version = "a" if version == "a" else "b"
+    machine.wait_until_succeeds(pilot + f"exec deploy/proof -- cat /version | grep -Fx {image_version}", timeout=90)
+    expected = {"a": ["runsc", "runc-kvm"], "b": ["runsc"], "c": []}[version]
     machine.wait_until_succeeds(
         k + "get runtimeclasses -l kustomize.toolkit.fluxcd.io/name=runtimeclasses -o json "
         + f"| jq -e '([.items[].handler] | sort) == {json.dumps(sorted(expected))}'",
         timeout=90,
     )
-    if version == "b":
-        machine.succeed(k + "wait --for=delete runtimeclass/runc-kvm --timeout=60s")
+    # A→B removes the entire retired package, its registration and the unused
+    # platform declarations. Only the protected namespace and retirement grants remain.
+    machine.succeed(k + "get namespace/flux-platform")
+    disposable = (
+        "kustomization/retired runtimeclass/retired clusterrolebinding/install-platform "
+        "validatingadmissionpolicy/isolate-platform validatingadmissionpolicybinding/isolate-platform"
+    )
+    grants = "sa/publish-retired clusterrole/publish-retired clusterrolebinding/publish-retired"
+    if version == "a":
+        machine.succeed(flux + "get " + disposable)
+    else:
+        machine.succeed(flux + "wait --for=delete --timeout=90s runtimeclass/runc-kvm " + disposable)
+    if version == "c":
+        machine.succeed(
+            flux + "wait --for=delete --timeout=90s kustomization/runtimeclasses runtimeclass/runsc " + grants,
+            flux + "get sa/publish-runtimeclasses clusterrolebinding/publish-runtimeclasses",
+        )
+    else:
+        machine.succeed(flux + "get " + grants)
     print("Verified", version, bundle, ref, "in", time.monotonic() - start)
     return image, bundle
 
@@ -125,6 +145,7 @@ spec:
   resources: {requests: {storage: 1Mi}}
 YAML""")
         a, ca = check("a")
+        generation_c = machine.succeed("readlink -f /run/current-system/specialisation/c").strip()
     with subtest("Digest-only routes, TLS, ranges and isolation"):
         status, output = machine.execute("curl -fsS " + url)
         assert status == 60, (status, output)  # CURLE_PEER_FAILED_VERIFICATION
@@ -286,17 +307,15 @@ YAML""")
         assert check("b") == (b, cb)
         for path in ("clusters/erebonia/manifests/" + cb, "clusters/erebonia/blobs/" + source_layer_b, "proof/blobs/" + layer_b):
             machine.succeed(f"grep -F 'GET /v2/{path} HTTP/' /var/log/nginx/registry.log | grep -F ' 200 '")
-    with subtest("Retire the active child and prune its final RuntimeClass"):
-        # Freeze parent publication in this two-generation fixture so the
-        # child cannot be recreated. Leave the source and grants in place.
+    with subtest("Switch to C to withdraw retired grants and prune the final RuntimeClass"):
         machine.succeed(
-            flux + """patch kustomization/infrastructure --type=merge -p '{"spec":{"suspend":true}}'""",
             flux + """get kustomization/runtimeclasses -o json | jq -e '
                 (.spec.suspend != true) and .spec.prune and
                 ((.spec.deletionPolicy // "MirrorPrune") == "MirrorPrune")'""",
-            k + "get runtimeclass/runsc",
-            flux + "delete kustomization/runtimeclasses --wait=true --timeout=90s",
-            k + "wait --for=delete runtimeclass/runsc --timeout=90s",
+            f"nix-env -p {profile} --set {generation_c}",
+            f"{profile}/bin/switch-to-configuration switch",
         )
+        image_c, cc = check("c")
+        assert image_c == b and cc != cb
 finally:
     print(machine.execute("tail -50 /var/log/nginx/registry.log; " + flux + "get ocirepository,kustomization -o yaml; " + pilot + "get events; journalctl -u nginx | tail"))

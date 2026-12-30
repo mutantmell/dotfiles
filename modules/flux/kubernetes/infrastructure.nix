@@ -1,4 +1,7 @@
-{infrastructurePath}: {
+{
+  infrastructurePath,
+  pruneInfrastructure ? false,
+}: {
   apiVersion = "kustomize.toolkit.fluxcd.io/v1";
   kind = "Kustomization";
   metadata = {
@@ -16,7 +19,8 @@
     retryInterval = "30s";
     # Children depend on this apply. Waiting for them here would deadlock.
     wait = false;
-    prune = false;
+    # Retire omitted entries independently of deleting the root itself.
+    prune = pruneInfrastructure;
     deletionPolicy = "Orphan";
   };
 }

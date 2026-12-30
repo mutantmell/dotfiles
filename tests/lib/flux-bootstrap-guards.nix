@@ -84,6 +84,7 @@ in
   assert builtins.attrNames erebonia.autoDeployCharts == ["flux-operator"];
   assert builtins.attrNames erebonia.manifests == ["flux-infrastructure" "flux-root" "oidc-admin-rbac"];
   assert standalone.failures == [];
+  assert !standalone.flux.oci.pruneInfrastructure;
   assert builtins.all (item: item.source.drvPath != "") [
     standalone.k3s.autoDeployCharts.flux-operator
     standalone.k3s.manifests.flux-root
@@ -117,6 +118,7 @@ in
       cp ${../../docs/operations/retire-cert-manager.yaml} workstation/docs/operations/retire-cert-manager.yaml
       cp ${../../docs/operations/retire-multus.yaml} workstation/docs/operations/retire-multus.yaml
       python ${../../hosts/erebonia/tests/flux-infrastructure.py} workstation ${host.k3s.manifests.flux-infrastructure.source} ${../../hosts/erebonia/tests/flux-inventory.yaml}
+      python ${./flux-retirement.py} workstation/scripts/check-flux-retirement.py
       python ${../../hosts/erebonia/tests/flux-ci.py} workstation '${builtins.toJSON ciHosts}'
       python ${../../hosts/erebonia/tests/flux-virtualization.py} workstation ${./virtualization} ${../../scripts/lib/kubevirt-current.jq} ${multusChart}
       bash ${./migrate-cert-manager.sh} "$PWD/workstation"

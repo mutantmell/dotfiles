@@ -43,13 +43,13 @@ write Kustomizations, impersonate installers or change their own permissions.
 
 The root applies namespaces, publisher accounts, admission controls and
 child Kustomizations. Each chain starts after its parent's apply succeeds.
-The two administrative parents (`infrastructure` and `ci-workloads`) disable
-pruning, orphan on deletion and do not wait on their children. Their
-inventories include the permissions needed to finish child removal.
-All scoped children enable pruning and use the default `MirrorPrune`
-deletion policy. Removing an item within a child triggers garbage collection.
-Removing the child's declaration from its parent alone leaves it running.
-Follow [the retirement procedure](#retiring-a-root) to finish removal.
+Both administrative parents (`infrastructure` and `ci-workloads`)
+prune omitted entries, including child registrations, RBAC and admission
+policies. Both protect namespaces with a Kustomize patch, orphan their
+inventories if the parent itself is deleted and never wait for children.
+Scoped children use pruning and the default `MirrorPrune` deletion policy.
+Removing a registration therefore starts cleanup of the child's inventory.
+[Retire the child before its grants](#retiring-a-root) across two activations.
 An invalid CI image blocks the generation build. After publication,
 unrelated chains can reconcile independently of a failed CI workload.
 Check the children individually. Root readiness only confirms publication.
@@ -217,7 +217,15 @@ converges.
 
 ## Enabling pruning on an existing cluster
 
-Review the live `status.inventory.entries` of each child against the new
+First deploy the pruning and namespace protections without dropping any
+objects. Review **both parents** and every child before activation. Verify
+all administrative namespaces carry `kustomize.toolkit.fluxcd.io/prune: disabled`
+on the live objects after convergence. An annotation in a new artifact cannot
+protect an object that is already missing from that artifact. Check for
+historical objects absent from the current inventory separately. Flux cannot
+garbage-collect an object it has already forgotten.
+
+Compare live `status.inventory.entries` against the new
 rendered tree, including objects left by earlier writers. Check `managedFields`
 and labels before adoption. An omitted object can disappear on the first
 successful reconciliation. Back up mutable data and retain both generations.
@@ -270,32 +278,53 @@ Treat disabling source delivery or returning to a generation that predates it
 as an ownership handoff. Removing the manifest does not remove the live
 resources. Deleting a pruning Kustomization can delete its workloads.
 
-Review the inventory, consumers, running identities and data before changing
-the parent. Keep sources, publishers, permissions and isolation in place
-until finalization and workload cleanup finish. The administrative parents
-leave a child running when its declaration disappears.
+Keep the two administrative parents registered. To retire the CI parent,
+first drain its inventory in place. Deleting it directly orphans its children.
 
-### Retain managed resources
+### Preview administrative removals
 
-1. Suspend the child and set `spec.deletionPolicy: Orphan`. Verify both fields.
-2. Remove the child's declaration from the parent. Wait for the parent to
-   apply that revision and verify the child is still suspended and orphaning.
-3. Delete the child explicitly. Confirm the retained objects and their new
-   owner before retiring unused permissions.
+On an operator workstation with Kustomize, Python and PyYAML, run this from
+the proposed checkout against the current Erebonia context before each stage.
+
+```bash
+kubectl -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io -o json |
+  python3 scripts/check-flux-retirement.py
+```
+
+The check lists dropped inventory IDs and refuses a child removal combined
+with other administrative removals, a terminating child, or a missing,
+suspended or non-pruning retirement target. It compares identities only.
+Review changes to rules, subjects, name restrictions and other fields
+separately. Rebuilds do not run this check or enforce the stage boundary.
+Confirm the parents are Ready at the expected revision before each preview.
 
 ### Prune managed resources
 
 1. Drain consumers and review the [deletion boundaries](#deletion-boundaries).
-   Keep the child's package in the artifact. Remove only the child declaration
-   from the parent and wait for the parent to apply that revision.
-2. Verify the child is Ready at the intended revision and review its final
-   inventory. Confirm `spec.prune: true`, the default `MirrorPrune` deletion
-   policy and an absent or false `spec.suspend`. A suspended child skips
-   cleanup on deletion. If suspended, review pending changes before resuming
-   and wait for reconciliation before proceeding.
-3. Delete the child explicitly. Verify deletion of the inventoried resources
-   intended for removal, including completion of Helm uninstalls. Confirm
-   protected objects survived before removing the package and unused grants.
+   Confirm the child is Ready, active, pruning and using `MirrorPrune`.
+   Record its inventory. Retire dependents before prerequisites.
+2. Remove the registration and any references to it. Keep its publisher,
+   grants, installer, isolation policies and required sources unchanged.
+   Where a file includes both RBAC and a child, remove only the Kustomization
+   document. Update the inventory checks alongside the manifests. Activate
+   this generation and wait for the parent to apply its digest.
+3. Confirm the child and disposable objects are gone, protected objects
+   survived and Helm uninstalls finished. Parent readiness alone cannot
+   establish this. If cleanup stalls, restore missing grants while keeping
+   the registration absent. Do not strip finalizers.
+4. In a later generation remove unused grants, policies and package files.
+   Keep shared permissions for remaining publishers. Activate and verify
+   revocation. Do not skip the intermediate generation, including on rollback.
+   Verify retained namespaces separately before any explicit decommission.
+
+### Retain managed resources
+
+For a deliberate handoff, suspend the child and set `spec.deletionPolicy`
+to `Orphan` before withdrawing its registration. Verify both fields live.
+The preview flags this exception for review. After the parent prunes the
+registration, verify the retained objects and replacement owner before
+withdrawing permissions. An earlier generation with parent pruning disabled
+can still require explicit deletion of the orphaning registration.
 
 ## Disposable local OCI proof
 
@@ -364,6 +393,10 @@ and layers, and expects the old digest to fail until the child reconciles.
 A retained closure supports rollback but does not keep old digests online.
 The driver checks the child revision and running image separately from
 source readiness, then tests rollback and reboot into the retained generation.
+The switch removes a complete child and selected RBAC and admission objects
+while retaining its publisher and a protected namespace. Rollback restores
+the declarations. Boot repeats cleanup and a third generation revokes
+the retired publisher's grants and removes the final RuntimeClass.
 This exercise does not qualify the Woodpecker or KubeVirt workloads for
 migration. See [#429](https://forgejo.internal/mutantmell-net/dotfiles/issues/429)
 for the remaining gates.
