@@ -1,6 +1,7 @@
 """Check the actual privileged inventories against the independently tested declarations."""
 import subprocess
 import sys
+from copy import deepcopy
 from graphlib import TopologicalSorter
 from pathlib import Path
 
@@ -89,6 +90,40 @@ def publisher_bindings(objects, account):
     return grants
 
 
+# Use the API resource spelling, including irregular CRD plurals. Require
+# every new rendered kind to declare its RBAC resource here.
+resources = {
+    "ClusterIssuer": "clusterissuers",
+    "ClusterPolicy": "clusterpolicies",
+    "ClusterRole": "clusterroles",
+    "ClusterRoleBinding": "clusterrolebindings",
+    "ConfigMap": "configmaps",
+    "CustomResourceDefinition": "customresourcedefinitions",
+    "DaemonSet": "daemonsets",
+    "Deployment": "deployments",
+    "HelmChart": "helmcharts",
+    "HelmRelease": "helmreleases",
+    "HelmRepository": "helmrepositories",
+    "KubeVirt": "kubevirts",
+    "LimitRange": "limitranges",
+    "Namespace": "namespaces",
+    "NetworkAttachmentDefinition": "network-attachment-definitions",
+    "NetworkPolicy": "networkpolicies",
+    "OCIRepository": "ocirepositories",
+    "PersistentVolume": "persistentvolumes",
+    "PersistentVolumeClaim": "persistentvolumeclaims",
+    "PriorityClass": "priorityclasses",
+    "ResourceQuota": "resourcequotas",
+    "Role": "roles",
+    "RoleBinding": "rolebindings",
+    "RuntimeClass": "runtimeclasses",
+    "Secret": "secrets",
+    "ServiceAccount": "serviceaccounts",
+    "VirtualMachine": "virtualmachines",
+}
+protected_resources = {"namespaces", "customresourcedefinitions", "persistentvolumes", "persistentvolumeclaims", "kubevirts"}
+
+
 def verify_package(name, spec, objects, staged):
     account = spec["serviceAccountName"]
     assert spec["prune"] is True and spec.get("deletionPolicy", "MirrorPrune") == "MirrorPrune", name
@@ -111,7 +146,8 @@ def verify_package(name, spec, objects, staged):
             ("RuntimeClass", handler, handler) for handler in ("runsc", "runc-kvm")
         }
     for item in package:
-        protected = item["kind"] in {"Namespace", "CustomResourceDefinition", "PersistentVolume", "PersistentVolumeClaim"}
+        resource = resources[item["kind"]]
+        protected = resource in protected_resources
         disabled = item["metadata"].get("annotations", {}).get("kustomize.toolkit.fluxcd.io/prune") == "disabled"
         assert disabled == protected, (name, identity(item))
         if item["kind"] == "HelmRelease":
@@ -123,7 +159,7 @@ def verify_package(name, spec, objects, staged):
             and {"create", "patch"} <= set(rule["verbs"])
             and ("delete" in rule["verbs"]) != protected
             and group in rule["apiGroups"]
-            and (item["kind"] == "Secret") == ("secrets" in rule["resources"])
+            and resource in rule["resources"]
             and (not rule.get("resourceNames") or item["metadata"]["name"] in rule["resourceNames"])
             for (scope, _), rules in grants.items()
             for rule in rules
@@ -143,7 +179,7 @@ for (kind, namespace, name), obj in objects.items():
         for rule in obj["rules"]:
             if "delete" in rule["verbs"]:
                 assert rule.get("resourceNames") or (kind, namespace, name) == ("Role", "flux-platform", "publish-platform")
-                assert not set(rule["resources"]) & {"namespaces", "customresourcedefinitions", "persistentvolumes", "persistentvolumeclaims"}
+                assert not set(rule["resources"]) & protected_resources
             assert "deletecollection" not in rule["verbs"]
             assert not set(rule["resources"]) & {"kustomizations", "gitrepositories", "*"}
             if namespace in (None, "flux-system"):
@@ -164,3 +200,14 @@ for (kind, namespace, name), obj in objects.items():
         assert gate in ancestors[name], (name, "missing dependency on", gate)
         if name != "ci-workloads":
             verify_package(name, obj["spec"], workers if staged else platform, staged)
+
+# An unrelated resource in the same API group must not satisfy a grant,
+# even with matching names and verbs.
+wrong_grant = deepcopy(platform)
+wrong_grant["ClusterRole", None, "publish-runtimeclasses"]["rules"][0]["resources"] = ["runtimeclasses/status"]
+try:
+    verify_package("runtimeclasses", platform["Kustomization", "flux-system", "runtimeclasses"]["spec"], wrong_grant, False)
+except AssertionError as error:
+    assert error.args[0][:3] == ("runtimeclasses", "publish-runtimeclasses", "missing publisher binding")
+else:
+    raise AssertionError("accepted a subresource grant for RuntimeClass management")

@@ -286,5 +286,17 @@ YAML""")
         assert check("b") == (b, cb)
         for path in ("clusters/erebonia/manifests/" + cb, "clusters/erebonia/blobs/" + source_layer_b, "proof/blobs/" + layer_b):
             machine.succeed(f"grep -F 'GET /v2/{path} HTTP/' /var/log/nginx/registry.log | grep -F ' 200 '")
+    with subtest("Retire the active child and prune its final RuntimeClass"):
+        # Freeze parent publication in this two-generation fixture so the
+        # child cannot be recreated. Leave the source and grants in place.
+        machine.succeed(
+            flux + """patch kustomization/infrastructure --type=merge -p '{"spec":{"suspend":true}}'""",
+            flux + """get kustomization/runtimeclasses -o json | jq -e '
+                (.spec.suspend != true) and .spec.prune and
+                ((.spec.deletionPolicy // "MirrorPrune") == "MirrorPrune")'""",
+            k + "get runtimeclass/runsc",
+            flux + "delete kustomization/runtimeclasses --wait=true --timeout=90s",
+            k + "wait --for=delete runtimeclass/runsc --timeout=90s",
+        )
 finally:
     print(machine.execute("tail -50 /var/log/nginx/registry.log; " + flux + "get ocirepository,kustomization -o yaml; " + pilot + "get events; journalctl -u nginx | tail"))

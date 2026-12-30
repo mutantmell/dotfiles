@@ -3,7 +3,10 @@ kind: KubeVirt
 metadata:
   name: kubevirt
   namespace: kubevirt
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
+  uninstallStrategy: BlockUninstallIfWorkloadsExist
   certificateRotateStrategy: {}
   configuration:
     developerConfiguration:

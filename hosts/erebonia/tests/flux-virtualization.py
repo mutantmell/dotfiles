@@ -86,7 +86,7 @@ for name, allowed in rights.items():
         assert "*" not in rule["apiGroups"]
         assert rule["resourceNames"] == allowed.pop(resource)
         verbs = ["get", "create", "patch"]
-        if resource not in ("customresourcedefinitions", "namespaces"):
+        if resource not in ("customresourcedefinitions", "namespaces", "kubevirts"):
             verbs.append("delete")
         if resource in ("roles", "clusterroles"):
             verbs.extend(["bind", "escalate"])
@@ -134,6 +134,9 @@ assert [cm, ds] == expected_inventory["macvtap-cni"]
 guest_ns, = [o for o in inventory["guest-network"] if o["kind"] == "Namespace"]
 assert guest_ns["metadata"].pop("annotations") == {"kustomize.toolkit.fluxcd.io/prune": "disabled"}
 assert inventory["guest-network"] == expected_inventory["guest-network"]
+installation, = inventory["kubevirt"]
+assert installation["metadata"].pop("annotations") == {"kustomize.toolkit.fluxcd.io/prune": "disabled"}
+assert installation["spec"].pop("uninstallStrategy") == "BlockUninstallIfWorkloadsExist"
 assert inventory["kubevirt"] == expected_inventory["kubevirt"]
 upstream = tree / "kubernetes/bases/kubevirt-operator/kubevirt-operator.yaml"
 assert hashlib.sha256(upstream.read_bytes()).hexdigest() == "1281a4c500db8818c92da6e917411816ea795833f28de618f481d3ce3bfef7a9"

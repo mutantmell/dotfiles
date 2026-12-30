@@ -111,7 +111,9 @@ both writers and [restore independently](operations/cert-manager-recovery.md#ind
   Deployment. Leave any matching manual grant in place for adoption.
 - The operator root applies the pinned upstream operator and its CRD,
   then the dependent root publishes only the singleton KubeVirt CR.
-  KubeVirt retains generated controllers and VM instances. Dev-machine
+  The publisher cannot delete the singleton and Flux skips it during pruning.
+  Keep `BlockUninstallIfWorkloadsExist` enabled to guard against an uninstall
+  while guests are running. KubeVirt retains generated controllers and VM instances. Dev-machine
   owns session resources and identity. The worker VM, its credentials
   and backing storage do not transfer here.
 - Treat edits to these protected roots as administrative. The publishers

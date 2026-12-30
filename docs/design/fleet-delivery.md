@@ -246,8 +246,11 @@ Drain CI and avoid combining this switch with removal of any platform service.
 ### Deletion boundaries
 
 Keep namespaces, CRDs, PVs and claims outside disposable inventories. For
-the guest namespace and KubeVirt CRD, `kustomize.toolkit.fluxcd.io/prune: disabled`
-and withheld delete grants protect the live objects. Keep chart CRDs via
+the guest namespace, KubeVirt CRD and KubeVirt installation, `kustomize.toolkit.fluxcd.io/prune: disabled`
+and withheld delete grants protect the live objects. Uninstalling the KubeVirt
+installation can remove VM APIs and guests outside Flux. Keep
+`BlockUninstallIfWorkloadsExist` enabled and decommission it separately
+with the operator and webhooks still running. Keep chart CRDs via
 Helm's `helm.sh/resource-policy: keep`. Verify retention in the installed
 release manifest before decommissioning. An annotation on an individual
 object cannot protect it from namespace deletion or operator cleanup.
@@ -267,15 +270,32 @@ Treat disabling source delivery or returning to a generation that predates it
 as an ownership handoff. Removing the manifest does not remove the live
 resources. Deleting a pruning Kustomization can delete its workloads.
 
-1. Review the inventory, consumers, running identities and data. Suspend
-   the specific child. Keep shared sources and parent roots available.
-2. For retained objects, set and verify `spec.deletionPolicy: Orphan` before
-   removing a root. For intentional pruning, confirm the exact inventory
-   and keep the delete grant until finalization completes.
-3. Remove the desired child from its Git parent. After observing the parent
-   at that revision, remove the surviving child explicitly when parent
-   pruning is disabled. Check workload disposition and clean up unused
-   permissions separately. Keep isolation until the last consumer is gone.
+Review the inventory, consumers, running identities and data before changing
+the parent. Keep sources, publishers, permissions and isolation in place
+until finalization and workload cleanup finish. The administrative parents
+leave a child running when its declaration disappears.
+
+### Retain managed resources
+
+1. Suspend the child and set `spec.deletionPolicy: Orphan`. Verify both fields.
+2. Remove the child's declaration from the parent. Wait for the parent to
+   apply that revision and verify the child is still suspended and orphaning.
+3. Delete the child explicitly. Confirm the retained objects and their new
+   owner before retiring unused permissions.
+
+### Prune managed resources
+
+1. Drain consumers and review the [deletion boundaries](#deletion-boundaries).
+   Keep the child's package in the artifact. Remove only the child declaration
+   from the parent and wait for the parent to apply that revision.
+2. Verify the child is Ready at the intended revision and review its final
+   inventory. Confirm `spec.prune: true`, the default `MirrorPrune` deletion
+   policy and an absent or false `spec.suspend`. A suspended child skips
+   cleanup on deletion. If suspended, review pending changes before resuming
+   and wait for reconciliation before proceeding.
+3. Delete the child explicitly. Verify deletion of the inventoried resources
+   intended for removal, including completion of Helm uninstalls. Confirm
+   protected objects survived before removing the package and unused grants.
 
 ## Disposable local OCI proof
 
