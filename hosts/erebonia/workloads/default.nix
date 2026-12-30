@@ -1,15 +1,15 @@
 {
   pkgs,
-  refs,
+  nixpkgs ? null,
+  woodpecker ? import ./woodpecker {inherit pkgs nixpkgs;},
 }: let
   inherit (pkgs) lib;
   source = import ../../../lib/common/cluster/flux-tree.nix {
     inherit lib;
     host = "erebonia";
   };
-  bindings = lib.importJSON ../artifacts/ci-bindings.json;
-in
-  pkgs.runCommand "erebonia-cluster" {} ''
+  inherit (woodpecker.kubernetes) bindings refs;
+  tree = pkgs.runCommand "erebonia-cluster" {} ''
     set -euo pipefail
     cp -r ${source} "$out"
     cd "$out/hosts/erebonia/kubernetes/workloads"
@@ -18,4 +18,9 @@ in
       echo "Unresolved Kubernetes artifact reference" >&2
       exit 1
     fi
-  ''
+  '';
+in {
+  inherit tree;
+  inherit (woodpecker.artifacts) repositories;
+  bundle = import ../../../lib/common/cluster/static-oci/bundle.nix {inherit pkgs tree;};
+}

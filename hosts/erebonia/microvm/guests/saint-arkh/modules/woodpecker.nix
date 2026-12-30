@@ -1,17 +1,11 @@
 {
   config,
   pkgs,
-  inputs,
   ...
 }: let
-  local = import ../../../../artifacts {
-    inherit pkgs;
-    inherit (inputs) nixpkgs;
-  };
+  inherit (import ../../../../workloads/woodpecker {inherit pkgs;}) coordinator;
   cloneEnv = pkgs.runCommand "woodpecker-clone.env" {} ''
-    ref=$(cat ${local.refs.pluginGitInternalCa})
-    echo "WOODPECKER_DEFAULT_CLONE_PLUGIN=$ref" > "$out"
-    echo "WOODPECKER_PLUGINS_TRUSTED_CLONE=$ref,plugin-git" >> "$out"
+    bash ${./woodpecker-clone.sh} ${coordinator.clonePlugin} > "$out"
   '';
 in {
   services.woodpecker-server = {

@@ -4,13 +4,13 @@
   images,
 }: let
   inherit (pkgs) lib;
-  inherit (import ../../hosts/erebonia/artifacts {inherit pkgs images;}) refs;
+  woodpecker = import ../../hosts/erebonia/workloads/woodpecker {inherit pkgs images;};
+  inherit (woodpecker.kubernetes) bindings refs;
   tree = import ../../lib/common/cluster/flux-tree.nix {
     inherit (pkgs) lib;
     host = "erebonia";
   };
   host = "${tree}/hosts/erebonia/kubernetes";
-  bindings = lib.importJSON ../../hosts/erebonia/artifacts/ci-bindings.json;
   # Reuse production substitutions without pulling in the worker disk.
   policies = pkgs.runCommand "woodpecker-policy-package" {} ''
     cp -r ${host}/workloads/build-policies build-policies

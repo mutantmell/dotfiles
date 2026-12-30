@@ -5,8 +5,8 @@
 }:
 import ./delivery.nix {
   inherit pkgs;
-  catalog = import ../artifacts {
+  inherit (import ../workloads {
     inherit pkgs;
     inherit (inputs) nixpkgs;
-  };
+  }) bundle repositories;
 }

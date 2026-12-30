@@ -1,7 +1,7 @@
 {pkgs}: let
   inherit (pkgs) lib;
   images =
-    (import ../../lib/common/artifacts/woodpecker/images.nix {
+    (import ../../hosts/erebonia/workloads/woodpecker/images.nix {
       inherit pkgs;
       nixpkgs = null;
     })
@@ -13,7 +13,10 @@
         contents = [pkgs.hello];
       };
     };
-  inherit (import ../../hosts/erebonia/artifacts {inherit pkgs images;}) refs repositories;
+  woodpecker = import ../../hosts/erebonia/workloads/woodpecker {inherit pkgs images;};
+  inherit (woodpecker.kubernetes) refs;
+  workloads = import ../../hosts/erebonia/workloads {inherit pkgs woodpecker;};
+  inherit (workloads) repositories;
   inherit (import ../../hosts/erebonia/k3s/flux-bootstrap.nix {inherit pkgs;}) bootstrapModule archives;
   kyvernoImage = name: imageDigest: hash:
     pkgs.dockerTools.pullImage {
@@ -33,7 +36,6 @@
     ${python}/bin/python -m grpc_tools.protoc -I. --python_out="$out" --grpc_python_out="$out" woodpecker.proto
     cp ${./woodpecker-coordinator.py} "$out/server.py"
   '';
-  resolved = import ../../hosts/erebonia/k3s/cluster-tree.nix {inherit pkgs refs;};
   # Independent registry outside the two configured listeners. No k3s
   # credentials, mirror or routing entry for this origin.
   outside = import ../../lib/common/cluster/static-oci/image.nix {
@@ -51,7 +53,7 @@
     inherit (chart) hash;
   };
   tree = pkgs.runCommand "ci-fixture" {nativeBuildInputs = [pkgs.yq-go];} ''
-    cp -r ${resolved} "$out"
+    cp -r ${workloads.tree} "$out"
     cd "$out"
     chmod -R u+w hosts
     # Exercise the Kubernetes backend without the separate KubeVirt worker.
@@ -157,7 +159,7 @@ in
               machine.fail("k3s crictl inspecti " + ref)
               machine.succeed("k3s crictl pull " + ref, "k3s crictl inspecti " + ref)
           machine.succeed("ip addr add 192.0.2.1/32 dev lo")
-          machine.succeed("${python}/bin/python -u ${coordinator}/server.py ${refs.dotfilesCiNix} ${refs.pluginGitInternalCa} >/tmp/rpc.log 2>&1 &")
+          machine.succeed("${python}/bin/python -u ${coordinator}/server.py ${refs.dotfilesCiNix} ${woodpecker.coordinator.clonePlugin} >/tmp/rpc.log 2>&1 &")
           flux = k + "-n flux-system "
           check = "PATH=${pkgs.jq}/bin:$PATH bash ${../../scripts/check-woodpecker-admission.sh}"
           with subtest("Bootstrap the agent and policies through Flux"):
