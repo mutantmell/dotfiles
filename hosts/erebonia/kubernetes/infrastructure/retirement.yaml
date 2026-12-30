@@ -1,0 +1,101 @@
+# The parent retries rejected deletes. Keep these guards independent of
+# disposable registrations, even when the last publisher is withdrawn.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-flux-publishers
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: kustomize.toolkit.fluxcd.io/v1
+    kind: Kustomization
+  matchConstraints:
+    objectSelector:
+      matchLabels:
+        kustomize.toolkit.fluxcd.io/namespace: flux-system
+      matchExpressions:
+        - key: kustomize.toolkit.fluxcd.io/name
+          operator: In
+          values: [infrastructure, ci-workloads]
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        resources: [serviceaccounts]
+        operations: [DELETE]
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: [v1]
+        resources: [roles, rolebindings, clusterroles, clusterrolebindings]
+        operations: [DELETE]
+  # Publisher grants use the account name except the KubeVirt health grant.
+  # Include terminating Kustomizations, which still need to impersonate it.
+  validations:
+    - expression: |
+        !has(params.spec.serviceAccountName) ||
+        params.spec.serviceAccountName != (oldObject.metadata.name == 'flux-kubevirt-health'
+          ? 'publish-kubevirt' : oldObject.metadata.name)
+      message: Wait for all Flux Kustomizations using this publisher to finish termination.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-flux-publishers
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  policyName: protect-flux-publishers
+  validationActions: [Deny]
+  paramRef:
+    namespace: flux-system
+    # Every matching consumer must allow the request. The infrastructure
+    # root itself must exist for normal publisher retirement.
+    selector: {}
+    parameterNotFoundAction: Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-helm-installer
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: helm.toolkit.fluxcd.io/v2
+    kind: HelmRelease
+  matchConstraints:
+    objectSelector:
+      matchLabels:
+        kustomize.toolkit.fluxcd.io/namespace: flux-system
+        kustomize.toolkit.fluxcd.io/name: infrastructure
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        resources: [serviceaccounts]
+        resourceNames: [install-platform]
+        operations: [DELETE]
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: [v1]
+        resources: [clusterrolebindings]
+        resourceNames: [install-platform]
+        operations: [DELETE]
+  validations:
+    - expression: |
+        !has(params.spec.serviceAccountName) || params.spec.serviceAccountName != 'install-platform'
+      message: Wait for all Flux HelmReleases using install-platform to finish uninstalling.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-helm-installer
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  policyName: protect-helm-installer
+  validationActions: [Deny]
+  paramRef:
+    namespace: flux-platform
+    selector: {}
+    # An empty namespace is the expected result of the last uninstall.
+    parameterNotFoundAction: Allow

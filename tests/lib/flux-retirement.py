@@ -16,14 +16,22 @@ grant = "_publish-runtimeclasses_rbac.authorization.k8s.io_ClusterRoleBinding"
 assert {child, grant} <= proposed["infrastructure"]
 assert not check(live, proposed)
 assert check({}, proposed)
-live["runtimeclasses"] = {"metadata": {}, "spec": {"prune": True}}
+live["runtimeclasses"] = {"metadata": {}, "spec": {"prune": True, "serviceAccountName": "publish-runtimeclasses"}}
 proposed["infrastructure"].remove(child)
 assert not check(live, proposed)
 live["runtimeclasses"]["spec"]["suspend"] = True
 assert check(live, proposed)
 live["runtimeclasses"]["spec"]["suspend"] = False
 proposed["infrastructure"].remove(grant)
+assert not check(live, proposed)
+guard = "_protect-flux-publishers_admissionregistration.k8s.io_ValidatingAdmissionPolicyBinding"
+entries = live["infrastructure"]["status"]["inventory"]["entries"]
+entries.remove({"id": guard})
 assert check(live, proposed)
+entries.append({"id": guard})
+proposed["infrastructure"].remove(guard)
+assert check(live, proposed)
+proposed["infrastructure"].add(guard)
 live["infrastructure"]["status"]["inventory"]["entries"].remove({"id": child})
 live["runtimeclasses"]["metadata"]["deletionTimestamp"] = "pending"
 assert check(live, proposed)

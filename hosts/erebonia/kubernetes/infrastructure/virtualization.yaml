@@ -223,6 +223,8 @@ apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
   name: scope-virtualization
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   failurePolicy: Fail
   matchConstraints:
@@ -251,6 +253,8 @@ apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
 metadata:
   name: scope-virtualization
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   policyName: scope-virtualization
   validationActions: [Deny]

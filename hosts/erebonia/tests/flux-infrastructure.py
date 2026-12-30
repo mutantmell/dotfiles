@@ -82,7 +82,12 @@ def publisher_bindings(objects, account):
     for (kind, namespace, name), binding in objects.items():
         if kind not in ("RoleBinding", "ClusterRoleBinding") or subject not in binding.get("subjects", []):
             continue
+        # Every publisher access path must match the retirement policy's
+        # mapping from the grant name to the consuming ServiceAccount.
+        publisher_name = "publish-kubevirt" if name == "flux-kubevirt-health" else name
+        assert publisher_name == account and binding["subjects"] == [subject], (name, account)
         ref = binding["roleRef"]
+        assert ref["name"] == name, (name, ref)
         assert ref["apiGroup"] == "rbac.authorization.k8s.io", name
         assert ref["kind"] == "ClusterRole" or (kind == "RoleBinding" and ref["kind"] == "Role"), name
         assert (namespace is None) == (kind == "ClusterRoleBinding"), name
@@ -130,7 +135,7 @@ protected_resources = {"namespaces", "customresourcedefinitions", "persistentvol
 def verify_package(name, spec, objects, staged):
     account = spec["serviceAccountName"]
     assert spec["prune"] is True and spec.get("deletionPolicy", "MirrorPrune") == "MirrorPrune", name
-    assert account.startswith("publish-"), name
+    assert account.startswith("publish-") and not spec.get("suspend"), name
     assert spec["path"] == f"./hosts/erebonia/kubernetes/workloads/{name}"
     assert spec["sourceRef"] == {"kind": "OCIRepository", "name": "nixos"}
     grants = publisher_bindings(objects, account)
@@ -153,9 +158,11 @@ def verify_package(name, spec, objects, staged):
         protected = resource in protected_resources
         disabled = item["metadata"].get("annotations", {}).get("kustomize.toolkit.fluxcd.io/prune") == "disabled"
         assert disabled == protected, (name, identity(item))
-        if item["kind"] == "HelmRelease":
-            assert item["spec"].get("serviceAccountName") == "install-platform", name
         namespace = spec.get("targetNamespace", item["metadata"].get("namespace"))
+        if item["kind"] == "HelmRelease":
+            assert namespace == "flux-platform" and item["apiVersion"] == "helm.toolkit.fluxcd.io/v2", name
+            assert item["spec"].get("serviceAccountName") == "install-platform", name
+            assert not item["spec"].get("suspend"), name
         group = item["apiVersion"].rpartition("/")[0]
         assert any(
             scope in (None, namespace)
@@ -176,6 +183,24 @@ assert not platform.keys() & workers.keys()
 # The privileged parents own authorization and child roots exclusively.
 # No publisher can update the parent or its host-provided selection.
 objects = platform | workers
+# Retain the admission boundaries while a publisher is finalizing. Other
+# policies can still be pruned when removed from the administrative inventory.
+retained_policies = {
+    "isolate-platform", "publish-platform", "scope-publisher-bindings", "scope-virtualization",
+    "protect-flux-publishers", "protect-helm-installer",
+}
+for name in retained_policies:
+    policy = platform["ValidatingAdmissionPolicy", None, name]["spec"]
+    binding = platform["ValidatingAdmissionPolicyBinding", None, name]["spec"]
+    assert policy["failurePolicy"] == "Fail", name
+    assert binding["policyName"] == name and binding["validationActions"] == ["Deny"], name
+    if name == "protect-flux-publishers":
+        assert policy["paramKind"] == {"apiVersion": "kustomize.toolkit.fluxcd.io/v1", "kind": "Kustomization"}
+        assert binding["paramRef"] == {"namespace": "flux-system", "selector": {}, "parameterNotFoundAction": "Deny"}
+    elif name == "protect-helm-installer":
+        assert policy["paramKind"] == {"apiVersion": "helm.toolkit.fluxcd.io/v2", "kind": "HelmRelease"}
+        assert binding["paramRef"] == {"namespace": "flux-platform", "selector": {}, "parameterNotFoundAction": "Allow"}
+
 ancestors = dependencies(objects)
 for (kind, namespace, name), obj in objects.items():
     # Every new administrative kind needs an explicit retirement decision.
@@ -183,9 +208,12 @@ for (kind, namespace, name), obj in objects.items():
         "Namespace", "Kustomization", "ServiceAccount", "Role", "RoleBinding",
         "ClusterRole", "ClusterRoleBinding", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding",
     }, identity(obj)
+    retained = kind == "Namespace" or (
+        kind in ("ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding") and name in retained_policies
+    )
     for field in ("annotations", "labels"):
         metadata = obj["metadata"].get(field, {})
-        expected = "disabled" if kind == "Namespace" and field == "annotations" else None
+        expected = "disabled" if retained and field == "annotations" else None
         assert metadata.get("kustomize.toolkit.fluxcd.io/prune") == expected, identity(obj)
     if kind in ("ClusterRole", "Role"):
         for rule in obj["rules"]:

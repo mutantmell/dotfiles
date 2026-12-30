@@ -19,6 +19,41 @@ authenticated = trusted + "--cert /run/static-oci/client.crt --key /run/static-o
 limit = timedelta(minutes=6)
 
 
+platform = k + "-n flux-platform "
+grants = "sa/publish-retired clusterrole/publish-retired clusterrolebinding/publish-retired"
+hold = "test.example.org/hold"
+
+
+def set_hold(client: str, name: str, enabled: bool) -> None:
+    # Only touch the test finalizer. The controller must finish its own work.
+    command = client + "patch " + name + " --type=json -p "
+    if enabled:
+        ops = [{"op": "add", "path": "/metadata/finalizers/-", "value": hold}]
+    else:
+        obj = json.loads(machine.succeed(client + "get " + name + " -o json"))
+        path = "/metadata/finalizers/" + str(obj["metadata"]["finalizers"].index(hold))
+        ops = [{"op": "test", "path": path, "value": hold}, {"op": "remove", "path": path}]
+    machine.succeed(command + shlex.quote(json.dumps(ops)))
+
+
+def assert_blocked(client: str, name: str, permissions: str) -> None:
+    machine.wait_until_succeeds(
+        client + "get " + name + " -o json | jq -e '.metadata.deletionTimestamp != null'", timeout=limit,
+    )
+    machine.succeed(client + "get " + permissions)
+
+
+def guard_probes() -> None:
+    for client, resources, policy in (
+        (flux, grants, "protect-flux-publishers"),
+        (platform, "role/publish-platform rolebinding/publish-platform", "protect-flux-publishers"),
+        (platform, "sa/install-platform clusterrolebinding/install-platform", "protect-helm-installer"),
+    ):
+        for resource in resources.split():
+            denial = machine.fail(client + "delete --dry-run=server --wait=false " + resource + " 2>&1")
+            assert policy in denial, denial
+
+
 def digest(index: str) -> str:
     return machine.succeed("jq -r '.manifests[0].digest' /etc/proof/" + index + ".json").strip()
 
@@ -32,7 +67,7 @@ def check(version: str) -> tuple[str, str]:
     if version != "c":
         children.append("runtimeclasses")
     if version == "a":
-        children.append("retired")
+        children.extend(["retired", "kyverno"])
     revisions = [("ocirepository/nixos", "artifact.revision")]
     revisions.extend((f"kustomization.kustomize.toolkit.fluxcd.io/{name}", "lastAppliedRevision") for name in children)
     for obj, field in revisions:
@@ -55,25 +90,28 @@ def check(version: str) -> tuple[str, str]:
         + f"| jq -e '([.items[].handler] | sort) == {json.dumps(sorted(expected))}'",
         timeout=90,
     )
-    # A→B removes the entire retired package, its registration and the unused
-    # platform declarations. Only the protected namespace and retirement grants remain.
-    machine.succeed(k + "get namespace/flux-platform")
+    machine.succeed(k + "get namespace/flux-platform validatingadmissionpolicy/isolate-platform")
     disposable = (
-        "kustomization/retired runtimeclass/retired clusterrolebinding/install-platform "
-        "validatingadmissionpolicy/isolate-platform validatingadmissionpolicybinding/isolate-platform"
+        "kustomization/retired runtimeclass/retired kustomization/kyverno "
+        "validatingadmissionpolicy/temporary validatingadmissionpolicybinding/temporary "
+        "sa/publish-platform " + grants
     )
-    grants = "sa/publish-retired clusterrole/publish-retired clusterrolebinding/publish-retired"
-    if version == "a":
-        machine.succeed(flux + "get " + disposable)
-    else:
-        machine.succeed(flux + "wait --for=delete --timeout=90s runtimeclass/runc-kvm " + disposable)
+    # Verify actual uninstall including both chart payload and Helm storage.
+    for client, names in (
+        (flux, disposable),
+        (platform, ("helmrelease/kyverno sa/install-platform clusterrolebinding/install-platform "
+                   "role/publish-platform rolebinding/publish-platform")),
+        (k + "-n kyverno ", "configmap/uninstall-proof secret/sh.helm.release.v1.kyverno.v1"),
+    ):
+        if version == "a":
+            machine.succeed(client + "get " + names)
+        else:
+            machine.succeed(client + "wait --for=delete --timeout=90s " + names)
+    if version != "a":
+        machine.succeed(k + "wait --for=delete --timeout=90s runtimeclass/runc-kvm")
     if version == "c":
-        machine.succeed(
-            flux + "wait --for=delete --timeout=90s kustomization/runtimeclasses runtimeclass/runsc " + grants,
-            flux + "get sa/publish-runtimeclasses clusterrolebinding/publish-runtimeclasses",
-        )
-    else:
-        machine.succeed(flux + "get " + grants)
+        machine.succeed(flux + "wait --for=delete --timeout=90s kustomization/runtimeclasses runtimeclass/runsc "
+                        + grants.replace("publish-retired", "publish-runtimeclasses"))
     print("Verified", version, bundle, ref, "in", time.monotonic() - start)
     return image, bundle
 
@@ -145,6 +183,8 @@ spec:
   resources: {requests: {storage: 1Mi}}
 YAML""")
         a, ca = check("a")
+        guard_probes()
+        generation_a = machine.succeed("readlink -f /run/current-system").strip()
         generation_c = machine.succeed("readlink -f /run/current-system/specialisation/c").strip()
     with subtest("Digest-only routes, TLS, ranges and isolation"):
         status, output = machine.execute("curl -fsS " + url)
@@ -254,6 +294,8 @@ YAML""")
         assert "isolate-platform" in denial, denial
 
     with subtest("Hold the child on A while only B is served"):
+        set_hold(flux, "kustomization/retired", True)
+        set_hold(platform, "helmrelease/kyverno", True)
         # Preserve this field across the parent's SSA.
         patch = flux + f"patch {root} --field-manager=flux-client-side-apply --type=merge -p "
         machine.succeed(
@@ -263,6 +305,20 @@ YAML""")
         )
         cb = digest("bundle")
         assert ca != cb
+        with subtest("Hold both finalizers beyond one minute and interrupt the reconciler"):
+            assert_blocked(flux, "kustomization/retired", grants)
+            assert_blocked(platform, "helmrelease/kyverno", "sa/install-platform clusterrolebinding/install-platform")
+            machine.wait_until_succeeds(
+                flux + "get kustomization/infrastructure -o json | jq -e "
+                + """'any(.status.conditions[]; .reason == "PruneFailed")'""", timeout=limit,
+            )
+            machine.succeed(flux + "delete pod -l app=kustomize-controller --wait=false -o name | grep ^pod/")
+            time.sleep(65)
+            assert_blocked(flux, "kustomization/retired", grants)
+            assert_blocked(platform, "helmrelease/kyverno", "sa/install-platform clusterrolebinding/install-platform")
+            machine.succeed(k + "-n kyverno wait --for=delete --timeout=120s configmap/uninstall-proof")
+            set_hold(platform, "helmrelease/kyverno", False)
+            set_hold(flux, "kustomization/retired", False)
         machine.wait_until_succeeds(
             flux + "get kustomization.kustomize.toolkit.fluxcd.io/infrastructure -o json "
             + f"""| jq -e '.status.lastAppliedRevision | endswith("{cb}")'""", timeout=limit,
@@ -307,14 +363,25 @@ YAML""")
         assert check("b") == (b, cb)
         for path in ("clusters/erebonia/manifests/" + cb, "clusters/erebonia/blobs/" + source_layer_b, "proof/blobs/" + layer_b):
             machine.succeed(f"grep -F 'GET /v2/{path} HTTP/' /var/log/nginx/registry.log | grep -F ' 200 '")
-    with subtest("Switch to C to withdraw retired grants and prune the final RuntimeClass"):
-        machine.succeed(
-            flux + """get kustomization/runtimeclasses -o json | jq -e '
-                (.spec.suspend != true) and .spec.prune and
-                ((.spec.deletionPolicy // "MirrorPrune") == "MirrorPrune")'""",
-            f"nix-env -p {profile} --set {generation_c}",
-            f"{profile}/bin/switch-to-configuration switch",
-        )
+    with subtest("Skip B, reboot during blocked retirement and roll back before it completes"):
+        machine.succeed(f"nix-env -p {profile} --set {generation_a}", f"{profile}/bin/switch-to-configuration switch")
+        assert check("a") == (a, ca)
+        set_hold(flux, "kustomization/retired", True)
+        machine.succeed(f"nix-env -p {profile} --set {generation_c}", f"{profile}/bin/switch-to-configuration switch")
+        assert_blocked(flux, "kustomization/retired", grants)
+        machine.succeed("sync")
+        machine.crash()
+        machine.start()
+        machine.wait_for_unit("nginx.service")
+        machine.wait_until_succeeds(flux + "get sa/publish-retired", timeout=limit)
+        machine.wait_until_succeeds(flux + "rollout status deployment/kustomize-controller --timeout=30s", timeout=limit)
+        assert_blocked(flux, "kustomization/retired", grants)
+        machine.succeed(f"nix-env -p {profile} --rollback", f"{profile}/bin/switch-to-configuration switch")
+        assert digest("bundle") == ca
+        set_hold(flux, "kustomization/retired", False)
+        assert check("a") == (a, ca)
+    with subtest("Switch directly from A to C and remove both publishers"):
+        machine.succeed(f"nix-env -p {profile} --set {generation_c}", f"{profile}/bin/switch-to-configuration switch")
         image_c, cc = check("c")
         assert image_c == b and cc != cb
 finally:

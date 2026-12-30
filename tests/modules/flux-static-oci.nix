@@ -3,6 +3,16 @@
   infra = "./hosts/erebonia/kubernetes/infrastructure";
   inherit (import ../../hosts/erebonia/k3s/flux-bootstrap.nix {inherit pkgs;}) bootstrapModule archives;
   infrastructure = ../../hosts/erebonia/kubernetes/infrastructure;
+  workloads = ../../hosts/erebonia/kubernetes/workloads;
+  # Serve a tiny offline chart through the production Kyverno release contract.
+  # Its ConfigMap and Helm storage Secret prove that an uninstall actually ran.
+  chartRepo = pkgs.runCommand "retirement-chart" {nativeBuildInputs = [pkgs.kubernetes-helm];} ''
+    mkdir -p "$out" kyverno/templates
+    printf 'apiVersion: v2\nname: kyverno\nversion: 3.8.1\n' > kyverno/Chart.yaml
+    printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: uninstall-proof}\n' > kyverno/templates/proof.yaml
+    helm package kyverno -d "$out"
+    helm repo index "$out"
+  '';
   release = generation: let
     version =
       if generation == "a"
@@ -19,10 +29,16 @@
       mkdir -p "$out/${infra}" "$out/hosts/erebonia/kubernetes/workloads/pilot"
       cd "$out/${infra}"
       cp ${./flux-pilot}/{pilot,pilot-root}.yaml .
-      cp ${infrastructure}/publisher-bindings.yaml .
-      # Two independent retirement sequences use the real scoped publisher.
-      # A→B removes a whole child and an item from the surviving inventory.
-      # B→C withdraws the former child's grants and retires the second child.
+      cp ${infrastructure}/{publisher-bindings,retirement}.yaml .
+      # Keep sources and platform isolation independent of the release.
+      cp ${infrastructure}/ci.yaml .
+      mkdir -p ../workloads/kyverno-chart
+      cp ${workloads}/kyverno-chart/*.yaml ../workloads/kyverno-chart/
+      chmod u+w ../workloads/kyverno-chart/repository.yaml
+      yq -i '.spec.url = "http://10.42.0.1:8080/charts"' ../workloads/kyverno-chart/repository.yaml
+      yq 'select(.kind == "ValidatingAdmissionPolicy" or .kind == "ValidatingAdmissionPolicyBinding")' ${infrastructure}/platform.yaml > policies.yaml
+      # A→B retires one publisher and one release with all their grants.
+      # A→C skips B entirely and also retires the remaining RuntimeClasses.
       runtimeclasses() {
         local child=$1
         local manifest=${infrastructure}/runtimeclasses.yaml
@@ -33,10 +49,6 @@
               -e 's/runsc, runc-kvm/retired/' "$manifest" > retired.yaml
         else
           cat "$manifest" > runtimeclasses.yaml
-        fi
-        if [[ $2 == grants ]]; then
-          yq -i 'select(.kind != "Kustomization")' "$child.yaml"
-          return
         fi
         mkdir -p "../workloads/$child"
         cp ${../../hosts/erebonia/kubernetes/workloads/runtimeclasses}/kustomization.yaml "../workloads/$child/"
@@ -49,15 +61,21 @@
       }
       case ${generation} in
         a)
-          cp ${infrastructure}/platform.yaml .
+          yq 'select(.kind != "ValidatingAdmissionPolicy" and .kind != "ValidatingAdmissionPolicyBinding")' ${infrastructure}/platform.yaml > platform.yaml
+          # An unrelated disposable policy must still be garbage collected.
+          yq 'select(.metadata.name == "isolate-platform") | del(.metadata.annotations)' policies.yaml |
+            sed 's/isolate-platform/temporary/g; s/flux-platform/unused-proof/g' > temporary.yaml
+          cp ${infrastructure}/kyverno-root.yaml .
+          mkdir -p ../workloads/kyverno
+          cp ${workloads}/kyverno/kustomization.yaml ../workloads/kyverno/
+          yq 'del(.spec.values)' ${workloads}/kyverno/release.yaml > ../workloads/kyverno/release.yaml
           runtimeclasses runtimeclasses both
           runtimeclasses retired retired
           ;;
         b)
           runtimeclasses runtimeclasses runsc
-          runtimeclasses retired grants
           ;;
-        c) runtimeclasses runtimeclasses grants;;
+        c) :;;
       esac
       kustomize create --autodetect
       # Exercise production namespace retention even when platform.yaml goes away.
@@ -118,9 +136,21 @@ in
         "proof/index.json".source = "${image.layout}/index.json";
         "proof/bundle.json".source = "${bundle}/index.json";
       };
-      services.nginx.virtualHosts = pkgs.lib.genAttrs ["local-images" "flux-source"] (_: {
-        extraConfig = "access_log /var/log/nginx/registry.log;";
-      });
+      services.nginx.virtualHosts =
+        {
+          charts = {
+            listen = [
+              {
+                addr = "0.0.0.0";
+                port = 8080;
+              }
+            ];
+            locations."/charts/".alias = "${chartRepo}/";
+          };
+        }
+        // pkgs.lib.genAttrs ["local-images" "flux-source"] (_: {
+          extraConfig = "access_log /var/log/nginx/registry.log;";
+        });
     };
     testScript = builtins.readFile ./flux-static-oci.py;
   }

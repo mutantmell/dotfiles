@@ -49,7 +49,8 @@ policies. Both protect namespaces with a Kustomize patch, orphan their
 inventories if the parent itself is deleted and never wait for children.
 Scoped children use pruning and the default `MirrorPrune` deletion policy.
 Removing a registration therefore starts cleanup of the child's inventory.
-[Retire the child before its grants](#retiring-a-root) across two activations.
+After [onboarding the admission policies](#enabling-pruning-on-an-existing-cluster),
+[retire a child and its dedicated grants](#retiring-a-root) in one generation.
 An invalid CI image blocks the generation build. After publication,
 unrelated chains can reconcile independently of a failed CI workload.
 Check the children individually. Root readiness only confirms publication.
@@ -225,6 +226,23 @@ protect an object that is already missing from that artifact. Check for
 historical objects absent from the current inventory separately. Flux cannot
 garbage-collect an object it has already forgotten.
 
+Confirm both [retirement policies](../../hosts/erebonia/kubernetes/infrastructure/retirement.yaml)
+and bindings are in the infrastructure inventory. On the operator workstation,
+check that the API denies server-side dry runs with the named policy before
+combining any child and grant removal. Use live consumers for these probes.
+
+```bash
+# Expect protect-flux-publishers while runtimeclasses exists.
+kubectl -n flux-system delete sa/publish-runtimeclasses --dry-run=server --wait=false
+kubectl delete clusterrolebinding/publish-runtimeclasses --dry-run=server --wait=false
+# Expect protect-helm-installer while a platform release uses install-platform.
+kubectl -n flux-platform delete sa/install-platform --dry-run=server --wait=false
+```
+
+Stop on success or an unrelated denial. The first reconciliation that creates
+a policy cannot rely on it being active. Recheck after restoring an older
+datastore. Never combine first adoption with retirement.
+
 Compare live `status.inventory.entries` against the new
 rendered tree, including objects left by earlier writers. Check `managedFields`
 and labels before adoption. An omitted object can disappear on the first
@@ -264,10 +282,10 @@ release manifest before decommissioning. An annotation on an individual
 object cannot protect it from namespace deletion or operator cleanup.
 
 For a Helm uninstall, drain consumers and remove dependent custom resources
-first. Leave controllers, webhooks, source, installer identity and publisher
-permissions available until finalizers finish. Check the HelmRelease is gone,
-review retained resources and only then retire its source and grants. Keep
-the former name in scoped RBAC through the removal generation. Reverse
+first. Keep prerequisite controllers, webhooks and chart sources available
+through uninstall. Confirm Helm storage and release resources are gone and
+review retained resources before withdrawing a separate chart source. Keep
+the former name in any surviving scoped RBAC through cleanup. Reverse
 `dependsOn` ordering is not automatic. Rollback can restore declarations
 and images but cannot restore deleted volume contents or an in-flight job.
 Image caches and old Nix closures follow their own garbage collection policies.
@@ -284,38 +302,48 @@ first drain its inventory in place. Deleting it directly orphans its children.
 ### Preview administrative removals
 
 On an operator workstation with Kustomize, Python and PyYAML, run this from
-the proposed checkout against the current Erebonia context before each stage.
+the proposed checkout against the current Erebonia context.
 
 ```bash
 kubectl -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io -o json |
   python3 scripts/check-flux-retirement.py
 ```
 
-The check lists dropped inventory IDs and refuses a child removal combined
-with other administrative removals, a terminating child, or a missing,
-suspended or non-pruning retirement target. It compares identities only.
-Review changes to rules, subjects, name restrictions and other fields
-separately. Rebuilds do not run this check or enforce the stage boundary.
-Confirm the parents are Ready at the expected revision before each preview.
+The preview lists dropped inventory IDs and flags missing guards, an
+unfinished retirement, or missing, suspended or non-pruning targets. It
+compares identities only. Check both parent revisions and review rule and
+subject changes separately. A rebuild neither runs this check nor waits for
+Flux convergence.
 
 ### Prune managed resources
 
 1. Drain consumers and review the [deletion boundaries](#deletion-boundaries).
    Confirm the child is Ready, active, pruning and using `MirrorPrune`.
    Record its inventory. Retire dependents before prerequisites.
-2. Remove the registration and any references to it. Keep its publisher,
-   grants, installer, isolation policies and required sources unchanged.
-   Where a file includes both RBAC and a child, remove only the Kustomization
-   document. Update the inventory checks alongside the manifests. Activate
-   this generation and wait for the parent to apply its digest.
-3. Confirm the child and disposable objects are gone, protected objects
-   survived and Helm uninstalls finished. Parent readiness alone cannot
-   establish this. If cleanup stalls, restore missing grants while keeping
-   the registration absent. Do not strip finalizers.
-4. In a later generation remove unused grants, policies and package files.
-   Keep shared permissions for remaining publishers. Activate and verify
-   revocation. Do not skip the intermediate generation, including on rollback.
-   Verify retained namespaces separately before any explicit decommission.
+2. Remove the child registration, package and dedicated publisher grants
+   together. Remove references to the retired child. Keep shared publishers
+   and the shared installer for any remaining consumers. Update the inventory
+   checks alongside the manifests. Activate once via switch or boot.
+3. Confirm the parents reach the selected digest, the retired child and
+   disposable objects are gone, Helm uninstall completed and dedicated
+   permissions were revoked. Verify protected objects separately.
+
+The API checks DELETE requests against live `flux-system` Kustomizations
+and `flux-platform` HelmReleases. Terminating consumers count. During cleanup
+the parent can report `PruneFailed` while the API refuses to delete an
+in-use grant. Flux retains failed deletions in inventory and retries.
+Inspect the named consumer, its finalizers, controller events and admission
+denial if this persists. Restore missing permissions or controllers and allow
+reconciliation to retry. Do not strip finalizers.
+
+These checks cover whole grant deletions for the reviewed names and labels.
+They cannot protect against in-place permission reductions, removal of the
+ownership labels, suspended consumers skipping cleanup, or namespace
+deletion. Preserve old grants through an ownership change. The six admission
+policy pairs listed in the inventory test are protected from automatic pruning.
+Retire those boundaries explicitly after verifying all consumers are gone.
+An interrupted rollback cannot cancel an accepted Kubernetes deletion. Wait
+for cleanup and recreation before relying on the replacement.
 
 ### Retain managed resources
 
@@ -393,10 +421,11 @@ and layers, and expects the old digest to fail until the child reconciles.
 A retained closure supports rollback but does not keep old digests online.
 The driver checks the child revision and running image separately from
 source readiness, then tests rollback and reboot into the retained generation.
-The switch removes a complete child and selected RBAC and admission objects
-while retaining its publisher and a protected namespace. Rollback restores
-the declarations. Boot repeats cleanup and a third generation revokes
-the retired publisher's grants and removes the final RuntimeClass.
+The retirement test uses a local ConfigMap-only Helm chart, the Kyverno
+release contract and real publisher permissions. It holds test finalizers
+past one minute, interrupts the controller and checks uninstall and grant
+revocation. It also skips a generation, reboots in mid-retirement and rolls
+back before the held object disappears.
 This exercise does not qualify the Woodpecker or KubeVirt workloads for
 migration. See [#429](https://forgejo.internal/mutantmell-net/dotfiles/issues/429)
 for the remaining gates.

@@ -11,6 +11,7 @@ resources:
   - kyverno-root.yaml
   - ci-workloads.yaml
   - publisher-bindings.yaml
+  - retirement.yaml
 # Gate each dependency chain on completion of the grants and admission
 # policies in this inventory. The parent never waits on its children.
 patches:

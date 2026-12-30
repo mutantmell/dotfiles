@@ -9,6 +9,8 @@ apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
   name: isolate-platform
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   failurePolicy: Fail
   matchConditions:
@@ -34,6 +36,8 @@ apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
 metadata:
   name: isolate-platform
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   policyName: isolate-platform
   validationActions:
@@ -43,6 +47,8 @@ apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
   name: publish-platform
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   failurePolicy: Fail
   matchConditions:
@@ -92,6 +98,8 @@ apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
 metadata:
   name: publish-platform
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   policyName: publish-platform
   validationActions:

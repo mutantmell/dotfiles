@@ -16,6 +16,7 @@ infrastructure:
     - kyverno-root.yaml
     - ci-workloads.yaml
     - publisher-bindings.yaml
+    - retirement.yaml
   gated: [cert-manager, multus-chart, kyverno-chart, ci-workloads]
 ci-workloads:
   sources:
