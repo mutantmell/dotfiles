@@ -18,7 +18,7 @@
       inherit lib refs;
       bindings = lib.filterAttrs (file: _: lib.hasPrefix "build-policies/" file) bindings;
     }}
-    mv build-policies "$out"
+    cp -r build-policies "$out"
   '';
   render = name: package: filter:
     pkgs.runCommand "woodpecker-${name}.json" {nativeBuildInputs = [pkgs.kustomize pkgs.yq-go];} ''
