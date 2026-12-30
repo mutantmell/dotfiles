@@ -337,11 +337,19 @@ Before switching distributions, compare each installed CRD's `status.storedVersi
 
 ### Woodpecker images
 
-[The host image definitions](../../hosts/erebonia/k3s/woodpecker-oci.nix)
-convert the five archives and streamed worker disk with Skopeo. Nix takes
-the manifest digest from each final layout. The configuration artifact
-binds those references to the Kyverno allowlist, agent and KubeVirt worker.
-Saint-Arkh selects the same CA-enabled clone plugin independently.
+The [shared Woodpecker catalog](../../lib/common/artifacts/woodpecker/)
+converts five archives and a streamed worker disk with Skopeo. It derives
+each image reference from the final OCI manifest digest at build time.
+[Erebonia](../../hosts/erebonia/artifacts/) supplies the registry endpoint.
+Nginx serves the layouts and Saint-Arkh selects only the CA-enabled clone
+plugin reference without building the worker disk.
+
+Keep workload filenames and placeholders in the host's
+[image bindings](../../hosts/erebonia/artifacts/ci-bindings.json), outside
+the exported Kubernetes trees. The [host build](../../hosts/erebonia/k3s/cluster-tree.nix)
+substitutes the selected references into the Kyverno policies, agent and
+KubeVirt worker before packaging. Leave the encrypted Secrets unchanged.
+
 The registry exposes only the active generation. Preserve the matching
 closure, including the original QCOW2, and follow the
 [drained cutover and rollback procedure](../operations/erebonia-oci.md).

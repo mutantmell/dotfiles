@@ -88,7 +88,7 @@ after the switch.
 - Verify both [registry listeners](../../hosts/erebonia/k3s/registry.nix).
   Flux fetches `oci://10.42.0.1:5001/clusters/erebonia` through the CNI
   gateway. Inside the source-controller pod, `localhost` would refer to the
-  pod itself. The [endpoint definitions](../../hosts/erebonia/k3s/registry-endpoints.nix)
+  pod itself. The [endpoint definitions](../../hosts/erebonia/artifacts/registry-endpoints.nix)
   keep the gateway address and certificate in sync. The source listener
   binds before the gateway exists. Keep the port closed
   on external interfaces. Containerd pulls local images from `localhost:5000`.
