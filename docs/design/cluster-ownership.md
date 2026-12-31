@@ -263,16 +263,50 @@ Erebonia keeps live k3s SQLite state on a persistent Btrfs subvolume across boot
 
 ## Registry and offline bootstrap comparison
 
-[Shared dependency pins](../../lib/common/data/cluster.nix) and [host controller pins](../../hosts/erebonia/k3s/flux-bootstrap.nix) feed the Erebonia k3s modules and the [bootstrap renderer](../../lib/common/cluster/flux-bootstrap.nix). The production host, renderer and VM use the same [Flux bootstrap module](../../modules/flux/operator.nix). Nix builds the Erebonia Flux Operator manifest in the Nix store. Keep only its Nix definition and pins in Git. It requires the matching Nix-supplied local chart archive.
+[Flux release pins](../../lib/common/data/flux-releases.json) and [host bootstrap settings](../../hosts/erebonia/k3s/flux-bootstrap.nix) feed the Erebonia k3s modules and the [bootstrap renderer](../../lib/common/cluster/flux-bootstrap.nix). The production host, renderer and VM use the same [Flux bootstrap module](../../modules/flux/operator.nix). Nix builds the Erebonia Flux Operator manifest in the Nix store. Keep only its Nix definition and pins in Git. It requires the matching Nix-supplied local chart archive.
 
 The Flux Operator and controllers use image records with `registry`, `repository` and `digest` fields. Keep the registry hostname out of the repository path and include the `sha256:` prefix in the digest. The [OCI helpers](../../lib/common/oci.nix) format references for Helm and runtime checks. The Operator uses its embedded distribution. Erebonia’s configuration retains the k3s air-gap archive and five pinned Flux images with the host generation for local import. Verify cold recovery before restricting registry access. Other workloads may still pull images from external registries.
 
-When updating the Operator chart, move the outgoing version and hash to `flux.comparisonChart` and update `charts.flux-operator`. This keeps the chart-only upgrade check on the most recent pair.
+### Updating Flux on Erebonia
+
+Run from the repository root. Set `operator` and `distribution` to the desired
+numeric releases without a leading `v`. Omit either flag to retain that version.
+With no flags the helper checks whether the upstream artifacts still match.
+
+```sh
+nix run .#update-flux -- --operator "$operator" --distribution "$distribution"
+nix run .#update-flux -- --operator "$operator" --distribution "$distribution" --write
+git diff -- lib/common/data/flux-releases.json
+./scripts/run-checks.sh update-flux cluster-dependencies flux-bootstrap-guards flux-bootstrap flux-upgrade
+```
+
+The first command previews a diff. The second resolves the releases again,
+moves the outgoing `current` record to `previous` and writes the replacement
+atomically after all downloads succeed. Matching pins leave both records intact.
+Review the final diff against upstream release evidence, especially if an
+existing tag changed. Keep the last deployed release as `previous` when
+iterating on an undeployed proposal.
+
+The helper pulls the Helm archive, selects the Linux amd64 Operator manifest,
+finds the embedded distribution and refreshes only the selected controllers.
+It hashes each Skopeo layout for offline import. Pass `--policy PATH` to
+enforce a specific Skopeo image signature policy. The default lookup uses
+the user and system policies, then the packaged fallback permitting unsigned
+images. This policy does not authenticate the Helm archive.
+
+The [upgrade VM](../../tests/modules/flux-upgrade.nix) starts with the previous
+release. When the chart changes, it first switches just the chart at the stable
+URL. It switches to the full release, repeats activation and restores the prior
+generation. It checks Helm revisions, the applied Flux version, running image
+IDs and retained object UIDs. It exercises the standalone bootstrap without
+production workloads. Review API changes and checkpoint requirements before
+any live switch. After activation, use the [read-only verifier](../operations/verify-flux.md)
+against the exact reviewed generation.
 
 ### Adding a Flux controller on Erebonia
 
 For an optional controller supported by the pinned distribution, edit only
-[flux-bootstrap.nix](../../hosts/erebonia/k3s/flux-bootstrap.nix) and the
+the current record in [flux-releases.json](../../lib/common/data/flux-releases.json) and the
 [independent approval list](../../hosts/erebonia/tests/flux-inventory.yaml).
 Add the component name and its embedded distribution digest to
 `controllerDigests`, the matching OCI layout hash to `preloadHashes` and the
@@ -283,7 +317,7 @@ Run `cluster-dependencies`, `flux-bootstrap-guards` and `flux-bootstrap`.
 For an ordinary application or Helm release, follow
 [Adding a workload](fleet-delivery.md#adding-a-workload) instead.
 
-After changing an image digest, run `nix run .#flux-preload-hashes`. It uses the same Skopeo command as the offline checks and prints a replacement `preloadHashes` block for review. The refresh command respects the configured Skopeo signature policy. To require a specific policy, run `nix run .#flux-preload-hashes -- --policy /path/to/policy.json`. A broken policy symlink stops the refresh. If there is no local policy, the packaged default permits unsigned images. Apply the changed hashes in Erebonia’s `k3s/flux-bootstrap.nix`. These Nix hashes cover the downloaded OCI layouts for bootstrap. The image digests still select the deployed images. A changed reference gives the download a new store path, so the old cache entry cannot mask a stale hash.
+After changing an image digest, run `nix run .#flux-preload-hashes`. It uses the same Skopeo command as the offline checks and prints a replacement `preloadHashes` block for review. The refresh command respects the configured Skopeo signature policy. To require a specific policy, run `nix run .#flux-preload-hashes -- --policy /path/to/policy.json`. A broken policy symlink stops the refresh. If there is no local policy, the packaged default permits unsigned images. Copy the hashes into `current.preloadHashes` in `lib/common/data/flux-releases.json` using JSON syntax. These Nix hashes cover the downloaded OCI layouts for bootstrap. The image digests still select the deployed images. A changed reference gives the download a new store path, so the old cache entry cannot mask a stale hash.
 
 Inspect the generated bootstrap and run the checks.
 
@@ -293,7 +327,7 @@ cat "$out/erebonia/flux-bootstrap.yaml"
 ./scripts/run-checks.sh cluster-dependencies flux-bootstrap woodpecker-preloads woodpecker-admission
 ```
 
-The first build needs access to the pinned chart and image artifacts or a populated Nix cache. The validation step runs without a cluster or network. It reads the same bootstrap output shown above, renders the actual Helm archives including hooks, validates FluxInstance against the packaged CRD and compares the four controller digests with the selected Operator image's embedded distribution. For an Operator update, record its Linux amd64 manifest digest, the digest of the layer containing `data/flux-images/v<version>/upstream-alpine.yaml` and the selected controller digests. Verify running workloads separately during the lifecycle test. A chart-only comparison holds the Operator image fixed while changing the chart archive. The chart hash and version in Helm values make that change visible despite the stable k3s chart URL.
+The first build needs access to the pinned chart and image artifacts or a populated Nix cache. The validation step runs without a cluster or network. It reads the same bootstrap output shown above, renders the actual Helm archives including hooks, validates FluxInstance against the packaged CRD and compares the four controller digests with the selected Operator image's embedded distribution. It renders each chart against its matching release. A separate comparison holds the Operator image fixed while changing only the chart identity in the generated k3s inputs. The chart hash and version in Helm values make that change visible despite the stable k3s chart URL.
 
 On an existing cluster, follow the [staged migration](../operations/native-build-admission.md) to retire Kyverno. The final configuration requires the stable admissionregistration.k8s.io/v1 validating and mutating policy APIs, including bindings. Check discovery before changing the k3s pin.
 

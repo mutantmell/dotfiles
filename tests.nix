@@ -45,6 +45,8 @@ in {
         erebonia = nixosConfigurations.erebonia.config.services.k3s;
       };
       flux-bootstrap = (import ./tests/lib/cluster-dependencies.nix {inherit pkgs;}).bootstrapTest;
+      flux-upgrade = import ./tests/modules/flux-upgrade.nix {inherit pkgs;};
+      update-flux = import ./tests/lib/update-flux.nix {inherit pkgs;};
       dev-machine-credentials =
         pkgs.runCommand "dev-machine-credentials" {
           nativeBuildInputs = [pkgs.gitMinimal pkgs.jq pkgs.tea pkgs.devpod];
