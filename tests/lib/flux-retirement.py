@@ -42,6 +42,49 @@ def check():
 
 errors = check()
 assert not errors, errors
+
+
+# Simulate the old inventory even when the current checkout has already
+# retired some or all of the Kyverno children. Each stage must stand alone.
+def preview_retirement(drop, *, missing=None, lingering_release=False):
+    current, desired, helm = deepcopy((live, proposed, releases))
+    for name in ("build-policies", "kyverno", "kyverno-chart"):
+        parent = "ci-workloads" if name == "build-policies" else "infrastructure"
+        key = f"flux-system_{name}{script['registration']}"
+        entries = current[parent]["status"]["inventory"]["entries"]
+        desired[parent].pop(key, None)
+        if {"id": key} in entries:
+            entries.remove({"id": key})
+        current.pop(name, None)
+        if name in drop:
+            entries.append({"id": key})
+            current[name] = {
+                "metadata": {"name": name},
+                "spec": {"prune": True, "serviceAccountName": "publish-test"},
+            }
+    if not lingering_release:
+        helm.pop("kyverno", None)
+    else:
+        helm["kyverno"] = {"metadata": {}, "spec": {}}
+    if missing:
+        current["ci-workloads"]["status"]["inventory"]["entries"].remove({"id": missing})
+    return script["check"](current, desired, source, helm)
+
+
+for name in ("build-policies", "kyverno", "kyverno-chart"):
+    assert not preview_retirement([name]), name
+assert "Retire build-policies before Kyverno" in preview_retirement(["build-policies", "kyverno"])
+assert "Retire Kyverno before its chart source" in preview_retirement(["kyverno", "kyverno-chart"])
+assert "Retire Kyverno before its chart source" in preview_retirement(["kyverno-chart"], lingering_release=True)
+ci = proposed["ci-workloads"]
+native = [key for key in ci if "_admissionregistration.k8s.io_" in key]
+assert len(native) == 4
+for key in native:
+    assert "Verify native admission before retiring build-policies" in preview_retirement(["build-policies"], missing=key)
+    policy = ci.pop(key)
+    assert "Keep the native build policies and bindings registered" in check()
+    ci[key] = policy
+
 for section, field, value in [
     ("spec", "prune", False), ("spec", "suspend", True),
     ("status", "observedGeneration", 0), ("status", "conditions", []),
@@ -55,15 +98,15 @@ for section, field, value in [
 source["spec"]["ref"]["digest"] = "new"
 assert check()
 source["spec"]["ref"]["digest"] = revision
-releases["kyverno"]["spec"]["suspend"] = True
+releases["multus"]["spec"]["suspend"] = True
 assert check()
-releases["kyverno"]["spec"]["suspend"] = False
+releases["multus"]["spec"]["suspend"] = False
 
 admin = proposed["infrastructure"]
-role = admin["flux-system_publish-ci-chart_rbac.authorization.k8s.io_Role"]
+role = admin["_publish-network_rbac.authorization.k8s.io_ClusterRole"]
 rule = next(rule for rule in role["rules"] if "helmcharts" in rule["resources"])
-current_chart = releases["kyverno"]["spec"]["chartRef"]["name"]
-rule["resourceNames"] = ["kyverno-next"]
+current_chart = releases["multus"]["spec"]["chartRef"]["name"]
+rule["resourceNames"] = ["multus-next"]
 assert any(current_chart in error for error in check())
 rule["resourceNames"].append(current_chart)
 assert not check()

@@ -67,7 +67,7 @@ def check(version: str) -> tuple[str, str]:
     if version != "c":
         children.append("runtimeclasses")
     if version == "a":
-        children.extend(["retired", "kyverno", "shared"])
+        children.extend(["retired", "multus", "shared"])
     revisions = [("ocirepository/nixos", "artifact.revision")]
     revisions.extend((f"kustomization.kustomize.toolkit.fluxcd.io/{name}", "lastAppliedRevision") for name in children)
     for obj, field in revisions:
@@ -92,7 +92,7 @@ def check(version: str) -> tuple[str, str]:
     )
     machine.succeed(k + "get namespace/flux-platform validatingadmissionpolicy/isolate-platform")
     disposable = (
-        "kustomization/retired runtimeclass/retired kustomization/kyverno "
+        "kustomization/retired runtimeclass/retired kustomization/multus "
         "kustomization/shared runtimeclass/shared role/flux-kubevirt-health rolebinding/flux-kubevirt-health "
         "validatingadmissionpolicy/temporary validatingadmissionpolicybinding/temporary "
         "sa/publish-platform " + grants
@@ -100,9 +100,9 @@ def check(version: str) -> tuple[str, str]:
     # Verify actual uninstall including both chart payload and Helm storage.
     for client, names in (
         (flux, disposable),
-        (platform, ("helmrelease/kyverno sa/install-platform clusterrolebinding/install-platform "
+        (platform, ("helmrelease/multus sa/install-platform clusterrolebinding/install-platform "
                    "role/publish-platform rolebinding/publish-platform")),
-        (k + "-n kyverno ", "configmap/uninstall-proof secret/sh.helm.release.v1.kyverno.v1"),
+        (k + "-n kube-system ", "configmap/uninstall-proof secret/sh.helm.release.v1.multus.v1"),
     ):
         if version == "a":
             machine.succeed(client + "get " + names)
@@ -303,8 +303,8 @@ YAML""")
 
     with subtest("Require explicit retention or resumption before retirement"):
         for client, resource, reason in (
-            (platform, "helmrelease/kyverno", "Resume the HelmRelease"),
-            (flux, "kustomization/kyverno", "Resume the Kustomization"),
+            (platform, "helmrelease/multus", "Resume the HelmRelease"),
+            (flux, "kustomization/multus", "Resume the Kustomization"),
         ):
             update = client + "patch " + resource + " --field-manager=flux-client-side-apply --type=merge -p "
             delete = client
@@ -318,10 +318,10 @@ YAML""")
                 machine.succeed(update + """'{"spec":{"deletionPolicy":"Orphan"}}'""", delete)
                 machine.succeed(update + """'{"spec":{"deletionPolicy":null}}'""")
             machine.succeed(update + """'{"spec":{"suspend":false}}'""", delete)
-        machine.succeed(k + "-n kyverno get configmap/uninstall-proof")
+        machine.succeed(k + "-n kube-system get configmap/uninstall-proof")
     with subtest("Hold the child on A while only B is served"):
         set_hold(flux, "kustomization/retired", True)
-        set_hold(platform, "helmrelease/kyverno", True)
+        set_hold(platform, "helmrelease/multus", True)
         # Preserve this field across the parent's SSA.
         patch = flux + f"patch {root} --field-manager=flux-client-side-apply --type=merge -p "
         machine.succeed(
@@ -333,7 +333,7 @@ YAML""")
         assert ca != cb
         with subtest("Hold both finalizers beyond one minute and interrupt the reconciler"):
             assert_blocked(flux, "kustomization/retired", grants)
-            assert_blocked(platform, "helmrelease/kyverno", "sa/install-platform clusterrolebinding/install-platform")
+            assert_blocked(platform, "helmrelease/multus", "sa/install-platform clusterrolebinding/install-platform")
             machine.wait_until_succeeds(
                 flux + "get kustomization/infrastructure -o json | jq -e "
                 + """'any(.status.conditions[]; .reason == "PruneFailed")'""", timeout=limit,
@@ -341,9 +341,9 @@ YAML""")
             machine.succeed(flux + "delete pod -l app=kustomize-controller --wait=false -o name | grep ^pod/")
             time.sleep(65)
             assert_blocked(flux, "kustomization/retired", grants)
-            assert_blocked(platform, "helmrelease/kyverno", "sa/install-platform clusterrolebinding/install-platform")
-            machine.succeed(k + "-n kyverno wait --for=delete --timeout=120s configmap/uninstall-proof")
-            set_hold(platform, "helmrelease/kyverno", False)
+            assert_blocked(platform, "helmrelease/multus", "sa/install-platform clusterrolebinding/install-platform")
+            machine.succeed(k + "-n kube-system wait --for=delete --timeout=120s configmap/uninstall-proof")
+            set_hold(platform, "helmrelease/multus", False)
             set_hold(flux, "kustomization/retired", False)
         machine.wait_until_succeeds(
             flux + "get kustomization.kustomize.toolkit.fluxcd.io/infrastructure -o json "

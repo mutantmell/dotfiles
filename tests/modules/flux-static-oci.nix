@@ -4,13 +4,13 @@
   inherit (import ../../hosts/erebonia/k3s/flux-bootstrap.nix {inherit pkgs;}) bootstrapModule archives;
   infrastructure = ../../hosts/erebonia/kubernetes/infrastructure;
   workloads = ../../hosts/erebonia/kubernetes/workloads;
-  # Serve a tiny offline chart through the production Kyverno release contract.
-  # Its ConfigMap and Helm storage Secret prove that an uninstall actually ran.
-  chartRepo = pkgs.runCommand "retirement-chart" {nativeBuildInputs = [pkgs.kubernetes-helm];} ''
-    mkdir -p "$out" kyverno/templates
-    printf 'apiVersion: v2\nname: kyverno\nversion: ${(import ../lib/workload-pins.nix {inherit (pkgs) lib;}).kyverno.version}\n' > kyverno/Chart.yaml
-    printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: uninstall-proof}\n' > kyverno/templates/proof.yaml
-    helm package kyverno -d "$out"
+  # Use the Multus chart contract but only install a disposable ConfigMap.
+  # The VM needs no secondary network and never runs an additional CNI.
+  chartRepo = pkgs.runCommand "retirement-chart" {nativeBuildInputs = [pkgs.kubernetes-helm pkgs.yq-go];} ''
+    mkdir -p "$out" proof/templates
+    yq '{"apiVersion": "v2", "name": .spec.chart, "version": .spec.version}' ${workloads}/multus-chart/chart.yaml > proof/Chart.yaml
+    printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: uninstall-proof}\n' > proof/templates/proof.yaml
+    helm package proof -d "$out"
     helm repo index "$out"
   '';
   release = generation: let
@@ -31,11 +31,11 @@
       cp ${./flux-pilot}/{pilot,pilot-root}.yaml .
       cp ${infrastructure}/{publisher-bindings,retirement}.yaml .
       # Keep sources and platform isolation independent of the release.
-      cp ${infrastructure}/ci.yaml .
-      mkdir -p ../workloads/kyverno-chart
-      cp ${workloads}/kyverno-chart/*.yaml ../workloads/kyverno-chart/
-      chmod u+w ../workloads/kyverno-chart/repository.yaml
-      yq -i '.spec.url = "http://10.42.0.1:8080/charts"' ../workloads/kyverno-chart/repository.yaml
+      yq 'select(.metadata.name == "publish-network" or .metadata.name == "multus-chart" or .metadata.name == "scope-virtualization")' ${infrastructure}/virtualization.yaml > network.yaml
+      mkdir -p ../workloads/multus-chart
+      cp ${workloads}/multus-chart/*.yaml ../workloads/multus-chart/
+      chmod u+w ../workloads/multus-chart/repository.yaml
+      yq -i '.spec.url = "http://10.42.0.1:8080/charts"' ../workloads/multus-chart/repository.yaml
       yq 'select(.kind == "ValidatingAdmissionPolicy" or .kind == "ValidatingAdmissionPolicyBinding")' ${infrastructure}/platform.yaml > policies.yaml
       # A→B retires one publisher and one release with all their grants.
       # A→C skips B entirely and also retires the remaining RuntimeClasses.
@@ -67,10 +67,10 @@
           # An unrelated disposable policy must still be garbage collected.
           yq 'select(.metadata.name == "isolate-platform") | del(.metadata.annotations)' policies.yaml |
             sed 's/isolate-platform/temporary/g; s/flux-platform/unused-proof/g' > temporary.yaml
-          cp ${infrastructure}/kyverno-root.yaml .
-          mkdir -p ../workloads/kyverno
-          cp ${workloads}/kyverno/kustomization.yaml ../workloads/kyverno/
-          yq 'del(.spec.values)' ${workloads}/kyverno/release.yaml > ../workloads/kyverno/release.yaml
+          yq 'select(.metadata.name == "multus")' ${infrastructure}/network-roots.yaml > multus-root.yaml
+          mkdir -p ../workloads/multus
+          cp ${workloads}/multus/kustomization.yaml ../workloads/multus/
+          yq 'del(.spec.values)' ${workloads}/multus/release.yaml > ../workloads/multus/release.yaml
           runtimeclasses runtimeclasses both
           runtimeclasses retired retired
           yq 'select(.kind == "Role" or .kind == "RoleBinding") | .metadata.namespace = "flux-system"' ${infrastructure}/compute-roots.yaml > health.yaml
