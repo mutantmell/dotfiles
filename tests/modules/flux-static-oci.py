@@ -170,6 +170,12 @@ try:
     with subtest("Bootstrap Flux and a cold workload without Git"):
         machine.wait_for_unit("nginx.service")
         machine.wait_until_succeeds(curl + url, timeout=limit)
+        # Cold image imports can delay node registration on nested VM runners.
+        # Start the workload deadline only once the node can schedule Flux.
+        machine.wait_until_succeeds(
+            k + "wait --for=condition=Ready node/machine --timeout=10s",
+            timeout=timedelta(minutes=10),
+        )
         machine.wait_until_succeeds(k + "get ns flux-pilot", timeout=limit)
         machine.succeed("install -d -o 1000 /var/lib/proof")
         machine.succeed(pilot + """apply -f - <<'YAML'
@@ -191,6 +197,8 @@ spec:
   resources: {requests: {storage: 1Mi}}
 YAML""")
         a, ca = check("a")
+        machine.wait_for_unit("flux-verify.service", timeout=limit)
+        machine.succeed("test $(systemctl show flux-verify.service -p SubState --value) = exited")
         guard_probes()
         generation_a = machine.succeed("readlink -f /run/current-system").strip()
         generation_c = machine.succeed("readlink -f /run/current-system/specialisation/c").strip()
