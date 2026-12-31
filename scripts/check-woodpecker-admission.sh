@@ -5,14 +5,16 @@ set -euo pipefail
 k3s kubectl wait --for=condition=Ready --timeout=120s clusterpolicies.kyverno.io \
   require-runsc-in-builds pin-woodpecker-workspace-init restrict-image-registry-in-builds
 
-echo "Checking build identity enforcement"
-k3s kubectl get clusterpolicies.kyverno.io require-runsc-in-builds -o json |
-  jq -e 'any(.spec.rules[];
-    .name == "require-build-identity" and .validate.failureAction == "Enforce"
-    and any(.match.any[].resources;
-      (.namespaces | index("woodpecker-builds")) != null and (.kinds | index("Pod")) != null)
-    and .validate.pattern.spec.serviceAccountName == "woodpecker-build-step"
-    and .validate.pattern.spec["=(automountServiceAccountToken)"] == false)'
+echo "Checking the build policies and bindings"
+validation=$(k3s kubectl get validatingadmissionpolicy woodpecker-builds -o json)
+jq -e '.spec.failurePolicy == "Fail" and .metadata.generation == .status.observedGeneration and
+  (.status.typeChecking.expressionWarnings | length) == 0' <<<"$validation"
+k3s kubectl get validatingadmissionpolicybinding woodpecker-builds -o json |
+  jq -e '.spec.policyName == "woodpecker-builds" and .spec.validationActions == ["Deny"]'
+k3s kubectl get mutatingadmissionpolicy pin-woodpecker-workspace-init -o json |
+  jq -e '.spec.failurePolicy == "Fail"'
+k3s kubectl get mutatingadmissionpolicybinding pin-woodpecker-workspace-init -o json |
+  jq -e '.spec.policyName == "pin-woodpecker-workspace-init"'
 k3s kubectl -n woodpecker-builds get serviceaccount woodpecker-build-step -o json |
   jq -e '.automountServiceAccountToken == false'
 
@@ -41,7 +43,7 @@ k3s kubectl -n woodpecker-system get deploy/woodpecker-agent -o json |
       setting("WOODPECKER_BACKEND_K8S_RUNTIME_CLASS_ALLOW_FROM_STEP") == ["true"] and
       setting("WOODPECKER_BACKEND_K8S_SERVICE_ACCOUNT_NAME_ALLOW_FROM_STEP") == ["true"])'
 
-echo "Checking effective webhook mutation and denials as the scheduler"
+echo "Checking effective mutation and denials as the scheduler"
 probe() {
   k3s kubectl -n woodpecker-builds --as=system:serviceaccount:woodpecker-system:woodpecker-agent \
     create --dry-run=server -f - -o json
@@ -51,12 +53,12 @@ deny() {
   if result=$(jq "$1" <<<"$pod" | probe 2>&1); then
     echo "Expected denial from $2" >&2; return 1
   fi
-  grep -Fq "$2" <<<"$result" || {
+  if ! grep -Fq "ValidatingAdmissionPolicy 'woodpecker-builds'" <<<"$result" || ! grep -Fq "$2" <<<"$result"; then
     echo "$result" >&2; return 1
-  }
+  fi
 }
-images=$(k3s kubectl get clusterpolicy.kyverno.io restrict-image-registry-in-builds -o json |
-  jq -ec '.spec.rules[] | select(.name=="validate-registry").validate.foreach[0].deny.conditions.all[0].value')
+images=$(jq -ec '.spec.variables[] | select(.name=="images").expression | fromjson' <<<"$validation")
+jq -e 'length == 5 and (unique | length) == 5 and all(.[]; test("^localhost:5000/[a-z0-9./-]+@sha256:[0-9a-f]{64}$"))' <<<"$images"
 clone=$(jq -er '.[] | select(startswith("localhost:5000/woodpecker-plugin-git@sha256:"))' <<<"$images")
 init=$(jq -er '.[] | select(startswith("localhost:5000/woodpecker-workspace-init@sha256:"))' <<<"$images")
 pod=$(jq -cn --arg clone "$clone" '
@@ -68,8 +70,12 @@ pod=$(jq -cn --arg clone "$clone" '
     containers:[{name:"clone",image:$clone,imagePullPolicy:"IfNotPresent",securityContext:$security}]}}')
 probe <<<"$pod" | jq -e --arg init "$init" '
   .spec.initContainers[0] | .image==$init and .imagePullPolicy=="IfNotPresent"'
-deny '.spec.runtimeClassName="runc-kvm"' require-runsc
-deny '.spec.serviceAccountName="default"' require-build-identity
-deny '.spec.automountServiceAccountToken=true' require-build-identity
-deny '.spec.containers[0].image="localhost/unapproved:latest"' validate-registry
-deny '.spec.initContainers[0].image="busybox:latest"' validate-registry
+deny '.spec.runtimeClassName="runc-kvm"' "Build pods must use runsc"
+deny 'del(.spec.runtimeClassName)' "Build pods must use runsc"
+deny '.spec.serviceAccountName="default"' "Build pods must use the tokenless"
+deny '.spec.automountServiceAccountToken=true' "Build pods must use the tokenless"
+deny '.spec.volumes=[{name:"token",projected:{sources:[{serviceAccountToken:{path:"token"}}]}}]' "Build pods must use the tokenless"
+deny '.spec.containers[0].image="localhost/unapproved:latest"' "Build pods must use approved"
+deny '.spec.initContainers[0].image="busybox:latest"' "Build pods must use approved"
+deny '.spec.initContainers[0].name="unrelated"' "Build pods must use approved"
+deny '.spec.initContainers[0].imagePullPolicy="IfNotPresent"' "Build pods must use approved"

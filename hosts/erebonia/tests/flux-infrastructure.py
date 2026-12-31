@@ -192,14 +192,32 @@ for name in retained_policies:
         assert policy["paramKind"] == {"apiVersion": "helm.toolkit.fluxcd.io/v2", "kind": "HelmRelease"}
         assert binding["paramRef"] == {"namespace": "flux-platform", "selector": {}, "parameterNotFoundAction": "Allow"}
 
+# The administrative CI parent owns cluster-scoped admission, never an
+# ordinary publisher. Keep both bindings present across child retirement.
+build_policies = {
+    "ValidatingAdmissionPolicy": "woodpecker-builds",
+    "MutatingAdmissionPolicy": "pin-woodpecker-workspace-init",
+}
+for kind, name in build_policies.items():
+    policy = workers[kind, None, name]
+    binding = workers[kind + "Binding", None, name]
+    assert policy["apiVersion"] == binding["apiVersion"] == "admissionregistration.k8s.io/v1"
+    assert policy["spec"]["failurePolicy"] == "Fail"
+    assert {"name": "builds", "expression": "request.namespace == 'woodpecker-builds'"} in policy["spec"]["matchConditions"]
+    expected = {"policyName": name}
+    if kind == "ValidatingAdmissionPolicy":
+        expected["validationActions"] = ["Deny"]
+    assert binding["spec"] == expected
+
 ancestors = dependencies(objects)
 for (kind, namespace, name), obj in objects.items():
     # Every new administrative kind needs an explicit retirement decision.
     assert kind in {
         "Namespace", "Kustomization", "ServiceAccount", "Role", "RoleBinding",
         "ClusterRole", "ClusterRoleBinding", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding",
+        "MutatingAdmissionPolicy", "MutatingAdmissionPolicyBinding",
     }, identity(obj)
-    retained = kind == "Namespace" or (
+    retained = kind == "Namespace" or build_policies.get(kind.removesuffix("Binding")) == name or (
         kind in ("ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding") and name in retained_policies
     )
     for field in ("annotations", "labels"):
@@ -211,6 +229,7 @@ for (kind, namespace, name), obj in objects.items():
             if "delete" in rule["verbs"]:
                 assert rule.get("resourceNames") or (kind, namespace, name) == ("Role", "flux-platform", "publish-platform")
                 assert not set(rule["resources"]) & protected_resources
+            assert "admissionregistration.k8s.io" not in rule["apiGroups"]
             assert "deletecollection" not in rule["verbs"]
             assert not set(rule["resources"]) & {"kustomizations", "gitrepositories", "*"}
             if namespace in (None, "flux-system"):

@@ -11,7 +11,7 @@ import yaml
 CLUSTER = {
     "Namespace", "ClusterRole", "ClusterRoleBinding", "ClusterIssuer", "ClusterPolicy",
     "CustomResourceDefinition", "PriorityClass", "RuntimeClass", "ValidatingAdmissionPolicy",
-    "ValidatingAdmissionPolicyBinding",
+    "ValidatingAdmissionPolicyBinding", "MutatingAdmissionPolicy", "MutatingAdmissionPolicyBinding",
 }
 NAMESPACED = {
     "ConfigMap", "DaemonSet", "Deployment", "FluxInstance", "GitRepository",

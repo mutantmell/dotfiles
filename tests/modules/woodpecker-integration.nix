@@ -63,7 +63,7 @@
     # Exercise the Kubernetes backend without the separate KubeVirt worker.
     infra=hosts/erebonia/kubernetes/infrastructure
     yq -i '.resources = ["platform.yaml", "runtimeclasses.yaml", "ci.yaml", "kyverno-root.yaml", "ci-workloads.yaml", "publisher-bindings.yaml", "retirement.yaml"]' "$infra/kustomization.yaml"
-    yq -i '.resources = ["build-policies-root.yaml", "woodpecker-agent-root.yaml"]' "$infra/ci/kustomization.yaml"
+    yq -i '.resources = ["build-admission.yaml", "build-policies-root.yaml", "woodpecker-agent-root.yaml"]' "$infra/ci/kustomization.yaml"
     root=hosts/erebonia/kubernetes/workloads
     # Exercise adoption with synthetic data. The flux-sops VM covers PQ
     # decryption separately, without making any test key a store input.
@@ -230,14 +230,14 @@ in
               output = machine.fail("echo " + shlex.quote(json.dumps(obj)) + " | " + builds +
                                     "--as=system:serviceaccount:woodpecker-system:woodpecker-agent create --dry-run=server -f - 2>&1")
               print(output)
-              assert 'admission webhook "validate.kyverno.svc-fail" denied' in output and rule in output, output
+              assert "ValidatingAdmissionPolicy 'woodpecker-builds'" in output and rule in output, output
 
-          reject("require-build-identity", serviceAccountName="default")
-          reject("require-build-identity", automountServiceAccountToken=True)
+          reject("Build pods must use the tokenless", serviceAccountName="default")
+          reject("Build pods must use the tokenless", automountServiceAccountToken=True)
           token = {"name": "token", "projected": {"sources": [{"serviceAccountToken": {"path": "token"}}]}}
-          reject("require-build-identity", volumes=spec["volumes"] + [token])
-          reject("require-runsc", runtimeClassName="runc-kvm")
-          reject("validate-registry", image="localhost/unapproved:latest")
+          reject("Build pods must use the tokenless", volumes=spec["volumes"] + [token])
+          reject("Build pods must use runsc", runtimeClassName="runc-kvm")
+          reject("Build pods must use approved", image="localhost/unapproved:latest")
       finally:
           for cmd in ["cat /tmp/rpc.log", k + "get kustomization,ocirepository,helmrepository,helmrelease,helmcharts.source.toolkit.fluxcd.io -A", k + "-n flux-system logs deploy/kustomize-controller --tail=12", k + "get pods -A", k + "get clusterpolicies", k + "-n woodpecker-system logs deploy/woodpecker-agent --tail=30 --pod-running-timeout=2s", builds + "get events", k + "-n kyverno get events"]:
               print(machine.execute(cmd))

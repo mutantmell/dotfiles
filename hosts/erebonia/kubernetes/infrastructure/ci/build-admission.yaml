@@ -1,0 +1,95 @@
+# Woodpecker 3.21 requests the BusyBox helper with PullAlways. Restrict the
+# rewrite to that exact combination and preserve args, mounts and security
+# settings on every matching init container by merging on name.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: pin-woodpecker-workspace-init
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        resources: [pods]
+        operations: [CREATE]
+  matchConditions:
+    - name: builds
+      expression: request.namespace == 'woodpecker-builds'
+    - name: has-init
+      expression: has(object.spec.initContainers)
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: |
+          Object{
+            spec: Object.spec{
+              initContainers: object.spec.initContainers
+                .filter(c, c.name.startsWith('init-') && c.image == 'busybox:stable-musl' && c.imagePullPolicy == 'Always')
+                .map(c, Object.spec.initContainers{
+                  name: c.name,
+                  image: "${workspaceInit}",
+                  imagePullPolicy: 'IfNotPresent'
+                })
+            }
+          }
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: pin-woodpecker-workspace-init
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  policyName: pin-woodpecker-workspace-init
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: woodpecker-builds
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        resources: [pods, pods/ephemeralcontainers]
+        operations: [CREATE, UPDATE]
+  matchConditions:
+    - name: builds
+      expression: request.namespace == 'woodpecker-builds'
+  variables:
+    - name: images
+      expression: >-
+        ["${agent}", "${pluginGit}", "${pluginGitInternalCa}", "${workspaceInit}", "${dotfilesCiNix}"]
+  validations:
+    - expression: has(object.spec.runtimeClassName) && object.spec.runtimeClassName == 'runsc'
+      message: Build pods must use runsc.
+    # The build account disables automount. Reject overrides as well as
+    # explicit token projections anywhere in the final pod spec.
+    - expression: |
+        object.spec.serviceAccountName == 'woodpecker-build-step' &&
+        (!has(object.spec.automountServiceAccountToken) || !object.spec.automountServiceAccountToken) &&
+        (!has(object.spec.volumes) || object.spec.volumes.all(v,
+          !has(v.projected) || v.projected.sources.all(s, !has(s.serviceAccountToken))))
+      message: Build pods must use the tokenless woodpecker-build-step account.
+    - expression: |
+        object.spec.containers.all(c, c.image in variables.images) &&
+        (!has(object.spec.initContainers) || object.spec.initContainers.all(c, c.image in variables.images)) &&
+        (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.all(c, c.image in variables.images))
+      message: Build pods must use approved image digests.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: woodpecker-builds
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  policyName: woodpecker-builds
+  validationActions: [Deny]

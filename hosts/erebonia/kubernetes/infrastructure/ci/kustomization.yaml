@@ -1,6 +1,7 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
+  - build-admission.yaml
   - build-policies-root.yaml
   - woodpecker-agent-root.yaml
   - woodpecker-worker-root.yaml

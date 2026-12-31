@@ -81,6 +81,27 @@ def check(live, proposed, source, releases):
         errors.append("Keep the retirement policies and bindings registered")
     if removed and not guards <= tracked:
         errors.append("Deploy and verify retirement policies before withdrawing resources")
+    # Flux does not reverse dependsOn when pruning. Require a converged
+    # generation at each ownership boundary, including when a child is
+    # already terminating. Admission dry-runs remain a separate rollout gate.
+    native = {
+        f"_{name}_admissionregistration.k8s.io_{kind}{suffix}"
+        for kind, name in (("ValidatingAdmissionPolicy", "woodpecker-builds"),
+                           ("MutatingAdmissionPolicy", "pin-woodpecker-workspace-init"))
+        for suffix in ("", "Binding")
+    }
+    if native & removed:
+        errors.append("Keep the native build policies and bindings registered")
+    policies = f"flux-system_build-policies{registration}"
+    kyverno = f"flux-system_kyverno{registration}"
+    if policies in removed and not native <= tracked:
+        errors.append("Verify native admission before retiring build-policies")
+    if kyverno in removed and (policies in tracked or "build-policies" in live):
+        errors.append("Retire build-policies before Kyverno")
+    if f"flux-system_kyverno-chart{registration}" in removed and (
+        kyverno in tracked or "kyverno" in live or "kyverno" in releases
+    ):
+        errors.append("Retire Kyverno before its chart source")
     for name, obj in live.items():
         meta = obj["metadata"]
         owner = meta.get("labels", {}).get("kustomize.toolkit.fluxcd.io/name")
