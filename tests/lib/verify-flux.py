@@ -1,6 +1,9 @@
 """Reject stale and failed rollouts, including a still-Ready previous release."""
+import base64
+import gzip
 import json
 import runpy
+import subprocess
 import sys
 from copy import deepcopy
 from pathlib import Path
@@ -26,8 +29,39 @@ instance = resource("flux", "FluxInstance", {"distribution": {"version": release
 operator = "ghcr.io/controlplaneio-fluxcd/flux-operator"
 image = {"repository": operator, "tag": "v1@" + release["operator"]["digest"]}
 values = {"nixBootstrap": release["chart"], "image": image}
-chart = {"spec": {"valuesContent": json.dumps(values)}}
-history = [{"version": "9", "status": "superseded"}, {"version": "10", "status": "deployed"}]
+chart = resource("flux-operator", "HelmChart", {"valuesContent": json.dumps(values)})
+job = resource("helm-install-flux-operator", "Job", {}, conditions=[{"type": "Complete", "status": "True"}])
+latest = {"version": 10, "status": "deployed", "chart": release["chart"]["version"],
+          "bootstrap": release["chart"], "image": image}
+
+
+def helm_secret(version, state):
+    record = {
+        "version": version, "info": {"status": state}, "chart": {"metadata": {"version": latest["chart"]}},
+        "config": {**values, "password": "sentinel", "image": {**image, "extra": "sentinel"}},
+        "manifest": "sentinel",
+    }
+    archive = gzip.compress(json.dumps(record).encode())
+    return {"metadata": {"labels": {"version": str(version)}},
+            "data": {"release": base64.b64encode(base64.b64encode(archive)).decode()}}
+
+
+# Exercise the host-side query with the latest release first and the largest
+# lexicographic version last. Only public identity fields may cross SSH.
+history = {"items": [helm_secret(10, "deployed"), helm_secret(9, "superseded")]}
+Path("history.json").write_text(json.dumps(history))
+shell = """
+k3s() {
+    case "$*" in
+        *" get secret "*) cat history.json ;;
+        *) echo '{}' ;;
+    esac
+}
+"""
+query_result = subprocess.run(["bash", "-se"], input=shell + app["OPERATOR_QUERY"],
+                              check=True, text=True, capture_output=True)
+assert json.loads(query_result.stdout)[1] == latest
+assert "sentinel" not in query_result.stdout + query_result.stderr
 items = []
 refs = {name: f"ghcr.io/fluxcd/{name}@{pin}" for name, pin in release["controllerDigests"].items()}
 refs["flux-operator"] = operator + "@" + release["operator"]["digest"]
@@ -43,13 +77,21 @@ source = resource("nixos", "OCIRepository", spec.copy(), artifact={"revision": d
 roots = {"infrastructure", "child"}
 children = [resource(name, "Kustomization", {"sourceRef": {"kind": "OCIRepository", "name": "nixos"}},
                      lastAppliedRevision=digest) for name in roots]
-snapshot = [path, {"spec": spec}, [chart, history, instance, {"items": items}], source, {"items": children},
+snapshot = [path, {"spec": spec}, [chart, latest, instance, {"items": items}, job], source, {"items": children},
             {"items": [resource("multus", "HelmRelease", {})]}]
 assert "revision 10" in app["verify"](snapshot, path, release, roots, {"multus"})
 for *keys, value in [
     (0, "other"),
     (2, 0, "spec", "valuesContent", json.dumps({**values, "nixBootstrap": {}})),
-    (2, 1, 1, "status", "failed"),
+    (2, 0, "status", "conditions", [{"type": "Failed", "status": "True"}]),
+    (2, 1, "status", "failed"),
+    (2, 1, "status", "pending-upgrade"),
+    (2, 1, "bootstrap", {**release["chart"], "hash": "prior-hash"}),
+    (2, 1, "chart", "0.0.0"),
+    (2, 1, "image", {**image, "tag": "old"}),
+    (2, 4, "status", "conditions", []),
+    (2, 4, "status", "conditions", [{"type": "Failed", "status": "True"}]),
+    (2, 4, "metadata", "deletionTimestamp", "now"),
     (2, 2, "metadata", "generation", 3),
     (2, 2, "status", "lastAppliedRevision", "v0.1.0"),
     (2, 3, "items", 0, "status", "updatedReplicas", 0),

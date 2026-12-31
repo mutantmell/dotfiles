@@ -41,17 +41,11 @@ metadata: {name: retained}
 spec: {suspend: true, interval: 1h, url: https://example.invalid/retained}
 YAML""")
     retained = identities()
-    chart_revision = revision
-    if current["chart"] != previous["chart"]:
-        with subtest("Chart-only change at a stable URL"):
-            switch(base + "/specialisation/chart")
-            chart_revision = check(current["chart"], previous)
-            assert chart_revision > revision
-    with subtest("Image upgrade without manually restarting k3s"):
+    with subtest("Direct release upgrade in one generation switch"):
         switch(base + "/specialisation/current")
         upgraded = check(current["chart"], current)
-        if current["operator"]["digest"] != previous["operator"]["digest"]:
-            assert upgraded > chart_revision
+        if current["chart"] != previous["chart"] or current["operator"]["digest"] != previous["operator"]["digest"]:
+            assert upgraded > revision
         assert identities() == retained
     with subtest("Repeat activation and roll back"):
         switch(base + "/specialisation/current")
@@ -61,5 +55,10 @@ YAML""")
         if upgraded > revision:
             assert restored > upgraded
         assert identities() == retained
+    if current["chart"] != previous["chart"]:
+        with subtest("Independent chart-only change from the restored baseline"):
+            switch(base + "/specialisation/chart")
+            assert check(current["chart"], previous) > restored
+            assert identities() == retained
 finally:
     print(machine.execute("k3s kubectl get pods -A -o wide; k3s kubectl get events -A | tail -30; k3s crictl images --digests"))

@@ -295,9 +295,10 @@ the user and system policies, then the packaged fallback permitting unsigned
 images. This policy does not authenticate the Helm archive.
 
 The [upgrade VM](../../tests/modules/flux-upgrade.nix) starts with the previous
-release. When the chart changes, it first switches just the chart at the stable
-URL. It switches to the full release, repeats activation and restores the prior
-generation. It checks Helm revisions, the applied Flux version, running image
+release and switches directly to the full new release in one activation.
+It repeats activation and restores the prior generation. When the chart
+changes, it then tests a separate chart-only switch at the stable URL.
+It checks Helm revisions, the applied Flux version, running image
 IDs and retained object UIDs. It exercises the standalone bootstrap without
 production workloads. Review API changes and checkpoint requirements before
 any live switch. After activation, use the [read-only verifier](../operations/verify-flux.md)

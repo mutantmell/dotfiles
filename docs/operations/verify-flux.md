@@ -15,8 +15,10 @@ Use an existing administrative account. The default is
 Other accounts need permission to run `sudo -n bash -se`. Configure host
 key verification and authentication as for an ordinary SSH session.
 The app disables agent forwarding. It runs read-only queries on Erebonia
-with the host's `k3s kubectl`, requesting only labels from Helm's release
-Secrets. It does not copy the kubeconfig or request a reconciliation.
+with the host's `k3s kubectl`. Erebonia supplies `jq` to decode the latest
+Helm release on the host. Only its revision, status, chart version, bootstrap
+identity and Operator image fields leave the host from that Secret. The
+verifier does not copy the kubeconfig or request a reconciliation.
 
 The command retries every ten seconds for up to ten minutes by default.
 It exits successfully once all the following checks pass.
@@ -24,9 +26,10 @@ It exits successfully once all the following checks pass.
 - The k3s source manifest links to the expected Nix store path from the
   workstation's flake. The app evaluates this path without building the
   image archives or OCI bundle locally.
-- The HelmChart version, hash and Operator digest match the release pins,
-  Helm's latest revision is deployed and the Operator Deployment carries
-  the expected chart label.
+- The HelmChart and the latest deployed Helm revision both match the pinned
+  chart version, archive hash and Operator image. The installer Job is
+  complete, the HelmChart reports no failure and the Operator Deployment
+  carries the expected chart label.
 - The FluxInstance is Ready for its current generation and has applied
   the selected distribution. The Operator and selected controller rollouts
   are complete and the running managers have the expected image IDs.

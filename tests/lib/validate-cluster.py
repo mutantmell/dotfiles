@@ -71,7 +71,7 @@ def render(source, package, pins):
     controllers = flux["controllers"]
     expected = [image_name(operator["image"]) + ":v" + operator["version"] + "@" + operator["image"]["digest"]]
     output = subprocess.check_output(
-        ["helm", "template", name, package, "-n", spec["targetNamespace"], "-f", "-"],
+        ["helm", "template", res["metadata"]["name"], package, "-n", spec["targetNamespace"], "-f", "-"],
         input=json.dumps(values), text=True,
     )
     docs = [doc for doc in yaml.safe_load_all(output) if doc]

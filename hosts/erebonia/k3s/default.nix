@@ -150,6 +150,7 @@ in {
   ];
 
   # `kubectl`/`crictl` on the host point at the bundled kubeconfig by default.
-  environment.systemPackages = [pkgs.kubectl];
+  # verify-flux projects the deployed Helm identity locally before sending it over SSH.
+  environment.systemPackages = [pkgs.kubectl pkgs.jq];
   environment.sessionVariables.KUBECONFIG = "/etc/rancher/k3s/k3s.yaml";
 }
