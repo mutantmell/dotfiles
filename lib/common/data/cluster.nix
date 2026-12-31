@@ -1,4 +1,8 @@
-{lib}: let
+{
+  lib,
+  releases ? builtins.fromJSON (builtins.readFile ./flux-releases.json),
+  release ? releases.current,
+}: let
   fluxNamespace = {
     registry = "ghcr.io";
     repository = "fluxcd";
@@ -7,8 +11,7 @@
     flux-operator = {
       name = "flux-operator";
       repo = "oci://ghcr.io/controlplaneio-fluxcd/charts/flux-operator";
-      version = "0.66.0";
-      hash = "sha256-cy+NzAWmoN1FM8+xEXStHSsB2rlyET26BbeswXtYHAY=";
+      inherit (release.chart) version hash;
     };
   };
   woodpecker = lib.mapAttrs (_: import ../cluster/local-images/archive-pin.nix) {
@@ -40,17 +43,14 @@ in {
     image = {
       registry = "ghcr.io";
       repository = "controlplaneio-fluxcd/flux-operator";
-      digest = "sha256:f92a7d5ef177398c5eff52b67f3530f9f8f6f9c7762856891267c9ee354070ac";
+      inherit (release.operator) digest;
     };
-    layer = "sha256:3ad3cf0ba0c1801369e482f6033defae8283c15a7660c7bc238aa321eb03d71a";
+    inherit (release.operator) layer;
   };
   flux = {
-    version = "2.10.2";
+    version = release.distribution;
     namespace = fluxNamespace;
     # Real chart-only comparison with the current Operator image.
-    comparisonChart = {
-      version = "0.65.0";
-      hash = "sha256-Dmlvg8mySgua+NYjBjtDE6JE7dFxe9wzGDkv/LqKydA=";
-    };
+    comparisonChart = releases.previous.chart;
   };
 }

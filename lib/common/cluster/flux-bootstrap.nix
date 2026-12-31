@@ -1,11 +1,11 @@
 {
   pkgs,
   host,
+  base ? pkgs.mmell.lib.data.cluster,
   controllerDigests,
   preloadHashes,
 }: let
   inherit (pkgs.mmell.lib) oci;
-  base = pkgs.mmell.lib.data.cluster;
   inherit (base) charts operator;
   flux =
     base.flux

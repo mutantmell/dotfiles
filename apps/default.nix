@@ -12,6 +12,7 @@
 #   nix run .#hostinfo -- --hostsfile          # Emit /etc/hosts format
 {pkgs}: {
   flux-preload-hashes = import ./flux-preload-hashes.nix {inherit pkgs;};
+  update-flux = import ./update-flux.nix {inherit pkgs;};
 
   # Network registry lookup
   netinfo = import ./netinfo.nix {inherit pkgs;};
