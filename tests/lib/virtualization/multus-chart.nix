@@ -1,6 +1,13 @@
 # Verify the pinned chart and render it in the static inventory check.
 {pkgs}: let
-  version = (import ../workload-pins.nix {inherit (pkgs) lib;}).multus;
+  chart = builtins.readFile ../../../hosts/erebonia/kubernetes/workloads/multus-chart/chart.yaml;
+  versions =
+    builtins.concatMap (line: let
+      match = builtins.match "  version: ([^ ]+)" line;
+    in
+      pkgs.lib.optional (match != null) (builtins.head match))
+    (pkgs.lib.splitString "\n" chart);
+  version = assert builtins.length versions == 1; builtins.head versions;
 in
   pkgs.fetchurl {
     name = "rke2-charts.rancher.io-rke2-multus-${version}.tgz";

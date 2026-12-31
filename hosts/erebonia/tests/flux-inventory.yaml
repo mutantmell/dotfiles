@@ -13,7 +13,6 @@ infrastructure:
     - network-roots.yaml
     - compute-roots.yaml
     - ci.yaml
-    - kyverno-root.yaml
     - ci-workloads.yaml
     - publisher-bindings.yaml
     - retirement.yaml
