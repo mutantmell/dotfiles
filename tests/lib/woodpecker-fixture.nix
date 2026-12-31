@@ -23,6 +23,10 @@
         keys}
     '';
 in {
+  imageEnv = import ../../hosts/erebonia/k3s/woodpecker-environment.nix {
+    inherit pkgs;
+    inherit (publications) images;
+  };
   policies = render "build-policies" "fileIndex == 1" ["agent" "pluginGit" "workspaceInit" "pluginGitInternalCa" "dotfilesCiNix"];
   builds = render "woodpecker-agent" ".kind == \"Namespace\" or (fileIndex == 1 and .kind != \"Deployment\" and .kind != \"Secret\")" [];
 }

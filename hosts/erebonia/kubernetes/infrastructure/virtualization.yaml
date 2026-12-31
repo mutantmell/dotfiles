@@ -11,6 +11,16 @@ metadata:
   name: publish-network
 rules:
   - apiGroups:
+      - apiextensions.k8s.io
+    resources:
+      - customresourcedefinitions
+    resourceNames:
+      - network-attachment-definitions.k8s.cni.cncf.io
+    verbs:
+      - get
+      - create
+      - patch
+  - apiGroups:
       - source.toolkit.fluxcd.io
     resources:
       - helmrepositories

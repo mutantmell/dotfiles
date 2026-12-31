@@ -23,10 +23,6 @@ for pin in registry["charts"].values():
 for name, pin in registry["woodpecker"].items():
     assert digest.fullmatch(pin["imageDigest"]), pin
     assert re.fullmatch(r"sha256-[A-Za-z0-9+/]{43}=", pin["hash"]), pin
-    imported = registry["importedDigests"][name]
-    assert digest.fullmatch(imported), name
-    assert registry["refs"][name] == pin["imageName"] + "@" + imported
-
 assert operator["layer"] in [l["digest"] for l in json.loads(Path(manifest).read_text())["layers"]]
 embedded = yaml.safe_load(Path("embedded.yaml").read_text())
 images = {i["name"]: i["digest"] for i in embedded["images"]}

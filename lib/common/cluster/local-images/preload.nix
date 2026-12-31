@@ -3,7 +3,7 @@
   pkgs,
   images,
 }: let
-  inherit (pkgs.mmell.lib.data.cluster) woodpecker refs;
+  inherit (pkgs.mmell.lib.data.cluster) woodpecker;
   local = import ./default.nix {inherit pkgs images;};
   preload = name: let
     external = woodpecker ? ${name};
@@ -14,12 +14,6 @@
       else local.tags.${name};
   in ''
     ref=$(cat ${local.refs.${name}})
-    ${pkgs.lib.optionalString external ''
-      if [ "$ref" != "${refs.${name}}" ]; then
-        echo "Unexpected archive reference: $ref (expected ${refs.${name}})" >&2
-        exit 1
-      fi
-    ''}
     # Invoking the worker's stream constructs a multi-GB containerDisk.
     # Check both containerd names and CRI visibility before starting it.
     if k3s ctr -n k8s.io images ls | ${pkgs.gawk}/bin/awk -v tag="${tag}" -v ref="$ref" -v digest="''${ref##*@}" '

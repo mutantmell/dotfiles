@@ -6,8 +6,8 @@ spec:
   interval: 1h
   url: oci://quay.io/jetstack/charts/cert-manager
   ref:
-    digest: sha256:294a761ca972ea11ae79b9219960ca13a5337a1cbb550604c151586d266159eb
-  # The first layer is provenance. Preserve the Jetstack archive byte-for-byte.
+    digest: sha256:dbc23aaa355e78f3c7e0d4d0fdeb677935bcd5d999b02675d05ee57a7c134016
+  # Select the chart by media type to preserve the Jetstack archive byte-for-byte.
   layerSelector:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy

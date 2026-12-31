@@ -132,13 +132,17 @@ rendered inventory, image pins, publisher permissions and dependency order.
 Verify guest traffic and independent recovery on the target platform.
 The one-time adoption rehearsals have been retired.
 
-Flux fetches `rke2-multus` version `v4.2.411` from
-[Rancher’s Helm repository](https://rke2-charts.rancher.io/index.yaml).
-Fresh fetches require upstream access over the ordinary pod network.
-Git pins the version. The migration checks the fetched chart digest against
-the original Nix pin before retiring the old writer. The static check renders
-the same pinned chart.
+Flux fetches the [selected Multus chart](../hosts/erebonia/kubernetes/workloads/multus-chart/chart.yaml)
+from [Rancher’s Helm repository](https://rke2-charts.rancher.io/index.yaml).
+The 4.3 chart ships CRDs separately. The chart root applies only
+`templates/customResourceDefinition.yaml` from the matching
+[rke2-multus-crd archive](https://rke2-charts.rancher.io/assets/rke2-multus-crd/rke2-multus-crd-4.3.215.tgz).
+Keep the Helm retention annotation and the Flux prune guard. Before switching,
+verify the outgoing Helm manifest retains the NetworkAttachmentDefinition CRD.
+Afterwards verify its UID, the guest attachment and live guest connectivity.
+Keep chart object names stable across upgrades.
+Use the original adoption checkout for legacy transfer scripts.
 
-The [KubeVirt v1.8.3 operator manifest](https://github.com/kubevirt/kubevirt/releases/download/v1.8.3/kubevirt-operator.yaml)
+The [KubeVirt v1.10.0 operator manifest](https://github.com/kubevirt/kubevirt/releases/download/v1.10.0/kubevirt-operator.yaml)
 is vendored unmodified with its [upstream Apache 2.0 license](../kubernetes/bases/kubevirt-operator/LICENSE).
 Apply local image pins through the Kustomize overlay.

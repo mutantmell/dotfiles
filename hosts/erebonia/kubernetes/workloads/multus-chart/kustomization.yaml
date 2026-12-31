@@ -3,3 +3,4 @@ kind: Kustomization
 resources:
   - repository.yaml
   - chart.yaml
+  - network-attachment-definition.yaml

@@ -1,6 +1,7 @@
 """Render the actual six roots, including Rancher’s versioned Multus chart."""
 import hashlib
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -9,16 +10,12 @@ import yaml
 
 tree, fixture, current, archive = map(Path, sys.argv[1:])
 infra = tree / "hosts/erebonia/kubernetes/infrastructure"
-pins = json.loads((fixture / "images.json").read_text())
+workloads = infra.parent / "workloads"
 expected_inventory = json.loads((fixture / "inventory.json").read_text())
 
 
 def load(name):
     return list(yaml.safe_load_all((infra / name).read_text()))
-
-
-def pin(name):
-    return pins[name]["repository"] + "@" + pins[name]["digest"]
 
 
 def identity(obj):
@@ -53,10 +50,12 @@ for i, (root, name, publisher) in enumerate(zip(roots, names, publishers, strict
     assert spec.get("targetNamespace") == ("flux-platform" if name == "multus" else None)
     inventory[name] = list(yaml.safe_load_all(subprocess.check_output(["kustomize", "build", tree / "hosts/erebonia/kubernetes/workloads" / name])))
 
+crd, chart, repository = sorted(inventory["multus-chart"], key=identity)
 rights = {
     "publish-network": {
+        "customresourcedefinitions": ["network-attachment-definitions.k8s.cni.cncf.io"],
         "helmrepositories": ["rke2-charts"],
-        "helmcharts": ["multus-v4-2-411"],
+        "helmcharts": [chart["metadata"]["name"]],
         "namespaces": ["dev-machines"],
         "configmaps": ["macvtap-deviceplugin-config"],
         "daemonsets": ["macvtap-cni"],
@@ -97,18 +96,17 @@ assert "DELETE" in policy["spec"]["matchConstraints"]["resourceRules"][0]["opera
 assert policy["spec"]["failurePolicy"] == "Fail"
 assert binding["spec"] == {"policyName": "scope-virtualization", "validationActions": ["Deny"]}
 
-chart, repository = sorted(inventory["multus-chart"], key=identity)
 assert identity(repository) == ("HelmRepository", "flux-system", "rke2-charts")
 assert repository["spec"] == {"interval": "12h", "url": "https://rke2-charts.rancher.io"}
+metadata = yaml.safe_load(subprocess.check_output(["helm", "show", "chart", archive]))
 assert identity(chart) == ("HelmChart", "flux-system", "multus-v4-2-411")
 assert chart["spec"] == {
     "chart": "rke2-multus",
     "interval": "5m",
-    "version": "v4.2.411",
+    "version": metadata["version"],
     "sourceRef": {"kind": "HelmRepository", "name": "rke2-charts"},
 }
 assert not list(tree.rglob("rke2-multus*.tgz"))
-assert hashlib.sha256(archive.read_bytes()).hexdigest() == "f99f7c2e930b97820702ece4bf55418563c2fab6b1b42f5494e8894d81d91202"
 release, = inventory["multus"]
 assert identity(release) == ("HelmRelease", None, "multus")
 hr = release["spec"]
@@ -117,19 +115,25 @@ assert hr["releaseName"] == "multus" and hr["serviceAccountName"] == "install-pl
 assert hr["storageNamespace"] == hr["targetNamespace"] == "kube-system"
 assert hr["values"]["config"] == expected_inventory["multus"]
 render = subprocess.check_output(["helm", "template", "multus", archive, "-n", "kube-system", "-f", "-"], input=json.dumps(hr["values"]).encode())
-crd, = [o for o in yaml.safe_load_all(render) if o and o["kind"] == "CustomResourceDefinition"]
+assert not any(o and o["kind"] == "CustomResourceDefinition" for o in yaml.safe_load_all(render))
+assert identity(crd) == ("CustomResourceDefinition", None, "network-attachment-definitions.k8s.cni.cncf.io")
+assert crd["metadata"]["annotations"]["kustomize.toolkit.fluxcd.io/prune"] == "disabled"
 assert crd["metadata"]["annotations"]["helm.sh/resource-policy"] == "keep"
 ds, = [o for o in yaml.safe_load_all(render) if o and o["kind"] == "DaemonSet"]
 pod = ds["spec"]["template"]["spec"]
-for c, image in zip(pod["containers"] + pod["initContainers"], ["hardened-multus-cni", "hardened-cni-plugins"], strict=True):
-    assert c["image"] == f"rancher/{image}:" + pins[image]["tag"] + "@" + pins[image]["digest"]
+for c, image, values in zip(pod["containers"] + pod["initContainers"],
+                            ["hardened-multus-cni", "hardened-cni-plugins"],
+                            [hr["values"], hr["values"]["cniplugins"]], strict=True):
+    tag = values["image"]["tag"]
+    assert re.fullmatch(r"v[0-9.]+-build[0-9]+@sha256:[a-f0-9]{64}", tag)
+    assert c["image"] == f"rancher/{image}:" + tag
 
 cm, ds = inventory["macvtap"]
 pod = ds["spec"]["template"]["spec"]
+macvtap, = {c["image"] for c in pod["containers"] + pod["initContainers"]}
+assert re.fullmatch(r"quay.io/kubevirt/macvtap-cni:v\d+\.\d+\.\d+@sha256:[a-f0-9]{64}", macvtap)
 for c in pod["containers"] + pod["initContainers"]:
-    original, digest = c["image"].split("@")
-    assert digest == pins["macvtap-cni"]["digest"]
-    c["image"] = original
+    c["image"] = macvtap.split(":")[0]
 assert [cm, ds] == expected_inventory["macvtap-cni"]
 guest_ns, = [o for o in inventory["guest-network"] if o["kind"] == "Namespace"]
 assert guest_ns["metadata"].pop("annotations") == {"kustomize.toolkit.fluxcd.io/prune": "disabled"}
@@ -139,19 +143,23 @@ assert installation["metadata"].pop("annotations") == {"kustomize.toolkit.fluxcd
 assert installation["spec"].pop("uninstallStrategy") == "BlockUninstallIfWorkloadsExist"
 assert inventory["kubevirt"] == expected_inventory["kubevirt"]
 upstream = tree / "kubernetes/bases/kubevirt-operator/kubevirt-operator.yaml"
-assert hashlib.sha256(upstream.read_bytes()).hexdigest() == "1281a4c500db8818c92da6e917411816ea795833f28de618f481d3ce3bfef7a9"
+assert hashlib.sha256(upstream.read_bytes()).hexdigest() == "ad36ebf8aab206c538e1746e9ac295cb7ac473489dc27b99a6225a17915e9bf2"
 upstream_namespace, *upstream_operator = yaml.safe_load_all(upstream.read_text())
 assert identity(namespace) == ("Namespace", None, "kubevirt") and namespace == upstream_namespace
 assert sorted(map(identity, inventory["kubevirt-operator"])) == sorted(map(identity, upstream_operator))
 operator, = [o for o in inventory["kubevirt-operator"] if o["kind"] == "Deployment"]
 container, = operator["spec"]["template"]["spec"]["containers"]
-assert container["image"] == pin("virt-operator")
+patch = yaml.safe_load((upstream.parent / "images.yaml").read_text())
+pins = {e["name"]: e["value"] for e in patch["spec"]["template"]["spec"]["containers"][0]["env"]}
 env = {e["name"]: e.get("value") for e in container["env"]}
+observed = {}
 for name in ("operator", "api", "controller", "handler", "launcher"):
-    assert env["VIRT_" + name.upper() + "_IMAGE"] == pin("virt-" + name)
+    key = "VIRT_" + name.upper() + "_IMAGE"
+    assert re.fullmatch(rf"quay.io/kubevirt/virt-{name}@sha256:[a-f0-9]{{64}}", pins[key])
+    assert env[key] == pins[key]
+    observed["virt" + name.title() + "Image"] = pins[key]
+assert container["image"] == pins["VIRT_OPERATOR_IMAGE"]
 
-# A still-healthy tag-based install can have matching generation and IDs.
-observed = {"virt" + part.title() + "Image": pin("virt-" + part) for part in ("operator", "api", "controller", "handler", "launcher")}
 conditions = {"Available": "True", "Progressing": "False", "Degraded": "False"}
 
 

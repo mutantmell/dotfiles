@@ -25,18 +25,18 @@ spec:
       enabled: true
     replicaCount: 1
     image:
-      digest: sha256:b8ba5a5d5cd1d9fd8276e900e0a9173b5b8a57bb30a147cffb34b1d33c9b9ab0
+      digest: sha256:cf1702d844d598bb53e8a4dd4effe4f841b3794859283f82fb8f450dd0e46802
     webhook:
       replicaCount: 1
       image:
-        digest: sha256:2efc99557cf53745f06d9485d64974ab798339a4f08fce68453fff86f4f62792
+        digest: sha256:22153db422d5069ee492b77d62891e4b8b9ab9dd11f18eaee0ff24d4af89ee5b
     cainjector:
       replicaCount: 1
       image:
-        digest: sha256:9459fdf3a31d38b8f482c3975babec3d6150e320998208052a0a751763f64dc7
+        digest: sha256:bdadc8b553f396f148ad62586b573f8faf47a1e4fc4891114374e1ac387aa7ca
     acmesolver:
       image:
-        digest: sha256:c391aa61f7fc5cef0315c30dbc9e228c92a75a8dc3d28d5f8bdfef3ea558196a
+        digest: sha256:e2ee200a9dbff9adc03965c64177513412deae42f7a5b838f75567b58c5b9cbb
     startupapicheck:
       image:
-        digest: sha256:0839111a33ea8da166017acad85b15404197bb7e8f791e977474413f8c96cd5e
+        digest: sha256:311055fc234654f6a1fa2d2ab3056e4e50c78bd5bad8874122da53ff19cb151b

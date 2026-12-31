@@ -62,9 +62,10 @@ releases["kyverno"]["spec"]["suspend"] = False
 admin = proposed["infrastructure"]
 role = admin["flux-system_publish-ci-chart_rbac.authorization.k8s.io_Role"]
 rule = next(rule for rule in role["rules"] if "helmcharts" in rule["resources"])
+current_chart = releases["kyverno"]["spec"]["chartRef"]["name"]
 rule["resourceNames"] = ["kyverno-next"]
-assert any("kyverno-3-8-1" in error for error in check())
-rule["resourceNames"].append("kyverno-3-8-1")
+assert any(current_chart in error for error in check())
+rule["resourceNames"].append(current_chart)
 assert not check()
 
 child = "flux-system_runtimeclasses_kustomize.toolkit.fluxcd.io_Kustomization"

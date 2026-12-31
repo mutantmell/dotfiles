@@ -36,7 +36,7 @@ class Fixture(rpc.WoodpeckerServicer, rpc.WoodpeckerAuthServicer):
         return pb.AuthResponse(agent_id=1, access_token="test-only")
 
     def Version(self, request, context):
-        return pb.VersionResponse(grpc_version=16, server_version="3.15.0")
+        return pb.VersionResponse(grpc_version=16, server_version=sys.argv[3])
 
     def RegisterAgent(self, request, context):
         print("Registered", request.info)

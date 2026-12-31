@@ -60,15 +60,20 @@ for name, filename, dependencies in [
         assert "decryption" not in spec
 
 assert namespaces == {"woodpecker-builds", "woodpecker-system", "woodpecker-ci-workers"}
-chart = inventory["HelmChart", "kyverno-3-8-1"]["spec"]
-assert chart["version"] == "3.8.1" and chart["chart"] == "kyverno"
+chart_name = inventory["HelmRelease", "kyverno"]["spec"]["chartRef"]["name"]
+chart = inventory["HelmChart", chart_name]["spec"]
+assert re.fullmatch(r"\d+\.\d+\.\d+", chart["version"]) and chart["chart"] == "kyverno"
 release = inventory["HelmRelease", "kyverno"]["spec"]
 assert release["values"]["crds"]["annotations"]["helm.sh/resource-policy"] == "keep"
 assert release["targetNamespace"] == release["storageNamespace"] == release["releaseName"] == "kyverno"
-assert release["chartRef"] == {"kind": "HelmChart", "namespace": "flux-system", "name": "kyverno-3-8-1"}
+assert release["chartRef"] == {"kind": "HelmChart", "namespace": "flux-system", "name": chart_name}
 assert release["serviceAccountName"] == "install-platform"
-for name in ("container", "initContainer"):
-    assert re.fullmatch(r"v1\.18\.1@sha256:[0-9a-f]{64}", release["values"]["admissionController"][name]["image"]["tag"])
+values = release["values"]
+assert values["webhooksCleanup"]["image"] == values["test"]["image"]
+images = [values["admissionController"][key] for key in ("container", "initContainer")] + [values["test"]]
+tags = [item["image"]["tag"] for item in images]
+assert len({tag.split("@")[0] for tag in tags}) == 1
+assert all(re.fullmatch(r"v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", tag) for tag in tags)
 
 deployment = inventory["Deployment", "woodpecker-agent"]["spec"]
 assert deployment["replicas"] == 1 and deployment["strategy"] == {"type": "Recreate"}

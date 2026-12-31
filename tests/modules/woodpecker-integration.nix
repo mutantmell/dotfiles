@@ -18,15 +18,17 @@
     archives = ciArchives;
   }) images repositories;
   inherit (import ../../hosts/erebonia/k3s/flux-bootstrap.nix {inherit pkgs;}) bootstrapModule archives;
-  kyvernoImage = name: imageDigest: hash:
-    pkgs.dockerTools.pullImage {
-      imageName = "reg.kyverno.io/kyverno/${name}";
-      inherit imageDigest hash;
-      finalImageTag = "v1.18.1";
-    };
+  inherit (import ../lib/workload-pins.nix {inherit lib;}) kyverno;
+  agentTag = pkgs.mmell.lib.data.cluster.woodpecker.agent.finalImageTag;
+  kyvernoImage = name: pin: hash:
+    pkgs.dockerTools.pullImage (pin
+      // {
+        imageName = "reg.kyverno.io/kyverno/${name}";
+        inherit hash;
+      });
   # Generate exactly the RPC contract spoken by the pinned agent.
   protocol = pkgs.fetchurl {
-    url = "https://raw.githubusercontent.com/woodpecker-ci/woodpecker/v3.15.0/rpc/proto/woodpecker.proto";
+    url = "https://raw.githubusercontent.com/woodpecker-ci/woodpecker/${agentTag}/rpc/proto/woodpecker.proto";
     hash = "sha256-ybE1dnxGo73vimL5ryQxwfTVRTNTPhwFc/4Y+d0Rzwg=";
   };
   python = pkgs.python3.withPackages (p: [p.grpcio p.grpcio-tools]);
@@ -50,10 +52,9 @@
       copyToRoot = pkgs.writeTextDir "marker" "outside";
     };
   };
-  chart = pkgs.mmell.lib.data.cluster.charts.kyverno;
   package = pkgs.fetchurl {
-    url = "${chart.repo}/kyverno-${chart.version}.tgz";
-    inherit (chart) hash;
+    url = "https://kyverno.github.io/kyverno/kyverno-${kyverno.version}.tgz";
+    hash = "sha256-9v5xhFRNXi7jOneAjAnmeqYDzmVgzBlwOP3jHXJ8hh4=";
   };
   tree = pkgs.runCommand "ci-fixture" {nativeBuildInputs = [pkgs.yq-go];} ''
     cp -r ${resolved} "$out"
@@ -84,7 +85,7 @@ in
     nodes.machine = {config, ...}: let
       chartRepo = pkgs.runCommand "kyverno-helm-repository" {nativeBuildInputs = [pkgs.kubernetes-helm];} ''
         mkdir -p "$out"
-        cp ${package} "$out/kyverno-${chart.version}.tgz"
+        cp ${package} "$out/kyverno-${kyverno.version}.tgz"
         helm repo index "$out"
       '';
     in {
@@ -139,8 +140,8 @@ in
           archives
           ++ [
             config.services.k3s.package.airgap-images
-            (kyvernoImage "kyverno" "sha256:dcd8cf6de2158cd8334fc728f9c4eb521e2c006320a59d69a9b91af87ac8f41c" "sha256-YPo68cHZna4LLP2m9n2OzxlBHXhBZ/nK4xQcjCRUU1o=")
-            (kyvernoImage "kyvernopre" "sha256:e72b2309cde1d77de494c17e519dfe1dff9c1ee4d64327e80298a018bb612628" "sha256-ML8q1jDmZG+FwZZ36ZMCh+fI0mkfInQMMklKT+keTWQ=")
+            (kyvernoImage "kyverno" kyverno.controller "sha256-MtsUEcscOgmehTDEYKuR8nuV+DfYLSqvxhrR/oXrr38=")
+            (kyvernoImage "kyvernopre" kyverno.init "sha256-BAbsBrhS4iuYGm2JaevkVTLJ+j8jdnjJaJX0F6/fXmg=")
           ];
       };
     };
@@ -161,7 +162,7 @@ in
               machine.fail("k3s crictl inspecti " + ref)
               machine.succeed("k3s crictl pull " + ref, "k3s crictl inspecti " + ref)
           machine.succeed("ip addr add 192.0.2.1/32 dev lo")
-          machine.succeed("${python}/bin/python -u ${coordinator}/server.py ${images.dotfilesCiNix.reference} ${images.pluginGitInternalCa.reference} >/tmp/rpc.log 2>&1 &")
+          machine.succeed("${python}/bin/python -u ${coordinator}/server.py ${images.dotfilesCiNix.reference} ${images.pluginGitInternalCa.reference} ${lib.removePrefix "v" agentTag} >/tmp/rpc.log 2>&1 &")
           flux = k + "-n flux-system "
           check = "PATH=${pkgs.jq}/bin:$PATH bash ${../../scripts/check-woodpecker-admission.sh}"
           with subtest("Bootstrap the agent and policies through Flux"):

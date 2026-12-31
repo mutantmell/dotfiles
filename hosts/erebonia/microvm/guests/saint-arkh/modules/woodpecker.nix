@@ -3,18 +3,8 @@
   pkgs,
   ...
 }: let
-  # Workflow labels select agents. The only image input here is for Git checkout.
-  # The agent runs the plugin, so localhost refers to the Erebonia node.
   inherit (import ../../../../k3s/registry-images.nix {inherit pkgs;}) images;
-  cloneEnv = pkgs.runCommand "woodpecker-clone.env" {} ''
-    ref=$(cat ${images.pluginGitInternalCa.reference})
-    # The server chooses the fallback for workflows without a clone step
-    # and which plugins may receive Git credentials. The local KVM backend
-    # uses the separate plugin-git executable.
-    [[ $ref =~ ^localhost:5000/woodpecker-plugin-git@sha256:[0-9a-f]{64}$ ]] || exit 1
-    echo "WOODPECKER_DEFAULT_CLONE_PLUGIN=$ref" > "$out"
-    echo "WOODPECKER_PLUGINS_TRUSTED_CLONE=$ref,plugin-git" >> "$out"
-  '';
+  imageEnv = import ../../../../k3s/woodpecker-environment.nix {inherit pkgs images;};
 in {
   services.woodpecker-server = {
     enable = true;
@@ -33,7 +23,7 @@ in {
       WOODPECKER_FORGEJO = "true";
       WOODPECKER_FORGEJO_URL = "https://forgejo.internal";
     };
-    environmentFile = [config.sops.templates."woodpecker-server.env".path cloneEnv];
+    environmentFile = [config.sops.templates."woodpecker-server.env".path imageEnv];
   };
 
   services.nginx = {

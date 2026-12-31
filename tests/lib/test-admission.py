@@ -3,10 +3,11 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from string import Template
 
 import yaml
 
-source, workflow = sys.argv[1:]
+source, workflow, image_env = sys.argv[1:]
 policies = Path("policies")
 policies.mkdir()
 for policy in json.loads(Path(source).read_text())["items"]:
@@ -19,12 +20,18 @@ for policy in json.loads(Path(source).read_text())["items"]:
         clone, = [ref for ref in allowed if ref.startswith("localhost:5000/woodpecker-plugin-git@sha256:")]
 
 # The manual probe must exercise the CA-enabled plugin and the actual CI toolchain.
+server = dict(line.split("=", 1) for line in Path(image_env).read_text().splitlines())
+assert server["WOODPECKER_DEFAULT_CLONE_PLUGIN"] == clone
+assert server["WOODPECKER_PLUGINS_TRUSTED_CLONE"] == clone + ",plugin-git"
+variables = dict(pair.split(":", 1) for pair in server["WOODPECKER_ENVIRONMENT"].split(","))
 smoke = yaml.safe_load(Path(workflow).read_text())
+for step in smoke["clone"] + smoke["steps"]:
+    step["image"] = Template(step["image"]).substitute(variables)
 toolchain, = [ref for ref in allowed if ref.startswith("localhost:5000/dotfiles-ci-nix@sha256:")]
 assert [step["image"] for step in smoke["clone"]] == [clone]
 assert [step["image"] for step in smoke["steps"]] == [toolchain]
 
-# Woodpecker v3.15.0 pipeline/backend/kubernetes/pod.go, podInitContainer.
+# Woodpecker pipeline/backend/kubernetes/pod.go, podInitContainer.
 init = {
     "name": "init-clone",
     "image": "busybox:stable-musl",

@@ -29,7 +29,7 @@ spec:
           envFrom:
             - configMapRef:
                 name: macvtap-deviceplugin-config
-          image: quay.io/kubevirt/macvtap-cni:v0.13.1@sha256:a05104ac3ba7c2cd02358cd0be202467f150f82d982ad1d56c5881704d0844d5
+          image: &image quay.io/kubevirt/macvtap-cni:v0.13.2@sha256:aee6d9beb458fa76b0eab34335e2b528ad9eaff74b87be2fd62658ba77cbfa87
           imagePullPolicy: IfNotPresent
           livenessProbe:
             exec:
@@ -65,7 +65,7 @@ spec:
             - cp
             - /macvtap-cni
             - /host/opt/cni/bin/macvtap
-          image: quay.io/kubevirt/macvtap-cni:v0.13.1@sha256:a05104ac3ba7c2cd02358cd0be202467f150f82d982ad1d56c5881704d0844d5
+          image: *image
           imagePullPolicy: IfNotPresent
           name: install-cni
           resources:

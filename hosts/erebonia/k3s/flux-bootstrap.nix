@@ -5,7 +5,7 @@ import ../../../lib/common/cluster/flux-bootstrap.nix {
   host = "erebonia";
   # Skopeo OCI layouts for the offline bootstrap.
   preloadHashes = {
-    flux-operator = "sha256-9nahXJwJaUA6UHja2ec1iG78GIAiVJlTlmmXdbsjO+U=";
+    flux-operator = "sha256-z+eOZgDOYiA8t1YKEsZLia/8ux4MEdsKUvQJQFXRo4A=";
     helm-controller = "sha256-auASSoa+4Kjed3w527DPRzk5zqPamZgJoCZ1We+Aq54=";
     kustomize-controller = "sha256-4vG09R+5p1ocS9dOkH3E8lNe+InneH7g6k0p4E0CWP0=";
     notification-controller = "sha256-jHQJ/gZkNdf9LxRgvblbXm4bEtHg0q+/WL1qRnjL75I=";

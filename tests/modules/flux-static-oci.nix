@@ -8,7 +8,7 @@
   # Its ConfigMap and Helm storage Secret prove that an uninstall actually ran.
   chartRepo = pkgs.runCommand "retirement-chart" {nativeBuildInputs = [pkgs.kubernetes-helm];} ''
     mkdir -p "$out" kyverno/templates
-    printf 'apiVersion: v2\nname: kyverno\nversion: 3.8.1\n' > kyverno/Chart.yaml
+    printf 'apiVersion: v2\nname: kyverno\nversion: ${(import ../lib/workload-pins.nix {inherit (pkgs) lib;}).kyverno.version}\n' > kyverno/Chart.yaml
     printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: uninstall-proof}\n' > kyverno/templates/proof.yaml
     helm package kyverno -d "$out"
     helm repo index "$out"

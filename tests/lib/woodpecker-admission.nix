@@ -1,11 +1,12 @@
 {
   pkgs,
   policies,
+  imageEnv,
 }: let
-  # Match the appVersion of Erebonia's Kyverno chart 3.8.1.
+  version = (import ./workload-pins.nix {inherit (pkgs) lib;}).kyverno.controller.finalImageTag;
   cli = pkgs.fetchurl {
-    url = "https://github.com/kyverno/kyverno/releases/download/v1.18.1/kyverno-cli_v1.18.1_linux_x86_64.tar.gz";
-    hash = "sha256-Xmu6nKhb7sbJPpTKf7CXKmbfOy5nY2oIvvCQzT/GU1w=";
+    url = "https://github.com/kyverno/kyverno/releases/download/${version}/kyverno-cli_${version}_linux_x86_64.tar.gz";
+    hash = "sha256-NX6vHfi8JN3Vpzl5+t6q5qAy6HEPEa8mQil1bklWv0o=";
   };
 in
   pkgs.runCommand "woodpecker-admission" {
@@ -13,6 +14,6 @@ in
   } ''
     export HOME=$TMPDIR
     tar -xzf ${cli} kyverno
-    python ${./test-admission.py} ${policies} ${../../.woodpecker/k8s-workspace-smoke.yml}
+    python ${./test-admission.py} ${policies} ${../../.woodpecker/k8s-workspace-smoke.yml} ${imageEnv}
     touch "$out"
   ''

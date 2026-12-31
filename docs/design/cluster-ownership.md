@@ -295,7 +295,7 @@ cat "$out/erebonia/flux-bootstrap.yaml"
 
 The first build needs access to the pinned chart and image artifacts or a populated Nix cache. The validation step runs without a cluster or network. It reads the same bootstrap output shown above, renders the actual Helm archives including hooks, validates FluxInstance against the packaged CRD and compares the four controller digests with the selected Operator image's embedded distribution. For an Operator update, record its Linux amd64 manifest digest, the digest of the layer containing `data/flux-images/v<version>/upstream-alpine.yaml` and the selected controller digests. Verify running workloads separately during the lifecycle test. A chart-only comparison holds the Operator image fixed while changing the chart archive. The chart hash and version in Helm values make that change visible despite the stable k3s chart URL.
 
-[Kyverno](../../hosts/erebonia/kubernetes/workloads/kyverno/release.yaml) uses the upstream HelmRepository, an exact chart version and digest-pinned admission images. The migration checks the upstream archive against the original release. The same-version transfer disables the chart’s CRD migration hook. Review CRD conversion and hook requirements before changing versions.
+[Kyverno](../../hosts/erebonia/kubernetes/workloads/kyverno/release.yaml) uses the upstream HelmRepository, an exact chart version and digest-pinned admission images. Keep the chart on the 3.9 series until [the CEL migration](https://forgejo.internal/mutantmell-net/dotfiles/issues/441) is accepted. Kyverno 1.20 stops enforcing ClusterPolicy. Verify the replacement policies under a drain before retiring the legacy rules. Review CRD conversion and hook requirements before changing versions.
 
 ### Testing the bootstrap in a VM
 
@@ -352,7 +352,7 @@ Before switching distributions, compare each installed CRD's `status.storedVersi
 
 - Erebonia and the Flux and Woodpecker VM tests share `pkgs.mmell.k3s`, currently k3s 1.36 from locked Nixpkgs.
 - Nix supplies verified archives for Flux bootstrap. After adoption, Flux fetches cert-manager from the Git-selected OCI digest. Staging retires the active Nix chart selection. Erebonia selects the source, Kustomize, Helm and notification controllers from the Operator’s pinned embedded distribution. Other chart-managed images still need qualification during add-on migration.
-- The [virtualization handoff](../virtualization-handoff.md) uses a version-pinned Multus chart from Rancher’s HelmRepository and the Git-packaged KubeVirt operator release. The `flux-bootstrap-guards` check verifies release hashes and rendered Linux amd64 pins for both network plugins and the operator, API, controller, handler and launcher.
+- The [virtualization handoff](../virtualization-handoff.md) uses a version-pinned Multus chart from Rancher’s HelmRepository and the Git-packaged KubeVirt operator release. The `flux-bootstrap-guards` check verifies release hashes and rendered digest references for both network plugins and the operator, API, controller, handler and launcher.
 
 ### Woodpecker images
 
@@ -360,14 +360,19 @@ Before switching distributions, compare each installed CRD's `status.storedVersi
 publishes six [Nix-built images](../../hosts/erebonia/k3s/woodpecker-images.nix).
 The [OCI helper](../../lib/common/cluster/static-oci/image.nix) returns each
 layout for Nginx and a file containing its digest-qualified pull reference.
-The two consumers of `images.pluginGitInternalCa.reference` use it independently.
+Update each upstream Woodpecker image once in [cluster.nix](../../lib/common/data/cluster.nix).
+Set its release tag, registry digest and Nix archive hash. The tag selects
+the agent protocol fixture or names the derived internal-CA plugin.
+The archive hash verifies the fetched bytes. The local registry digest is
+computed from the published layout. Two consumers use these references.
 
 - [Cluster packaging](../../hosts/erebonia/k3s/cluster-tree.nix) inserts
   the reference into the Kyverno allowlist that Flux reconciles. The same
   packaging step fills the agent and worker image slots from their own publications.
 - [Saint-Arkh](../../hosts/erebonia/microvm/guests/saint-arkh/modules/woodpecker.nix)
-  reads just the Git checkout image reference. It can build its configuration
-  without the worker disk or a live cluster. The address `localhost:5000`
+  reads the checkout and CI toolchain references. Its [environment file](../../hosts/erebonia/k3s/woodpecker-environment.nix)
+  supplies the default and trusted clone plugin and makes both public image
+  references available for workflow substitution. This needs no worker disk or live cluster. The address `localhost:5000`
   refers to the node pulling the image on Erebonia.
 
 The [server default](https://woodpecker-ci.org/docs/administration/configuration/server#default_clone_plugin)
@@ -378,7 +383,9 @@ default image to this list. Review changes to the plugin build as trusted code.
 
 Both workflows here explicitly choose their clone step. The
 [Kubernetes smoke test](../../.woodpecker/k8s-workspace-smoke.yml) requests
-`backend: kubernetes` and pins the internal-CA image. The
+`backend: kubernetes` and uses `EREBONIA_CLONE_IMAGE` and `EREBONIA_BUILD_IMAGE`
+from the server at compile time. Activate the matching Saint-Arkh configuration
+before running this workflow. The
 [full checks](../../.woodpecker/full-checks.yml) request `runner: nixos-kvm`
 and use the worker’s local `plugin-git` executable. The server learns these
 step choices from the workflow files when it compiles a run.
@@ -393,10 +400,10 @@ each step to its resolved reference. Update source digest, archive hash and
 tag together when changing an external image. The source digest identifies
 the upstream image. The final served digest identifies the OCI conversion.
 
-Woodpecker agent 3.15.0 creates a workspace init container for some non-root steps. In `woodpecker-builds`, Kyverno rewrites its `init-*` container from `busybox:stable-musl` with pull policy `Always` to the digest of `localhost:5000/woodpecker-workspace-init` with `IfNotPresent` before validating the pod. The helper contains only a static `/bin/mkdir` and defaults to UID/GID 1000. Woodpecker supplies the arguments `mkdir -p <working-directory>`. Its distinct image ID avoids sharing [kubelet pull records](https://kubernetes.io/docs/concepts/containers/images/#ensure-image-pull-credential-verification) with upstream BusyBox. Build steps still require approved digests. Run `woodpecker-admission` after agent or Kyverno updates and keep the test CLI aligned with the chart.
+The Kubernetes agent creates a workspace init container for some non-root steps. In `woodpecker-builds`, Kyverno rewrites its `init-*` container from `busybox:stable-musl` with pull policy `Always` to the digest of `localhost:5000/woodpecker-workspace-init` with `IfNotPresent` before validating the pod. The helper contains only a static `/bin/mkdir` and defaults to UID/GID 1000. Woodpecker supplies the arguments `mkdir -p <working-directory>`. Its distinct image ID avoids sharing [kubelet pull records](https://kubernetes.io/docs/concepts/containers/images/#ensure-image-pull-credential-verification) with upstream BusyBox. Build steps still require approved digests. Run `woodpecker-admission` after agent or Kyverno updates and keep the test CLI aligned with the chart.
 
 Follow the [drained rollout checks](#woodpecker-build-limits) while updating the helper and Kyverno policies. Use an approved build image for the workspace step. The helper has no shell. The dotfiles `nixos-kvm` workflow runs on a different backend and cannot verify workspace admission.
 
 The full x86_64 Linux suite runs `flux-static-oci` and `woodpecker-integration` one at a time to reserve memory for each KVM guest. The Woodpecker test also verifies admission protects the CI publisher and its RoleBindings in both namespaces. Run it alone with `./scripts/run-checks.sh woodpecker-integration`. Flux installs Kyverno and the Kubernetes backend from local source and Helm fixtures with preloaded Kyverno tags. It uses the actual Kyverno webhooks, policies, scheduler, runsc and build image. A [test coordinator](../../tests/modules/woodpecker-coordinator.py) uses the pinned agent protocol and synthetic credentials to submit three steps. The agent provisions a local-path workspace, runs a non-root write and read, then cleans up. The test repeats the rollout checks and submits modified copies of the generated pod for server-side dry-run denial.
 
-The fixture bypasses the Woodpecker server, workflow compiler and Git checkout. A real checkout on the drained lane remains necessary. Update the [VM's Kyverno image and RPC pins](../../tests/modules/woodpecker-integration.nix) with their corresponding chart or agent version. The pinned agent reports `next-0812d5e790` in its logs, matching the commit of the upstream `v3.15.0` tag.
+The fixture bypasses the Woodpecker server, workflow compiler and Git checkout. A real checkout on the drained lane remains necessary. The [integration VM](../../tests/modules/woodpecker-integration.nix) derives the RPC source tag from the agent and reads Kyverno image pins from the HelmRelease. Refresh the fixed-output hashes when fetched bytes change. The admission check resolves the smoke workflow against the same generated server environment and compares both images with the allowlist.

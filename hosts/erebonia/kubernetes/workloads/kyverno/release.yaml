@@ -27,10 +27,15 @@ spec:
       replicas: 1
       container:
         image:
-          tag: v1.18.1@sha256:dcd8cf6de2158cd8334fc728f9c4eb521e2c006320a59d69a9b91af87ac8f41c
+          tag: v1.19.2@sha256:c8c4dd09e720d2cd7fd24ca73ac28e46651001372f988e0cba3f2f612f04b955
       initContainer:
         image:
-          tag: v1.18.1@sha256:e72b2309cde1d77de494c17e519dfe1dff9c1ee4d64327e80298a018bb612628
+          tag: v1.19.2@sha256:27f3cc52e628559b56d08363b85316819802086c9808606914f7805a244148f4
+    webhooksCleanup:
+      image: &readiness
+        tag: v1.19.2@sha256:02600428e7c956e222f4376413525866ed9fec28e6bcb1222774ce6bf5fc904a
+    test:
+      image: *readiness
     backgroundController:
       enabled: false
     cleanupController:

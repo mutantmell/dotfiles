@@ -19,13 +19,14 @@
       };
     };
   publications = import ../../hosts/erebonia/k3s/registry-images.nix {inherit pkgs archives;};
-  # The coordinator needs only the clone plugin, even without a worker disk.
-  cloneOnly = import ../../hosts/erebonia/k3s/registry-images.nix {
+  # The coordinator needs the clone and toolchain references without a worker disk.
+  coordinator = import ../../hosts/erebonia/k3s/registry-images.nix {
     inherit pkgs;
-    archives = {inherit (archives) pluginGitInternalCa;};
+    archives = {inherit (archives) pluginGitInternalCa dotfilesCiNix;};
   };
+  environment = images: import ../../hosts/erebonia/k3s/woodpecker-environment.nix {inherit pkgs images;};
 in
-  assert cloneOnly.images.pluginGitInternalCa.reference.drvPath == publications.images.pluginGitInternalCa.reference.drvPath; {
+  assert (environment coordinator.images).drvPath == (environment publications.images).drvPath; {
     module = import ../../hosts/erebonia/k3s/delivery.nix {inherit pkgs publications;};
     refs = builtins.mapAttrs (_: image: image.reference) publications.images;
   }

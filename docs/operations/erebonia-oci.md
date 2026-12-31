@@ -58,11 +58,11 @@ start a fresh run with current image references. It should succeed. If it
 still fails to pull an image, compare the requested digest with the served
 images and admission allowlist before retrying.
 
-Replaying a historical job can still request a retired digest. For example,
-the [Kubernetes workspace pipeline](../../.woodpecker/k8s-workspace-smoke.yml)
-pins its clone and build images explicitly. A retry cannot update those
-pins. Choose a commit with current pins or update them through review.
-Historical runs have no guarantee of image availability.
+Previously compiled jobs can request retired digests. Start a fresh
+[Kubernetes workspace pipeline](../../.woodpecker/k8s-workspace-smoke.yml)
+after switching both systems so Woodpecker resolves the checkout and build
+references from the active server environment. Older commits with literal
+image pins still require their matching registry generation.
 
 ## Switch and check
 

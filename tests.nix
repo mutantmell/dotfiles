@@ -65,7 +65,7 @@ in {
             inherit pkgs;
             nixpkgs = null;
           };
-        }) policies;
+        }) policies imageEnv;
       };
     })
     // (lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {

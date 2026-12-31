@@ -41,7 +41,7 @@
                     }
                   }
                 ],
-                "image": "quay.io/kubevirt/macvtap-cni:v0.13.1",
+                "image": "quay.io/kubevirt/macvtap-cni",
                 "imagePullPolicy": "IfNotPresent",
                 "livenessProbe": {
                   "exec": {
@@ -89,7 +89,7 @@
             "initContainers": [
               {
                 "command": ["cp", "/macvtap-cni", "/host/opt/cni/bin/macvtap"],
-                "image": "quay.io/kubevirt/macvtap-cni:v0.13.1",
+                "image": "quay.io/kubevirt/macvtap-cni",
                 "imagePullPolicy": "IfNotPresent",
                 "name": "install-cni",
                 "resources": {
