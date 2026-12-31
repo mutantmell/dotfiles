@@ -82,7 +82,13 @@
         b)
           runtimeclasses runtimeclasses runsc
           ;;
-        c) :;;
+        c)
+          # Withdraw chart approval and the release together. The real Helm
+          # controller must still finish deleting the previously approved spec.
+          chart=$(yq '.spec.chartRef.name' ${workloads}/multus/release.yaml)
+          sed -i "s/object.spec.chartRef.name == '$chart'/false/" policies.yaml
+          grep -q '^[[:space:]]*false$' policies.yaml
+          ;;
       esac
       kustomize create --autodetect
       # Exercise production namespace retention even when platform.yaml goes away.

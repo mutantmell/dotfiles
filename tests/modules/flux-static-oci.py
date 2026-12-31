@@ -343,6 +343,14 @@ YAML""")
             assert_blocked(flux, "kustomization/retired", grants)
             assert_blocked(platform, "helmrelease/multus", "sa/install-platform clusterrolebinding/install-platform")
             machine.succeed(k + "-n kube-system wait --for=delete --timeout=120s configmap/uninstall-proof")
+            # Even the controller cannot retarget a terminating release.
+            invalid = (
+                platform + "patch helmrelease/multus --dry-run=server --type=merge "
+                "--as=system:serviceaccount:flux-system:helm-controller "
+                """-p '{"spec":{"chartRef":{"name":"unapproved"}}}' 2>&1"""
+            )
+            denial = machine.fail(invalid)
+            assert "Use the platform installer" in denial, denial
             set_hold(platform, "helmrelease/multus", False)
             set_hold(flux, "kustomization/retired", False)
         machine.wait_until_succeeds(

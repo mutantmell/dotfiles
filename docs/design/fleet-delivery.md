@@ -344,6 +344,14 @@ Inspect the named consumer, its finalizers, controller events and admission
 denial if this persists. Restore missing permissions or controllers and allow
 reconciliation to retry. Do not strip finalizers.
 
+A release can finish uninstalling after its chart approval disappears.
+For a terminating HelmRelease, `publish-platform` lets the Flux
+`helm-controller` service account remove its own finalizer while preserving
+the release spec and every other finalizer. This also handles retries after
+a successful uninstall. If an old release is stuck on that admission denial,
+activate the corrected policy and wait for the controller to retry. Verify
+the HelmRelease disappears and check the Helm storage and chart resources.
+
 Resume suspended HelmReleases and child Kustomizations before retirement.
 Admission blocks their deletion to avoid skipping cleanup, except for an
 explicit Orphan handoff of a child. The read-only KubeVirt health grants can
@@ -441,7 +449,8 @@ release contract and real publisher permissions. It never installs a CNI. It hol
 past one minute, interrupts the controller and checks uninstall and grant
 revocation. It checks suspended consumers and removal of read-only health
 grants with a shared publisher. Separate cases roll back during blocked
-retirement and skip a generation, reboot during cleanup and converge on the
+retirement and skip a generation, withdraw chart approval alongside the
+release, reboot during cleanup and converge on the
 new generation after the test hold is released without another activation.
 This exercise does not qualify the Woodpecker or KubeVirt workloads for
 migration. See [#429](https://forgejo.internal/mutantmell-net/dotfiles/issues/429)

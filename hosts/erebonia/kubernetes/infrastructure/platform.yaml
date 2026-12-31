@@ -72,13 +72,24 @@ spec:
     - expression: |
         request.operation != 'DELETE' || !has(oldObject.spec.suspend) || !oldObject.spec.suspend
       message: Resume the HelmRelease before deletion.
+    # The chart approval may disappear in the same revision as the release.
+    # Allow helm-controller to finish an accepted delete without authorizing
+    # the old chart for new installs or changes to the release spec.
     - expression: |
         request.operation == 'DELETE'
           ? request.userInfo.username == 'system:serviceaccount:flux-system:publish-platform' &&
             oldObject.spec.serviceAccountName == 'install-platform' &&
             oldObject.metadata.labels['kustomize.toolkit.fluxcd.io/name'] == oldObject.metadata.name &&
             oldObject.metadata.labels['kustomize.toolkit.fluxcd.io/namespace'] == 'flux-system'
-          :
+          : request.operation == 'UPDATE' &&
+            request.userInfo.username == 'system:serviceaccount:flux-system:helm-controller' &&
+            has(oldObject.metadata.deletionTimestamp) &&
+            object.spec == oldObject.spec &&
+            'finalizers.fluxcd.io' in oldObject.metadata.finalizers &&
+            (!has(object.metadata.finalizers) || !('finalizers.fluxcd.io' in object.metadata.finalizers)) &&
+            oldObject.metadata.finalizers.filter(f, f != 'finalizers.fluxcd.io') ==
+              (has(object.metadata.finalizers) ? object.metadata.finalizers : [])
+          ||
         object.spec.serviceAccountName == 'install-platform' &&
         object.spec.releaseName == object.metadata.name &&
         object.spec.targetNamespace != '' &&
