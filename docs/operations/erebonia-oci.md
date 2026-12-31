@@ -1,5 +1,9 @@
 # Switch Erebonia from Git and image preloads to local OCI
 
+For an OCI-based installation still running Kyverno, follow the
+[staged admission migration](native-build-admission.md) before selecting
+a generation that removes it.
+
 This procedure starts from a cluster already using the Flux infrastructure
 root and the separate CI image publisher. Finish any legacy AddOn transfers
 with their matching checkout first. A fresh installation skips retirement

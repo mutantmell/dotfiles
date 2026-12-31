@@ -1,5 +1,6 @@
 # Hand Erebonia CI to Flux
 
+> For a cluster running Kyverno, follow [native build admission](operations/native-build-admission.md).
 > For the current [OCI rollout and recovery](operations/erebonia-oci.md), use the
 > registry runbook. This historical procedure requires the Git-based checkout
 > and targets the former k3s AddOn layout. For the
@@ -107,8 +108,8 @@ backend checks, including after the next planned boot.
 
 The full x86_64 Linux suite runs `woodpecker-integration` with KVM.
 For a focused run, use `./scripts/run-checks.sh woodpecker-integration`.
-Flux installs Kyverno, build policies and the agent from local
-mirrors into an empty cluster. The RPC fixture exercises real Kubernetes
+Flux installs native build admission and the agent from the local
+OCI source into an empty cluster. The RPC fixture exercises real Kubernetes
 admission, gVisor execution and workspace cleanup.
 Use the operator checks above for the KubeVirt worker, actual credentials,
 server connection and both live jobs.

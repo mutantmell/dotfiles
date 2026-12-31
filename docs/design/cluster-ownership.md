@@ -159,7 +159,7 @@ For a persistent workstation such as [Edith](workstation-lifecycle.md#ownership)
 
 | Decision                                          | Owner                                                                                                                                                                                                                                                |
 | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Which runners exist and what they can run         | Flux reconciles the [agent](../../hosts/erebonia/kubernetes/workloads/woodpecker-agent/), [worker VM](../../hosts/erebonia/kubernetes/workloads/woodpecker-worker/) and [build policies](../../hosts/erebonia/kubernetes/workloads/build-policies/). |
+| Which runners exist and what they can run         | Flux reconciles the [agent](../../hosts/erebonia/kubernetes/workloads/woodpecker-agent/), [worker VM](../../hosts/erebonia/kubernetes/workloads/woodpecker-worker/) and [build policies](../../hosts/erebonia/kubernetes/infrastructure/ci/build-admission.yaml). |
 | Which runner gets a job                           | The workflow requests labels. The [server on Saint-Arkh](../../hosts/erebonia/microvm/guests/saint-arkh/modules/woodpecker.nix) queues work for matching registered agents.                                                                          |
 | Which Git plugin can receive checkout credentials | Saint-Arkh sets the [server clone policy](#woodpecker-images). The agent executes the clone step.                                                                                                                                                    |
 | Which image references are available              | [Erebonia’s OCI publications](../../hosts/erebonia/k3s/registry-images.nix) pair each image with its pull reference. Nginx serves the OCI layouts and k3s containerd pulls the selected images on Erebonia.                                          |
@@ -193,7 +193,7 @@ Drain the Kubernetes lane before rolling out the scheduler, policies, images or 
 Keep normal scheduling paused through these checks on Erebonia.
 
 1. Verify Nginx is active and the CI roots have applied the selected OCI digest. From the deployed checkout as root with `jq` installed, run [`./scripts/check-woodpecker-admission.sh`](../../scripts/check-woodpecker-admission.sh). Stop on any failure.
-2. Require all three ClusterPolicies Ready (`require-runsc-in-builds`, `pin-woodpecker-workspace-init` and `restrict-image-registry-in-builds`). The script checks that the first contains an enforcing `require-build-identity` rule for build pods, token automount is disabled on the build service account, live defaults and quota match the table, usage is zero, and the single scheduler completed its rollout with the expected service account and workflow limit.
+2. Require both native policies and their bindings. Check the validating policy has observed its current generation without type warnings. Verify server dry runs as the scheduler rewrite the expected init image and deny wrong identities, runtimes, projected tokens and unapproved digests. Check token automount is disabled on the build account, defaults and quotas match the table, usage is zero and the scheduler has rolled out with the expected account, backend options and workflow limit.
 3. Admit only a controlled Kubernetes checkout and workspace write using the [OCI images](#woodpecker-images). During execution inspect the actual build pod, including the init image, runtime class, service account, requests and limits. Verify the helper ran with `IfNotPresent`, the step used `runsc` and `woodpecker-build-step`, and UID 1000 could write the workspace. Verify pod and claim cleanup and rerun the script before resuming normal scheduling. An abandoned claim can block the next workflow. Check its owner and active mounts before cleanup.
 
 ```bash
@@ -295,7 +295,7 @@ cat "$out/erebonia/flux-bootstrap.yaml"
 
 The first build needs access to the pinned chart and image artifacts or a populated Nix cache. The validation step runs without a cluster or network. It reads the same bootstrap output shown above, renders the actual Helm archives including hooks, validates FluxInstance against the packaged CRD and compares the four controller digests with the selected Operator image's embedded distribution. For an Operator update, record its Linux amd64 manifest digest, the digest of the layer containing `data/flux-images/v<version>/upstream-alpine.yaml` and the selected controller digests. Verify running workloads separately during the lifecycle test. A chart-only comparison holds the Operator image fixed while changing the chart archive. The chart hash and version in Helm values make that change visible despite the stable k3s chart URL.
 
-[Kyverno](../../hosts/erebonia/kubernetes/workloads/kyverno/release.yaml) uses the upstream HelmRepository, an exact chart version and digest-pinned admission images. Keep the chart on the 3.9 series until [the CEL migration](https://forgejo.internal/mutantmell-net/dotfiles/issues/441) is accepted. Kyverno 1.20 stops enforcing ClusterPolicy. Verify the replacement policies under a drain before retiring the legacy rules. Review CRD conversion and hook requirements before changing versions.
+On an existing cluster, follow the [staged migration](../operations/native-build-admission.md) to retire Kyverno. The final configuration requires the stable admissionregistration.k8s.io/v1 validating and mutating policy APIs, including bindings. Check discovery before changing the k3s pin.
 
 ### Testing the bootstrap in a VM
 
@@ -367,7 +367,7 @@ The archive hash verifies the fetched bytes. The local registry digest is
 computed from the published layout. Two consumers use these references.
 
 - [Cluster packaging](../../hosts/erebonia/k3s/cluster-tree.nix) inserts
-  the reference into the Kyverno allowlist that Flux reconciles. The same
+  the reference into the native admission allowlist that Flux reconciles. The same
   packaging step fills the agent and worker image slots from their own publications.
 - [Saint-Arkh](../../hosts/erebonia/microvm/guests/saint-arkh/modules/woodpecker.nix)
   reads the checkout and CI toolchain references. Its [environment file](../../hosts/erebonia/k3s/woodpecker-environment.nix)
@@ -400,10 +400,35 @@ each step to its resolved reference. Update source digest, archive hash and
 tag together when changing an external image. The source digest identifies
 the upstream image. The final served digest identifies the OCI conversion.
 
-The Kubernetes agent creates a workspace init container for some non-root steps. In `woodpecker-builds`, Kyverno rewrites its `init-*` container from `busybox:stable-musl` with pull policy `Always` to the digest of `localhost:5000/woodpecker-workspace-init` with `IfNotPresent` before validating the pod. The helper contains only a static `/bin/mkdir` and defaults to UID/GID 1000. Woodpecker supplies the arguments `mkdir -p <working-directory>`. Its distinct image ID avoids sharing [kubelet pull records](https://kubernetes.io/docs/concepts/containers/images/#ensure-image-pull-credential-verification) with upstream BusyBox. Build steps still require approved digests. Run `woodpecker-admission` after agent or Kyverno updates and keep the test CLI aligned with the chart.
+### Native build admission
 
-Follow the [drained rollout checks](#woodpecker-build-limits) while updating the helper and Kyverno policies. Use an approved build image for the workspace step. The helper has no shell. The dotfiles `nixos-kvm` workflow runs on a different backend and cannot verify workspace admission.
+The trusted `ci-workloads` parent owns [both policy and binding pairs](../../hosts/erebonia/kubernetes/infrastructure/ci/build-admission.yaml).
+The Kubernetes API server enforces them in `woodpecker-builds`. The
+agent publisher cannot change the rules. The agent accepts the runtime
+class and service account requested by each step. Admission enforces
+`runsc` and `woodpecker-build-step`, rejects token automount overrides and
+token projections, and restricts regular, init and ephemeral containers to
+the five published digest references. This covers Pod creation and updates,
+including updates through `pods/ephemeralcontainers`. Controller-created
+pods face the same checks. A controller template can be accepted even when
+the resulting pods will be denied.
 
-The full x86_64 Linux suite runs `flux-static-oci` and `woodpecker-integration` one at a time to reserve memory for each KVM guest. The Woodpecker test also verifies admission protects the CI publisher and its RoleBindings in both namespaces. Run it alone with `./scripts/run-checks.sh woodpecker-integration`. Flux installs Kyverno and the Kubernetes backend from local source and Helm fixtures with preloaded Kyverno tags. It uses the actual Kyverno webhooks, policies, scheduler, runsc and build image. A [test coordinator](../../tests/modules/woodpecker-coordinator.py) uses the pinned agent protocol and synthetic credentials to submit three steps. The agent provisions a local-path workspace, runs a non-root write and read, then cleans up. The test repeats the rollout checks and submits modified copies of the generated pod for server-side dry-run denial.
+For a non-root workspace step, Woodpecker requests an `init-*` container
+with `busybox:stable-musl` and pull policy `Always`. On creation, the
+mutating policy replaces that combination with the published
+`woodpecker-workspace-init` digest and `IfNotPresent`. This preserves
+[cached startup](../operations/erebonia-oci.md#ci-availability-during-generation-switches)
+and avoids sharing BusyBox pull records. The helper contains only static
+`/bin/mkdir` and defaults to UID/GID 1000. The agent supplies
+`mkdir -p <working-directory>`. Use the toolchain image for shell steps.
 
-The fixture bypasses the Woodpecker server, workflow compiler and Git checkout. A real checkout on the drained lane remains necessary. The [integration VM](../../tests/modules/woodpecker-integration.nix) derives the RPC source tag from the agent and reads Kyverno image pins from the HelmRelease. Refresh the fixed-output hashes when fetched bytes change. The admission check resolves the smoke workflow against the same generated server environment and compares both images with the allowlist.
+Follow the [drained rollout checks](#woodpecker-build-limits) when updating
+either policy or the helper. Run `./scripts/run-checks.sh woodpecker-admission woodpecker-integration`.
+The admission check compares smoke workflow substitutions with the server's
+published references. The [integration VM](../../tests/modules/woodpecker-integration.nix)
+uses the agent's RPC version and a [synthetic coordinator](../../tests/modules/woodpecker-coordinator.py).
+It exercises native admission, publisher protection, gVisor, non-root
+workspace access, cleanup and server dry-run denials. It bypasses the
+real workflow compiler and Git checkout. Run the manual Kubernetes probe
+on the drained lane before reopening CI. The KVM worker uses a different
+backend.

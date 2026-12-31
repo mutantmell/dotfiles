@@ -318,7 +318,7 @@ above. Omit it when those example consumers are no longer present.
 For publishers that remain, the preview checks proposed bindings and rules
 for get and delete access to disposable objects in live child inventories.
 Keep chart object names stable when upgrading versions, even for historical
-names such as `kyverno-3-8-1`. If a rename is necessary, authorize both
+names such as `multus-v4-2-411`. If a rename is necessary, authorize both
 names until the old object is gone. Review admission rules, installer
 permissions and ownership changes separately. A rebuild neither runs the
 preview nor waits for Flux convergence.
@@ -352,8 +352,9 @@ retire while a shared publisher remains active.
 Grant protection covers whole-object deletion for the reviewed names and
 labels. It cannot prevent in-place permission reductions, removal of the
 ownership labels or namespace deletion. Preserve old grants through an
-ownership change. The seven admission
-policy pairs listed in the inventory test are protected from automatic pruning.
+ownership change. The admission policies and bindings in the two trusted parents are protected
+from automatic pruning. The [build admission migration](../operations/native-build-admission.md)
+requires separate generations to retire consumers before their dependencies.
 Retire those boundaries explicitly after verifying all consumers are gone.
 An interrupted rollback cannot cancel an accepted Kubernetes deletion. Wait
 for cleanup and recreation before relying on the replacement.
@@ -435,8 +436,8 @@ and layers, and expects the old digest to fail until the child reconciles.
 A retained closure supports rollback but does not keep old digests online.
 The driver checks the child revision and running image separately from
 source readiness, then tests rollback and reboot into the retained generation.
-The retirement test uses a local ConfigMap-only Helm chart, the Kyverno
-release contract and real publisher permissions. It holds test finalizers
+The retirement test uses a local ConfigMap-only Helm chart, the Multus
+release contract and real publisher permissions. It never installs a CNI. It holds test finalizers
 past one minute, interrupts the controller and checks uninstall and grant
 revocation. It checks suspended consumers and removal of read-only health
 grants with a shared publisher. Separate cases roll back during blocked
