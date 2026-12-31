@@ -3,7 +3,6 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-from string import Template
 
 import yaml
 
@@ -26,7 +25,11 @@ assert server["WOODPECKER_PLUGINS_TRUSTED_CLONE"] == clone + ",plugin-git"
 variables = dict(pair.split(":", 1) for pair in server["WOODPECKER_ENVIRONMENT"].split(","))
 smoke = yaml.safe_load(Path(workflow).read_text())
 for step in smoke["clone"] + smoke["steps"]:
-    step["image"] = Template(step["image"]).substitute(variables)
+    expression = step["image"]
+    assert expression.startswith("${") and expression.endswith("}")
+    key, fallback = expression[2:-1].split(":-", 1)
+    assert fallback.startswith("unconfigured.invalid/") and fallback not in allowed
+    step["image"] = variables[key]
 toolchain, = [ref for ref in allowed if ref.startswith("localhost:5000/dotfiles-ci-nix@sha256:")]
 assert [step["image"] for step in smoke["clone"]] == [clone]
 assert [step["image"] for step in smoke["steps"]] == [toolchain]
