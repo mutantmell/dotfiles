@@ -47,7 +47,7 @@ in
       ''
         import time
         from datetime import timedelta
-        ${builtins.readFile ../../apps/verify_flux.py}
+        ${builtins.readFile ./flux-upgrade-probe.py}
         previous = json.loads('${builtins.toJSON previous}')
         current = json.loads('${builtins.toJSON current}')
       ''

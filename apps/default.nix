@@ -10,14 +10,7 @@
 #   nix run .#hostinfo -- <hostname>           # Look up a specific host's domains
 #   nix run .#hostinfo -- --generate-docs      # Generate docs/host-domains.md
 #   nix run .#hostinfo -- --hostsfile          # Emit /etc/hosts format
-{
-  pkgs,
-  fluxSource,
-}: {
-  verify-flux = import ./verify-flux.nix {
-    inherit pkgs;
-    source = fluxSource;
-  };
+{pkgs}: {
   flux-preload-hashes = import ./flux-preload-hashes.nix {inherit pkgs;};
   update-flux = import ./update-flux.nix {inherit pkgs;};
 

@@ -1,3 +1,3 @@
 {
-  imports = [./operator.nix ./oci.nix ./sops.nix];
+  imports = [./operator.nix ./oci.nix ./sops.nix ./health.nix];
 }

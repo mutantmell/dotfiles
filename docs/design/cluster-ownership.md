@@ -301,8 +301,27 @@ changes, it then tests a separate chart-only switch at the stable URL.
 It checks Helm revisions, the applied Flux version, running image
 IDs and retained object UIDs. It exercises the standalone bootstrap without
 production workloads. Review API changes and checkpoint requirements before
-any live switch. After activation, use the [read-only verifier](../operations/verify-flux.md)
-against the exact reviewed generation.
+any live switch.
+
+### Monitoring Flux reconciliation
+
+The shared [Flux module](../../modules/flux/README.md#reconciliation-health)
+enables `flux-health.timer` automatically. Include `flux-health.service` in
+normal failed-unit monitoring. A generation switch can finish while Flux
+is still converging. The timer keeps checking independently of activation.
+
+```sh
+systemctl --failed
+systemctl status flux-health.timer flux-health.service
+journalctl -b -u flux-health.service
+```
+
+A successful check leaves the oneshot service inactive. The journal
+distinguishes convergence during the grace period from a healthy result.
+A persistent problem leaves the service failed until a later successful
+check. Use the reported resource kind to investigate with `k3s kubectl`.
+The monitor performs no repairs. Follow the recovery steps below for a
+failed Helm installation and retain workload-specific acceptance tests.
 
 ### Adding a Flux controller on Erebonia
 

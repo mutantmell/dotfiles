@@ -1,4 +1,4 @@
-"""Read-only probes shared by the upgrade VM and workstation verifier."""
+"""Test-only Operator release checks for the upgrade VM."""
 import json
 
 # Decode the latest Helm release on the host. Only project the fields needed

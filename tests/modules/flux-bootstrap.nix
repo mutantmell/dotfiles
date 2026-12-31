@@ -38,6 +38,10 @@ in
       networking.dhcpcd.denyInterfaces = ["cni0" "flannel.*" "veth*"];
       # Skip unchanged image archives on the recovery restart.
       systemd.tmpfiles.rules = ["f /var/lib/rancher/k3s/agent/images/.cache.json 0600 root root -"];
+      services.flux.health = {
+        intervalSeconds = 15;
+        graceSeconds = 1;
+      };
       services.k3s = {
         enable = true;
         package = pkgs.mmell.k3s;
@@ -121,6 +125,30 @@ in
               helm = status(pod, "helm")
               assert helm["imageID"] == expected, helm
 
+          with subtest("Health timer detects an unavailable API and clears failure"):
+              machine.succeed("systemctl is-active flux-health.timer")
+              # Ask for a new report now the controllers are available. The
+              # first cold-start report may precede the FluxInstance.
+              machine.succeed(flux + "annotate fluxreport flux reconcile.fluxcd.io/requestedAt=$(date +%s) --overwrite")
+              machine.wait_until_succeeds(
+                  "journalctl -u flux-health -o cat | grep -q 'Flux healthy'",
+                  timeout=timeout,
+              )
+              # Break only the monitor's client. Let the timer do both transitions.
+              override = "/run/systemd/system/flux-health.service.d"
+              machine.succeed(
+                  f"mkdir -p {override}",
+                  f"printf '[Service]\nEnvironment=KUBECONFIG=/dev/null\n' > {override}/offline.conf",
+                  "systemctl daemon-reload",
+              )
+              machine.wait_until_succeeds("systemctl is-failed flux-health.service", timeout=90)
+              machine.succeed(f"rm {override}/offline.conf", "systemctl daemon-reload")
+              machine.wait_until_succeeds(
+                  "test $(systemctl show flux-health.service -p Result --value) = success && "
+                  "test $(systemctl show flux-health.service -p ActiveState --value) = inactive",
+                  timeout=90,
+              )
+
           machine.succeed("systemctl restart k3s")
           assert healthy() == uid
           # Persisted Ready conditions alone cannot prove live reconciliation.
@@ -131,6 +159,7 @@ in
           assert healthy() == uid
           assert machine.succeed(get_uid) != previous
       finally:
+          print(machine.execute("journalctl -u flux-health --no-pager | tail -25; k3s kubectl -n flux-system get fluxreport/flux -o json"))
           print(machine.execute("k3s kubectl get pods -A -o wide; k3s kubectl get events -A | tail -40; k3s crictl images --digests"))
     '';
   }

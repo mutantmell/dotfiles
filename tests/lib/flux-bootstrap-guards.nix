@@ -27,6 +27,7 @@
     };
   in {
     inherit (system.config.services) k3s flux;
+    healthTimer = system.config.systemd.timers ? flux-health;
     manifests = builtins.attrNames system.config.services.k3s.manifests;
     charts = builtins.attrNames system.config.services.k3s.autoDeployCharts;
     failures = map (a: a.message) (lib.filter (a: !a.assertion) system.config.assertions);
@@ -91,6 +92,11 @@ in
     standalone.k3s.manifests.flux-infrastructure
   ];
   assert bare.failures == [] && bare.charts == [];
+  assert !bare.healthTimer && server.healthTimer && standalone.healthTimer;
+  assert !(evaluate {
+    imports = [bootstrapModule];
+    services.flux.health.enable = false;
+  } {enable = true;}).healthTimer;
   assert server.failures == [] && server.charts == ["flux-operator"];
   assert (enabled {}).failures == serverRequired;
   assert (enabled {
@@ -119,7 +125,7 @@ in
       cp ${../../docs/operations/retire-multus.yaml} workstation/docs/operations/retire-multus.yaml
       python ${../../hosts/erebonia/tests/flux-infrastructure.py} workstation ${host.k3s.manifests.flux-infrastructure.source} ${../../hosts/erebonia/tests/flux-inventory.yaml}
       python ${./flux-retirement.py} workstation/scripts/check-flux-retirement.py
-      python ${./verify-flux.py} ${../../apps} ${../../lib/common/data/flux-releases.json}
+      python ${./flux-health.py} ${../../modules/flux/health.py}
       python ${../../hosts/erebonia/tests/flux-ci.py} workstation '${builtins.toJSON ciHosts}'
       python ${../../hosts/erebonia/tests/flux-virtualization.py} workstation ${./virtualization} ${../../scripts/lib/kubevirt-current.jq} ${multusChart}
       bash ${./migrate-cert-manager.sh} "$PWD/workstation"
