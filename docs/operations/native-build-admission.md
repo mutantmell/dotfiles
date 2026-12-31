@@ -58,7 +58,7 @@ from the proposed checkout. Review the inventory changes and stop on errors.
 python3 scripts/check-flux-retirement.py --context erebonia --probe
 ```
 
-Use the wrapper flake to select the reviewed revision and activate Erebonia
+Use the wrapper flake to select the stage's server revision and activate Erebonia
 with `nixos-rebuild switch`. Compare the selected OCI digest to the source
 and all remaining Kustomizations. Require current observed generations and
 Ready conditions. Inspect actual deletions, including terminating objects.
@@ -79,7 +79,8 @@ bash scripts/check-woodpecker-admission.sh
 2. **Native enforcement** (`57b3eff4022e4a3ad1ef5f654346e10a5f97b7a5`). Confirm the `build-policies` child,
    its three ClusterPolicies and the dedicated `publish-build-policies`
    account and grants are gone. Keep Kyverno running. Repeat the probes
-   and the controlled checkout below to establish independent enforcement.
+   and run the [controlled checkout](#controlled-checkout) with Erebonia at stage 2
+   to establish independent enforcement.
    Restore the drain and verify zero active jobs before proceeding.
 3. **Uninstall** (`45ab8626d806cec2057eb2e113a3443f87da8bd3`). Confirm the `kyverno` child and
    `flux-platform/kyverno` HelmRelease have finished deletion. Keep
@@ -93,9 +94,19 @@ bash scripts/check-woodpecker-admission.sh
    `kyverno-chart`, HelmChart `kyverno-3-8-1`, HelmRepository `kyverno`
    and the `publish-ci-chart` account, Role and RoleBinding are gone
    from `flux-system`. Verify cert-manager and Multus still reconcile and
-   repeat the controlled checkout before reopening normal scheduling.
+   repeat the [controlled checkout](#controlled-checkout) before reopening
+   normal scheduling.
 
 ## Controlled checkout
+
+For both stage 2 and stage 4, select the tested commit
+`c7806b08a5a310181a2128057360582e06f5a1b4` for the **manual Woodpecker pipeline**.
+This overrides the [general OCI checkout guidance](erebonia-oci.md#switch-and-check)
+for this migration. The stage 2 commit has a variable name conflict in
+the NixOS VM test driver that fails type checking. The tested commit fixes
+it and uses the same workflows, Woodpecker image inputs and native build
+policies. Keep Erebonia and its admission probe on the current stage's
+server revision throughout the checkout.
 
 While normal scheduling remains paused, remove just the temporary drain.
 
@@ -104,7 +115,8 @@ kubectl --context erebonia delete validatingadmissionpolicybinding/drain-woodpec
 kubectl --context erebonia delete validatingadmissionpolicy/drain-woodpecker
 ```
 
-Run one fresh manual pipeline. Require the [Kubernetes workspace probe](../../.woodpecker/k8s-workspace-smoke.yml)
+Run one fresh manual pipeline and verify its commit matches the hash above.
+Require the [Kubernetes workspace probe](../../.woodpecker/k8s-workspace-smoke.yml)
 and VM checks to pass. Observe the build pod's runtime, tokenless account,
 helper image and pull policy. Confirm a non-root checkout, a writable
 workspace and cleanup of pods, services and claims. Repeat the admission
