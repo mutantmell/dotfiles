@@ -183,11 +183,11 @@ in
           assert spec["containers"][0]["resources"]["limits"] == {"cpu": "250m", "memory": "256Mi", "ephemeral-storage": "256Mi"}
           # The agent cannot update pods or attach ephemeral containers.
           # Exercise both admission paths as the VM administrator.
-          debug = {"name": "debug", "image": "localhost/unapproved:latest",
+          ephemeral = {"name": "debug", "image": "localhost/unapproved:latest",
                    "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}}}
           for flags, patch in [
-              ("", {"containers": [{"name": spec["containers"][0]["name"], "image": debug["image"]}]}),
-              ("--subresource=ephemeralcontainers --type=merge ", {"ephemeralContainers": [debug]}),
+              ("", {"containers": [{"name": spec["containers"][0]["name"], "image": ephemeral["image"]}]}),
+              ("--subresource=ephemeralcontainers --type=merge ", {"ephemeralContainers": [ephemeral]}),
           ]:
               result = machine.fail(builds + "patch pod wp-prepare --dry-run=server " + flags +
                                     "-p " + shlex.quote(json.dumps({"spec": patch})) + " 2>&1")
