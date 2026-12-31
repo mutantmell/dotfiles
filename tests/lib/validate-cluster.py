@@ -8,7 +8,7 @@ from pathlib import Path
 import jsonschema
 import yaml
 
-pins, manifest, op, chart, previous, old_chart, approval = sys.argv[1:]
+pins, manifest, op, chart, chart_only, old_pins, previous, old_chart, approval = sys.argv[1:]
 registry = json.loads(Path(pins).read_text())
 operator = registry["operator"]
 flux = registry["flux"]
@@ -50,13 +50,26 @@ def image_refs(obj):
                 yield from image_refs(value)
 
 
-def render(source, package, expected):
+def inputs(source):
     res, instance = yaml.safe_load(Path(source).read_text())["items"]
     assert res["kind"] == "HelmChart"
     name = res["metadata"]["name"]
     spec = res["spec"]
     assert spec["chart"] == "https://%{KUBERNETES_API}%/static/charts/" + name + ".tgz"
     values = json.loads(spec["valuesContent"])
+    identity = values.pop("nixBootstrap")
+    spec["valuesContent"] = values
+    return identity, (res, instance)
+
+
+def render(source, package, pins):
+    identity, (res, instance) = inputs(source)
+    spec = res["spec"]
+    values = dict(spec["valuesContent"], nixBootstrap=identity)
+    operator = pins["operator"]
+    flux = pins["flux"]
+    controllers = flux["controllers"]
+    expected = [image_name(operator["image"]) + ":v" + operator["version"] + "@" + operator["image"]["digest"]]
     output = subprocess.check_output(
         ["helm", "template", name, package, "-n", spec["targetNamespace"], "-f", "-"],
         input=json.dumps(values), text=True,
@@ -79,15 +92,14 @@ def render(source, package, expected):
         "value": [{"kind": "ServiceAccount", "name": name, "namespace": "flux-system"} for name in sorted(controllers)],
     }]
     assert instance["spec"]["distribution"] == {"registry": "ghcr.io/fluxcd", "version": flux["version"]}
-    identity = values.pop("nixBootstrap")
-    spec["valuesContent"] = values
+    assert identity == {k: pins["charts"]["flux-operator"][k] for k in ("version", "hash")}
     return identity, (res, instance)
 
 
-expected = [image_name(operator["image"]) + ":v" + operator["version"] + "@" + operator["image"]["digest"]]
-current, resources = render(op, chart, expected)
-old, before = render(previous, old_chart, expected)
+current, resources = render(op, chart, registry)
+old, _ = render(previous, old_chart, json.loads(Path(old_pins).read_text()))
+# Isolate chart identity in the k3s inputs without requiring the old chart
+# to understand the new release's values or FluxInstance schema.
+comparison, before = inputs(chart_only)
 assert resources == before
-assert current != old
-assert current == {k: registry["charts"]["flux-operator"][k] for k in ("version", "hash")}
-assert old == flux["comparisonChart"]
+assert comparison == old == flux["comparisonChart"]
