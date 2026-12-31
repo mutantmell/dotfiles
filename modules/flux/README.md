@@ -54,12 +54,12 @@ source and infrastructure root have reached the generation's digest.
 
 Configure `services.flux.health` as needed.
 
-| Option | Default | Meaning |
-|---|---|---|
-| `enable` | Operator enabled | Set false to disable the monitor |
-| `intervalSeconds` | 60 | Delay before the first check and between checks |
-| `graceSeconds` | 600 | Tolerance for API errors, unavailable controllers or reported failures |
-| `convergenceSeconds` | 900 | Time allowed for bootstrap and root reconciliation |
+| Option               | Default          | Meaning                                                                |
+| -------------------- | ---------------- | ---------------------------------------------------------------------- |
+| `enable`             | Operator enabled | Set false to disable the monitor                                       |
+| `intervalSeconds`    | 60               | Delay before the first check and between checks                        |
+| `graceSeconds`       | 600              | Tolerance for API errors, unavailable controllers or reported failures |
+| `convergenceSeconds` | 900              | Time allowed for bootstrap and root reconciliation                     |
 
 Stalled resources and explicit installer failures fail the unit immediately.
 Other problems share the earliest deadline for the current target under
