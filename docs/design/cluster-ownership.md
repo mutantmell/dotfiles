@@ -303,27 +303,28 @@ IDs and retained object UIDs. It exercises the standalone bootstrap without
 production workloads. Review API changes and checkpoint requirements before
 any live switch.
 
-### Monitoring Flux bootstrap and generation convergence
+### Verifying Flux bootstrap and generation convergence
 
-The shared [Flux module](../../modules/flux/README.md#bootstrap-health)
-enables `flux-health.timer` automatically. Include `flux-health.service` in
-normal failed-unit monitoring. A generation switch can finish while Flux
-is still converging. The timer keeps checking independently of activation.
+The shared [Flux module](../../modules/flux/README.md#bootstrap-verification)
+queues `flux-verify.service` on boot and each live activation. The switch
+can succeed before Flux has converged. Include this service in normal
+failed-unit monitoring.
 
 ```sh
 systemctl --failed
-systemctl status flux-health.timer flux-health.service
-journalctl -b -u flux-health.service
+systemctl status flux-verify.service
+journalctl -b -u flux-verify.service
 ```
 
-A successful check leaves the oneshot service inactive. The journal
-distinguishes convergence during the grace period from a healthy result.
-A persistent problem leaves the service failed until a later successful
-check. Use the reported resource kind to investigate with `k3s kubectl`.
-The monitor performs no repairs. Follow the recovery steps below for a
-failed Helm installation and retain workload-specific acceptance tests.
+The verifier polls every 15 seconds for up to 15 minutes by default. An
+`activating` service is still checking. An `active (exited)` service
+verified the deployment. A `failed` result remains visible even if Flux
+later recovers. After investigating the journal, retry with
+`systemctl restart flux-verify.service` or activate again. The verifier
+performs no repairs. Follow the recovery steps below for a failed Helm
+installation and retain workload-specific acceptance tests.
 
-A healthy result covers the Operator, selected Flux distribution and trusted
+A successful result covers the Operator, selected Flux distribution and trusted
 source and infrastructure revision. There is an accepted monitoring gap for
 controller health, child Kustomizations, HelmReleases and workloads until
 [native Kubernetes metrics](https://forgejo.internal/mutantmell-net/dotfiles/issues/252)

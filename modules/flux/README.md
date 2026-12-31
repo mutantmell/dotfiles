@@ -37,35 +37,41 @@ Reserve this Secret for bootstrap. Select it explicitly in the trusted
 child Kustomizations that need decryption and scope publisher permissions
 to their workload namespaces. See [enrollment](../../docs/secrets.md#flux-cluster-identities).
 
-## Bootstrap health
+## Bootstrap verification
 
-Enabling the Operator also enables `flux-health.timer`. The timer runs
-`flux-health.service` on the k3s server once per minute. It reads the
-local API with `kubectl` and the host's administrative k3s kubeconfig.
-The check uses only GET requests. It does not inspect Helm Secrets,
-change cluster resources or block activation.
+By default the Operator enables `flux-verify.service` on the k3s server.
+Boot and live NixOS activations (`switch` and `test`) automatically queue
+one verification each, including a repeated activation of the same generation.
+A later activation replaces any pending run. A dry activation or preparing
+a boot entry does not trigger the check.
 
-The monitor checks the selected HelmChart inputs, installer Job, deployed
-Operator chart version and image, and applied FluxInstance version. With
-OCI enabled it also checks that the trusted source and infrastructure root
-have reached the selected generation's digest.
+The dispatcher runs when NixOS starts `multi-user.target`. It submits an
+asynchronous restart so activation can finish independently. The verifier
+waits for the NixOS switch lock to be released before sampling the local API.
+It uses `kubectl` with the host's administrative k3s kubeconfig for GET requests
+only. It never reads Helm Secrets or changes cluster resources.
 
-Configure `services.flux.health` as needed.
+The verifier checks HelmChart inputs, installer Job, deployed Operator
+chart version and image, and applied FluxInstance version. With OCI enabled
+it also checks that the trusted source and infrastructure root have reached
+the selected generation's digest.
 
-| Option               | Default          | Meaning                                                        |
-| -------------------- | ---------------- | -------------------------------------------------------------- |
-| `enable`             | Operator enabled | Set false to disable the monitor                               |
-| `intervalSeconds`    | 60               | Delay before the first check and between checks                |
-| `graceSeconds`       | 600              | Tolerance for API errors or an unavailable Operator Deployment |
-| `convergenceSeconds` | 900              | Time allowed for bootstrap and root reconciliation             |
+Configure `services.flux.verify` as needed.
 
-Stalled bootstrap objects and explicit installer failures fail the unit immediately.
-Other problems share the earliest deadline for the current target under
-`/run/flux-health`. The next healthy sample clears it. The timer continues
-after failures. Monitor `systemctl --failed` and inspect
-`journalctl -u flux-health.service` for the reason.
+| Option            | Default          | Meaning                               |
+| ----------------- | ---------------- | ------------------------------------- |
+| `enable`          | Operator enabled | Set false to disable verification     |
+| `intervalSeconds` | 15               | Delay between attempts                |
+| `timeoutSeconds`  | 900              | Convergence deadline after activation |
 
-A healthy bootstrap can coexist with failed controllers or downstream
+The service stays `activating` while polling. Even failure conditions can
+belong to the previous generation, so the new deployment gets its full
+window. Verification stops on success (`active (exited)`) or timeout
+(`failed`). Either state records the result of the last run. No polling
+continues after that. If Flux later recovers, retry explicitly with
+`systemctl restart flux-verify.service` or activate again.
+
+A successful bootstrap can coexist with failed controllers or downstream
 reconciliations. Monitor those separately using Kubernetes and Flux metrics.
 The service cannot prove that a same-version chart archive with a changed
 hash was installed. The upgrade VM checks the deployed Helm release and

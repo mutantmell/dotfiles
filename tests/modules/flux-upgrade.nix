@@ -28,6 +28,12 @@ in
       boot.loader.timeout = 1;
       specialisation.chart.configuration.system.nixos.tags = ["chart"];
       specialisation.current.configuration = {};
+      # Break only the post-switch verifier. The control plane stays usable.
+      specialisation.offline.configuration = {
+        services.flux.verify.timeoutSeconds = 5;
+        systemd.services.flux-verify.environment.KUBECONFIG = pkgs.lib.mkForce "/dev/null";
+      };
+      services.flux.verify.intervalSeconds = 2;
       networking.firewall.trustedInterfaces = ["cni0" "flannel.1"];
       networking.dhcpcd.denyInterfaces = ["cni0" "flannel.*" "veth*"];
       services.k3s = {
