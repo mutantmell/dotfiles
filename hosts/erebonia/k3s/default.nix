@@ -30,27 +30,19 @@
     cat ${pki.root} ${pki.intermediate} > $out
   '';
 
-  # k3s data lives on a dedicated btrfs subvolume under /persist — the
-  # impermanence-persistent subvolume that is NOT rolled back on boot (see
-  # profiles/disko/btrfs.nix: @root is reset, @persist survives). Being its own
-  # subvolume (not just a directory) is what makes it independently
-  # snapshottable. This is the resolution of open decision #2 in
-  # docs/design/cluster-ownership.md: persisted btrfs subvolume +
-  # local btrfs snapshots; off-host backup to liberl deferred to the CI/CD plan.
+  # Keep live k3s state across root resets. Recover the platform from
+  # configuration and keys. Durable workloads own their off-host backups.
   #
-  # We reach it via a SYMLINK at the default path rather than `--data-dir`,
+  # Use a symlink at the default path
   # because the NixOS k3s module hardcodes the auto-apply dirs to the default
   # (`manifestDir = /var/lib/rancher/k3s/server/manifests`, chart/image/
   # containerd-template likewise) with no dataDir option. `--data-dir` moved
   # where k3s *reads* but not where the module *writes*, so RuntimeClass/HelmChart
   # manifests landed in an ignored dir. With k3s on its default path and that
   # path symlinked onto the persistent subvolume, the module's writes and k3s'
-  # reads coincide, and the data still lives on the snapshottable subvolume.
-  # `/var` is on the rolled-back @root, so the symlink is recreated each boot by
-  # tmpfiles — there is no stale on-root state to persist.
+  # reads coincide, and the data still lives on the persistent subvolume.
+  # Recreate the symlink via tmpfiles on boot so it survives a root reset.
   dataDir = "/persist/k3s";
-  snapshotDir = "/persist/.k3s-snapshots";
-  snapshotKeep = 14;
 in {
   imports = [
     ./runtimes.nix
@@ -69,7 +61,6 @@ in {
   systemd.tmpfiles.rules = [
     "v ${dataDir} 0700 root root - -"
     "L+ /var/lib/rancher/k3s - - - - ${dataDir}"
-    "d ${snapshotDir} 0700 root root - -"
   ];
 
   # ── k3s control plane (all-in-one server) ──────────────────────────────────
@@ -109,40 +100,6 @@ in {
       "--kube-apiserver-arg=oidc-groups-prefix=oidc:"
       "--kube-apiserver-arg=oidc-ca-file=${oidcCaBundle}"
     ];
-  };
-
-  # ── Datastore snapshots (decision #2) ──────────────────────────────────────
-  # Read-only btrfs snapshot of the whole data-dir subvolume (captures the kine
-  # SQLite db + WAL crash-consistently — acceptable for SQLite/WAL). Daily, keep
-  # the most recent `snapshotKeep`. This is the cluster's primary control-plane
-  # recovery mechanism until the deferred off-host copy to liberl lands.
-  systemd.services.k3s-datastore-snapshot = {
-    description = "Snapshot the k3s datastore subvolume (btrfs)";
-    # Don't race a snapshot against an in-progress shutdown/restart of k3s.
-    after = ["k3s.service"];
-    serviceConfig = {
-      Type = "oneshot";
-      ExecStart = pkgs.writeShellScript "k3s-datastore-snapshot" ''
-        set -euo pipefail
-        ts=$(${pkgs.coreutils}/bin/date +%Y%m%d-%H%M%S)
-        ${pkgs.btrfs-progs}/bin/btrfs subvolume snapshot -r ${dataDir} ${snapshotDir}/k3s-"$ts"
-        # Prune all but the newest ${toString snapshotKeep} read-only snapshots.
-        ${pkgs.coreutils}/bin/ls -1d ${snapshotDir}/k3s-* 2>/dev/null \
-          | ${pkgs.coreutils}/bin/sort \
-          | ${pkgs.coreutils}/bin/head -n -${toString snapshotKeep} \
-          | while read -r old; do
-              ${pkgs.btrfs-progs}/bin/btrfs subvolume delete "$old"
-            done
-      '';
-    };
-  };
-  systemd.timers.k3s-datastore-snapshot = {
-    description = "Daily k3s datastore snapshot";
-    wantedBy = ["timers.target"];
-    timerConfig = {
-      OnCalendar = "daily";
-      Persistent = true;
-    };
   };
 
   # ── Host firewall ──────────────────────────────────────────────────────────

@@ -259,7 +259,7 @@ The [generation delivery contract](fleet-delivery.md) pairs an immutable workloa
 
 Use the Nix dependency registry for bootstrap artifacts and add-ons still delivered by NixOS. After handoff, keep active chart and image pins with the Flux declarations in the host package or its shared base. Keep update PRs narrow and regeneration deterministic. Preserve an operator bootstrap/recovery path outside k3s.
 
-The existing k3s state is local SQLite on a persisted btrfs subvolume with scheduled snapshots (`hosts/erebonia/k3s/default.nix`). This is not an off-host recovery proof. CA/token adoption is seed-if-absent (`ca-adoption.nix`); editing sops inputs does not rotate running identities. Persistent workstation migration and CSI storage remain proposed work.
+Erebonia keeps live k3s SQLite state on a persistent Btrfs subvolume across boots. There is no scheduled datastore snapshot. [Rebuild the platform and restore durable data per service](../operations/erebonia-oci.md#recovery-without-scheduled-datastore-snapshots). CA/token adoption is seed-if-absent (`ca-adoption.nix`); editing sops inputs does not rotate running identities. Persistent workstation migration and CSI storage remain proposed work.
 
 ## Registry and offline bootstrap comparison
 

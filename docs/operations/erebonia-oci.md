@@ -14,9 +14,10 @@ and agree on the availability tradeoff before deploying.
 
 1. Build and retain the complete reviewed Erebonia and Saint-Arkh generations
    and their working predecessors. Preserve the original worker disk and the
-   old Forgejo commit for a rollback across the Git boundary. Back up the k3s
-   datastore and token off host, retain console access and keep CI out of
-   the recovery path.
+   old Forgejo commit for a rollback across the Git boundary. Verify access
+   to the [recovery inputs](#recovery-without-scheduled-datastore-snapshots)
+   and independent console. Keep CI out of the recovery path. Take a
+   separate checkpoint if the change requires in-place datastore rollback.
 2. Check free space for both closures, Skopeo staging, compressed layers,
    unpacked snapshots and the replacement worker disk. Verify the new source
    digest and all six image references against the built outputs. Record
@@ -154,3 +155,44 @@ Verify the old Git source, ConfigMap grants
 and references before retiring any new OCI resources. Never run both
 publishers against the same roots or delete a pruning root to force recovery.
 A host rollback does not restore mutable cluster or application data.
+
+## Recovery without scheduled datastore snapshots
+
+Erebonia keeps the live cluster at `/persist/k3s` across reboots and
+switches. If the host is lost, use the [host deployment procedure](../deployment.md)
+and [off-site Passage keys](../secrets.md) to recover the host and Flux
+identities. Restore the existing cluster decryption key before reconciling
+encrypted workloads. Rebuild from the reviewed flake and Git inputs, allow
+Flux to reconcile, then verify access, certificate issuance, networking,
+KubeVirt and both CI backends. Full reconstruction from an empty datastore
+still needs an independent rehearsal.
+
+Reconstruction loses undeclared objects, generated credentials, object
+identities and history. Each service with durable data must back it up to
+Liberl or other independent storage and test restoration, including any
+keys needed to read it. Recreating a volume claim does not recover its
+contents. VM scratch disks and build workspaces are disposable.
+
+A NixOS rollback cannot reverse database migrations. Follow the
+[CRD migration procedure](../design/cluster-ownership.md#changing-flux-versions-across-a-removed-api) for changes that
+need a specific SQLite checkpoint and matching token.
+
+### Verify retirement of the old timer
+
+After the normal switch, run on Erebonia as root.
+
+```bash
+systemctl show k3s-datastore-snapshot.{timer,service} -p Id -p LoadState -p ActiveState
+systemctl is-active k3s.service
+readlink -f /var/lib/rancher/k3s
+k3s kubectl get kustomizations -A
+btrfs subvolume list / | awk '/\.k3s-snapshots\//'
+```
+
+Both retired units should be unloaded and inactive. Check that k3s is
+active, its data path resolves to `/persist/k3s`, and Flux converges.
+The old job also handled expiry. Existing read-only subvolumes under
+`/persist/.k3s-snapshots` remain indefinitely and can retain deleted images.
+Keep them root-only because they contain cluster secrets. Review their
+disposition separately. Switching does not delete them or reclaim their
+space. Reactivating an older generation can resume capture and pruning.

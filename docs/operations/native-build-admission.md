@@ -12,7 +12,7 @@ paused until the [build checks](../design/cluster-ownership.md#woodpecker-build-
 Finish the [OCI rollout](erebonia-oci.md#switch-and-check) first. Confirm
 Kyverno is Ready on the 1.19 line, both backends work, and the current
 agent passes its generation's admission probe. Retain the working closures,
-worker disk and datastore backup as described in [recovery](erebonia-oci.md).
+worker disk and [independent recovery inputs](erebonia-oci.md#recovery-without-scheduled-datastore-snapshots).
 Keep console access independent of CI. Freeze other changes and stage the
 reviewed commits below before starting. Preserve those commits across merge.
 
