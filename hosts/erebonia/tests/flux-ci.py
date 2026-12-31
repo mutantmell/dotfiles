@@ -1,6 +1,5 @@
 """Check the production CI inventories, including the worker omitted by the agent VM."""
 import json
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -17,13 +16,10 @@ secrets = {
     "woodpecker-worker": ("woodpecker-ci-workers", "woodpecker-ci-worker-secret", "agent.env"),
 }
 for name, filename, dependencies in [
-    ("kyverno-chart", "ci.yaml", []),
     ("woodpecker-agent", "woodpecker-agent-root.yaml", ["runtimeclasses"]),
     ("woodpecker-worker", "woodpecker-worker-root.yaml", ["woodpecker-agent", "kubevirt"]),
 ]:
-    if not name.startswith("kyverno"):
-        filename = "ci/" + filename
-    *boundary, root = yaml.safe_load_all((infra / filename).read_text())
+    *boundary, root = yaml.safe_load_all((infra / "ci" / filename).read_text())
     spec = root["spec"]
     assert root["metadata"] == {"name": name, "namespace": "flux-system"}
     assert spec["wait"] and spec["prune"]
@@ -50,16 +46,11 @@ for name, filename, dependencies in [
             field, = item["stringData"]
             payloads.append((item["metadata"]["namespace"], key[1], field))
         inventory[key] = item
-    assert payloads == ([secrets[name]] if name in secrets else [])
-    if name in secrets:
-        assert spec["serviceAccountName"] == "publish-" + name
-        assert spec["decryption"] == {"provider": "sops", "secretRef": {"name": "sops-age"}}
-    else:
-        assert "decryption" not in spec
+    assert payloads == [secrets[name]]
+    assert spec["serviceAccountName"] == "publish-" + name
+    assert spec["decryption"] == {"provider": "sops", "secretRef": {"name": "sops-age"}}
 
 assert namespaces == {"woodpecker-builds", "woodpecker-system", "woodpecker-ci-workers"}
-chart = inventory["HelmChart", "kyverno-3-8-1"]["spec"]
-assert re.fullmatch(r"\d+\.\d+\.\d+", chart["version"]) and chart["chart"] == "kyverno"
 
 deployment = inventory["Deployment", "woodpecker-agent"]["spec"]
 assert deployment["replicas"] == 1 and deployment["strategy"] == {"type": "Recreate"}

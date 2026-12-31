@@ -12,11 +12,10 @@ infrastructure:
     - virtualization.yaml
     - network-roots.yaml
     - compute-roots.yaml
-    - ci.yaml
     - ci-workloads.yaml
     - publisher-bindings.yaml
     - retirement.yaml
-  gated: [cert-manager, multus-chart, kyverno-chart, ci-workloads]
+  gated: [cert-manager, multus-chart, ci-workloads]
 ci-workloads:
   sources:
     - build-admission.yaml
