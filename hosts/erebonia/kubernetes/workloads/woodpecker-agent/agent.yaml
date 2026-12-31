@@ -39,6 +39,12 @@ spec:
               value: 10G
             - name: WOODPECKER_BACKEND_K8S_SECCTX_NONROOT
               value: "true"
+            # Agent 3.21 ignores both step options by default. Admission
+            # requires runsc and the tokenless woodpecker-build-step account.
+            - name: WOODPECKER_BACKEND_K8S_RUNTIME_CLASS_ALLOW_FROM_STEP
+              value: "true"
+            - name: WOODPECKER_BACKEND_K8S_SERVICE_ACCOUNT_NAME_ALLOW_FROM_STEP
+              value: "true"
             - name: WOODPECKER_BACKEND_K8S_POD_LABELS
               value: '{"app.kubernetes.io/part-of":"woodpecker-ci"}'
             - name: WOODPECKER_AGENT_CONFIG_FILE

@@ -35,8 +35,11 @@ k3s kubectl -n woodpecker-system rollout status deploy/woodpecker-agent --timeou
 k3s kubectl -n woodpecker-system get deploy/woodpecker-agent -o json |
   jq -e '.spec.replicas == 1 and .spec.strategy.type == "Recreate" and
     .spec.template.spec.serviceAccountName == "woodpecker-agent" and
-    [.spec.template.spec.containers[] | select(.name == "agent") | .env[] |
-      select(.name == "WOODPECKER_MAX_WORKFLOWS") | .value] == ["1"]'
+    ([.spec.template.spec.containers[] | select(.name == "agent") | .env[]] as $env |
+      def setting($key): [$env[] | select(.name == $key) | .value];
+      setting("WOODPECKER_MAX_WORKFLOWS") == ["1"] and
+      setting("WOODPECKER_BACKEND_K8S_RUNTIME_CLASS_ALLOW_FROM_STEP") == ["true"] and
+      setting("WOODPECKER_BACKEND_K8S_SERVICE_ACCOUNT_NAME_ALLOW_FROM_STEP") == ["true"])'
 
 echo "Checking effective webhook mutation and denials as the scheduler"
 probe() {
