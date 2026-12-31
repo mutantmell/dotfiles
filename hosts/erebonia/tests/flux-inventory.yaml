@@ -21,7 +21,6 @@ infrastructure:
 ci-workloads:
   sources:
     - build-admission.yaml
-    - build-policies-root.yaml
     - woodpecker-agent-root.yaml
     - woodpecker-worker-root.yaml
-  gated: [build-policies]
+  gated: [woodpecker-agent]

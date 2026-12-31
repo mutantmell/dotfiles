@@ -2,9 +2,6 @@
 # Read-only checks on the local k3s server while the Kubernetes lane is drained.
 set -euo pipefail
 
-k3s kubectl wait --for=condition=Ready --timeout=120s clusterpolicies.kyverno.io \
-  require-runsc-in-builds pin-woodpecker-workspace-init restrict-image-registry-in-builds
-
 echo "Checking the build policies and bindings"
 validation=$(k3s kubectl get validatingadmissionpolicy woodpecker-builds -o json)
 jq -e '.spec.failurePolicy == "Fail" and .metadata.generation == .status.observedGeneration and
@@ -66,15 +63,28 @@ pod=$(jq -cn --arg clone "$clone" '
   {apiVersion:"v1",kind:"Pod",metadata:{name:"ci-admission-probe"},spec:{
     runtimeClassName:"runsc",serviceAccountName:"woodpecker-build-step",automountServiceAccountToken:false,
     securityContext:{runAsNonRoot:true,runAsUser:1000,seccompProfile:{type:"RuntimeDefault"}},
-    initContainers:[{name:"init-clone",image:"busybox:stable-musl",imagePullPolicy:"Always",securityContext:$security}],
+    initContainers:[{name:"init-clone",image:"busybox:stable-musl",imagePullPolicy:"Always",args:["mkdir","-p","/woodpecker/src"],securityContext:$security}],
     containers:[{name:"clone",image:$clone,imagePullPolicy:"IfNotPresent",securityContext:$security}]}}')
-probe <<<"$pod" | jq -e --arg init "$init" '
-  .spec.initContainers[0] | .image==$init and .imagePullPolicy=="IfNotPresent"'
+# Preserve all non-image fields, handle multiple initializers and accept a
+# second pass over an already-pinned helper without adding another entry.
+helpers=$(jq '.spec.initContainers += [(.spec.initContainers[0] | .name="init-build")]' <<<"$pod" | probe)
+jq -e --arg init "$init" '
+  .spec.initContainers |
+    map(.name) == ["init-clone","init-build"] and
+    all(.[]; .image==$init and .imagePullPolicy=="IfNotPresent" and
+      .args==["mkdir","-p","/woodpecker/src"] and .securityContext.allowPrivilegeEscalation==false)' <<<"$helpers"
+jq --arg init "$init" '.spec.initContainers[0] += {image:$init,imagePullPolicy:"IfNotPresent"}' <<<"$pod" |
+  probe | jq -e --arg init "$init" '.spec.initContainers | length == 1 and .[0].image==$init'
+jq 'del(.spec.initContainers, .spec.automountServiceAccountToken)' <<<"$pod" |
+  probe | jq -e '.spec | (.initContainers | length) == 0 and (.volumes | length) == 0'
 deny '.spec.runtimeClassName="runc-kvm"' "Build pods must use runsc"
 deny 'del(.spec.runtimeClassName)' "Build pods must use runsc"
 deny '.spec.serviceAccountName="default"' "Build pods must use the tokenless"
 deny '.spec.automountServiceAccountToken=true' "Build pods must use the tokenless"
 deny '.spec.volumes=[{name:"token",projected:{sources:[{serviceAccountToken:{path:"token"}}]}}]' "Build pods must use the tokenless"
+deny '.spec.containers[0].image="busybox:stable-musl"' "Build pods must use approved"
+deny '.spec.containers[0].image |= sub("^localhost:5000/"; "localhost/")' "Build pods must use approved"
+deny '.spec.initContainers[0].image="localhost:5000/woodpecker-workspace-init:1"' "Build pods must use approved"
 deny '.spec.containers[0].image="localhost/unapproved:latest"' "Build pods must use approved"
 deny '.spec.initContainers[0].image="busybox:latest"' "Build pods must use approved"
 deny '.spec.initContainers[0].name="unrelated"' "Build pods must use approved"

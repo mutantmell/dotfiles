@@ -18,14 +18,7 @@
     archives = ciArchives;
   }) images repositories;
   inherit (import ../../hosts/erebonia/k3s/flux-bootstrap.nix {inherit pkgs;}) bootstrapModule archives;
-  inherit (import ../lib/workload-pins.nix {inherit lib;}) kyverno;
   agentTag = pkgs.mmell.lib.data.cluster.woodpecker.agent.finalImageTag;
-  kyvernoImage = name: pin: hash:
-    pkgs.dockerTools.pullImage (pin
-      // {
-        imageName = "reg.kyverno.io/kyverno/${name}";
-        inherit hash;
-      });
   # Generate exactly the RPC contract spoken by the pinned agent.
   protocol = pkgs.fetchurl {
     url = "https://raw.githubusercontent.com/woodpecker-ci/woodpecker/${agentTag}/rpc/proto/woodpecker.proto";
@@ -52,29 +45,21 @@
       copyToRoot = pkgs.writeTextDir "marker" "outside";
     };
   };
-  package = pkgs.fetchurl {
-    url = "https://kyverno.github.io/kyverno/kyverno-${kyverno.version}.tgz";
-    hash = "sha256-9v5xhFRNXi7jOneAjAnmeqYDzmVgzBlwOP3jHXJ8hh4=";
-  };
   tree = pkgs.runCommand "ci-fixture" {nativeBuildInputs = [pkgs.yq-go];} ''
     cp -r ${resolved} "$out"
     cd "$out"
     chmod -R u+w hosts
     # Exercise the Kubernetes backend without the separate KubeVirt worker.
     infra=hosts/erebonia/kubernetes/infrastructure
-    yq -i '.resources = ["platform.yaml", "runtimeclasses.yaml", "ci.yaml", "kyverno-root.yaml", "ci-workloads.yaml", "publisher-bindings.yaml", "retirement.yaml"]' "$infra/kustomization.yaml"
-    yq -i '.resources = ["build-admission.yaml", "build-policies-root.yaml", "woodpecker-agent-root.yaml"]' "$infra/ci/kustomization.yaml"
+    yq -i '.resources = ["platform.yaml", "runtimeclasses.yaml", "ci-workloads.yaml", "publisher-bindings.yaml", "retirement.yaml"]' "$infra/kustomization.yaml"
+    yq -i '.resources = ["build-admission.yaml", "woodpecker-agent-root.yaml"]' "$infra/ci/kustomization.yaml"
     root=hosts/erebonia/kubernetes/workloads
     # Exercise adoption with synthetic data. The flux-sops VM covers PQ
     # decryption separately, without making any test key a store input.
     yq -i 'del(.spec.decryption)' "$infra/ci/woodpecker-agent-root.yaml"
     yq -i 'del(.sops) | .stringData.WOODPECKER_AGENT_SECRET = "test-only"' "$root/woodpecker-agent/secrets/agent.sops.yaml"
-    # A local RPC server and isolated chart mirror keep the VM offline.
+    # The local RPC server keeps the VM offline.
     sed -i 's/saint-arkh.internal/192.0.2.1/' "$root/woodpecker-agent/agent.yaml"
-    yq -i '.spec.url = "http://10.42.0.1:8080/charts"' "$root/kyverno-chart/repository.yaml"
-    # dockerTools.pullImage preserves the upstream pin but rewrites manifest
-    # bytes on import. Use the corresponding offline tag inside this VM.
-    sed -i -E 's/@sha256:[0-9a-f]{64}//g' "$root/kyverno/release.yaml"
   '';
   bundle = import ../../lib/common/cluster/static-oci/bundle.nix {
     inherit pkgs tree;
@@ -82,13 +67,7 @@
 in
   pkgs.testers.runNixOSTest {
     name = "woodpecker-integration";
-    nodes.machine = {config, ...}: let
-      chartRepo = pkgs.runCommand "kyverno-helm-repository" {nativeBuildInputs = [pkgs.kubernetes-helm];} ''
-        mkdir -p "$out"
-        cp ${package} "$out/kyverno-${kyverno.version}.tgz"
-        helm repo index "$out"
-      '';
-    in {
+    nodes.machine = {config, ...}: {
       imports = [
         ../lib/test-minimal-base.nix
         ../../hosts/erebonia/k3s/runtimes.nix
@@ -109,19 +88,10 @@ in
           ];
         }
       ];
-      services.nginx.virtualHosts.charts = {
-        listen = [
-          {
-            addr = "0.0.0.0";
-            port = 8080;
-          }
-        ];
-        locations."/charts/".alias = "${chartRepo}/";
-      };
       # Allow creation of the pre-existing Secret before the first reconciliation.
       systemd.services.flux-oci-tls.wantedBy = lib.mkForce [];
       systemd.timers.flux-oci-tls.wantedBy = lib.mkForce [];
-      environment.systemPackages = [pkgs.jq pkgs.kubernetes-helm];
+      environment.systemPackages = [pkgs.jq];
       environment.variables.KUBECONFIG = "/etc/rancher/k3s/k3s.yaml";
 
       systemd.tmpfiles.rules = ["L+ /var/lib/rancher/k3s - - - - /persist/k3s"];
@@ -136,13 +106,7 @@ in
         enable = true;
         package = pkgs.mmell.k3s;
         disable = ["traefik" "servicelb" "metrics-server"];
-        images =
-          archives
-          ++ [
-            config.services.k3s.package.airgap-images
-            (kyvernoImage "kyverno" kyverno.controller "sha256-MtsUEcscOgmehTDEYKuR8nuV+DfYLSqvxhrR/oXrr38=")
-            (kyvernoImage "kyvernopre" kyverno.init "sha256-BAbsBrhS4iuYGm2JaevkVTLJ+j8jdnjJaJX0F6/fXmg=")
-          ];
+        images = archives ++ [config.services.k3s.package.airgap-images];
       };
     };
     testScript = ''
@@ -153,7 +117,6 @@ in
       machine.start()
       k = "k3s kubectl "
       builds = k + "-n woodpecker-builds "
-      policies = "require-runsc-in-builds pin-woodpecker-workspace-init restrict-image-registry-in-builds"
       try:
           machine.wait_until_succeeds("k3s crictl images", timeout=180)
           with subtest("Unrelated registry pulls bypass the host OCI endpoint"):
@@ -174,7 +137,7 @@ in
               machine.succeed("systemctl start --no-block flux-oci-tls")
               machine.wait_until_succeeds(flux + "wait --for=condition=Ready ocirepository/nixos --timeout=10s", timeout=300)
               machine.succeed(flux + "get gitrepositories -o json | jq -e '.items == []'")
-              for name in ["infrastructure", "ci-workloads", "runtimeclasses", "kyverno", "build-policies", "woodpecker-agent"]:
+              for name in ["infrastructure", "ci-workloads", "runtimeclasses", "woodpecker-agent"]:
                   machine.wait_until_succeeds(flux + "wait --for=condition=Ready kustomization/" + name + " --timeout=10s", timeout=300)
               # The CI parent owns both namespaced bindings and the publisher.
               for client, resource in ((flux, "sa"), (system, "rolebinding"), (builds, "rolebinding")):
@@ -185,13 +148,23 @@ in
               assert adopted["metadata"]["labels"]["kustomize.toolkit.fluxcd.io/name"] == "woodpecker-agent"
               assert adopted["data"] == {"WOODPECKER_AGENT_SECRET": "dGVzdC1vbmx5"}
               machine.succeed(flux + "get kustomization/woodpecker-agent -o json | jq -e '.metadata.labels[\"kustomize.toolkit.fluxcd.io/name\"] == \"ci-workloads\"'")
-              machine.succeed("helm history kyverno -n kyverno -o json | jq -e '.[-1].revision==1 and .[-1].status==\"deployed\"'")
-              machine.fail(k + "-n kube-system get helmcharts.helm.cattle.io/kyverno")
-              release = "-n flux-platform delete helmrelease/kyverno --dry-run=server --wait=false"
-              assert "publish-platform" in machine.fail(k + release + " 2>&1")
-              machine.succeed(k + "--as=system:serviceaccount:flux-system:publish-platform " + release)
-              machine.succeed(k + "get crd clusterpolicies.kyverno.io -o json | jq -e '.metadata.annotations[\"helm.sh/resource-policy\"] == \"keep\"'")
-              machine.succeed(k + "wait --for=condition=Ready clusterpolicies " + policies + " --timeout=120s")
+              machine.fail(k + "get crd clusterpolicies.kyverno.io")
+              for identity in ("flux-system:publish-woodpecker-agent", "woodpecker-system:woodpecker-agent"):
+                  for kind in ("validatingadmissionpolicy", "mutatingadmissionpolicy"):
+                      for resource in (kind, kind + "binding"):
+                          cmd = k + "auth can-i patch " + resource + " --as=system:serviceaccount:" + identity
+                          assert machine.fail(cmd).strip().splitlines()[-1] == "no"
+              for identity in ("woodpecker-system:woodpecker-agent", "woodpecker-builds:woodpecker-build-step"):
+                  for resource in ("deployments", "replicasets", "daemonsets", "statefulsets", "replicationcontrollers", "jobs", "cronjobs"):
+                      cmd = builds + "auth can-i create " + resource + " --as=system:serviceaccount:" + identity
+                      assert machine.fail(cmd).strip().splitlines()[-1] == "no"
+              other = {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "unrelated"}, "spec": {
+                  "initContainers": [{"name": "init-other", "image": "busybox:stable-musl", "imagePullPolicy": "Always"}],
+                  "containers": [{"name": "outside", "image": "example.invalid/unapproved:latest"}],
+              }}
+              elsewhere = json.loads(machine.succeed("echo " + shlex.quote(json.dumps(other)) + " | " + k +
+                                                   "-n default create --dry-run=server -f - -o json"))
+              assert elsewhere["spec"]["initContainers"][0]["image"] == "busybox:stable-musl"
               machine.wait_until_succeeds(check, timeout=120)
               attack = k + "-n woodpecker-builds --as=system:serviceaccount:flux-system:publish-woodpecker-agent patch rolebinding/woodpecker-agent --dry-run=server --type=merge -p "
               result = machine.fail(attack + shlex.quote(json.dumps({"subjects": [
@@ -208,6 +181,17 @@ in
           assert pod["status"]["initContainerStatuses"][0]["state"]["terminated"]["exitCode"] == 0
           assert spec["serviceAccountName"] == "woodpecker-build-step" and spec["runtimeClassName"] == "runsc"
           assert spec["containers"][0]["resources"]["limits"] == {"cpu": "250m", "memory": "256Mi", "ephemeral-storage": "256Mi"}
+          # The agent cannot update pods or attach ephemeral containers.
+          # Exercise both admission paths as the VM administrator.
+          debug = {"name": "debug", "image": "localhost/unapproved:latest",
+                   "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}}}
+          for flags, patch in [
+              ("", {"containers": [{"name": spec["containers"][0]["name"], "image": debug["image"]}]}),
+              ("--subresource=ephemeralcontainers --type=merge ", {"ephemeralContainers": [debug]}),
+          ]:
+              result = machine.fail(builds + "patch pod wp-prepare --dry-run=server " + flags +
+                                    "-p " + shlex.quote(json.dumps({"spec": patch})) + " 2>&1")
+              assert "Build pods must use approved image digests" in result, result
           pvc = json.loads(machine.succeed(builds + "get pvc workspace -o json"))
           assert pvc["status"]["phase"] == "Bound" and pvc["spec"]["resources"]["requests"]["storage"] == "10G"
           pv = json.loads(machine.succeed(k + "get pv " + pvc["spec"]["volumeName"] + " -o json"))
@@ -239,7 +223,7 @@ in
           reject("Build pods must use runsc", runtimeClassName="runc-kvm")
           reject("Build pods must use approved", image="localhost/unapproved:latest")
       finally:
-          for cmd in ["cat /tmp/rpc.log", k + "get kustomization,ocirepository,helmrepository,helmrelease,helmcharts.source.toolkit.fluxcd.io -A", k + "-n flux-system logs deploy/kustomize-controller --tail=12", k + "get pods -A", k + "get clusterpolicies", k + "-n woodpecker-system logs deploy/woodpecker-agent --tail=30 --pod-running-timeout=2s", builds + "get events", k + "-n kyverno get events"]:
+          for cmd in ["cat /tmp/rpc.log", k + "get kustomization,ocirepository,helmrepository,helmrelease,helmcharts.source.toolkit.fluxcd.io -A", k + "-n flux-system logs deploy/kustomize-controller --tail=12", k + "get pods -A", k + "get validatingadmissionpolicy woodpecker-builds -o yaml", k + "-n woodpecker-system logs deploy/woodpecker-agent --tail=30 --pod-running-timeout=2s", builds + "get events"]:
               print(machine.execute(cmd))
     '';
   }

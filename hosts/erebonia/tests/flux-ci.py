@@ -19,8 +19,7 @@ secrets = {
 for name, filename, dependencies in [
     ("kyverno-chart", "ci.yaml", []),
     ("kyverno", "kyverno-root.yaml", ["kyverno-chart"]),
-    ("build-policies", "build-policies-root.yaml", ["kyverno", "runtimeclasses"]),
-    ("woodpecker-agent", "woodpecker-agent-root.yaml", ["build-policies"]),
+    ("woodpecker-agent", "woodpecker-agent-root.yaml", ["runtimeclasses"]),
     ("woodpecker-worker", "woodpecker-worker-root.yaml", ["woodpecker-agent", "kubevirt"]),
 ]:
     if not name.startswith("kyverno"):

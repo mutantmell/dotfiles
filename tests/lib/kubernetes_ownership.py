@@ -9,7 +9,7 @@ import yaml
 
 # Explicit scope for the APIs we deploy. Require a scope decision for new kinds.
 CLUSTER = {
-    "Namespace", "ClusterRole", "ClusterRoleBinding", "ClusterIssuer", "ClusterPolicy",
+    "Namespace", "ClusterRole", "ClusterRoleBinding", "ClusterIssuer",
     "CustomResourceDefinition", "PriorityClass", "RuntimeClass", "ValidatingAdmissionPolicy",
     "ValidatingAdmissionPolicyBinding", "MutatingAdmissionPolicy", "MutatingAdmissionPolicyBinding",
 }

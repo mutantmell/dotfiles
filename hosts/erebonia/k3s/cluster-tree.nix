@@ -11,7 +11,6 @@
   # and shared packages byte-for-byte unchanged.
   bindings = {
     "infrastructure/ci/build-admission.yaml" = ["workspaceInit" "agent" "pluginGit" "pluginGitInternalCa" "dotfilesCiNix"];
-    "workloads/build-policies/policies.yaml" = ["workspaceInit" "agent" "pluginGit" "pluginGitInternalCa" "dotfilesCiNix"];
     "workloads/woodpecker-agent/agent.yaml" = ["agent"];
     "workloads/woodpecker-worker/worker.yaml" = ["ciWorker"];
   };

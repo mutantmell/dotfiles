@@ -198,4 +198,4 @@ spec:
   wait: true
   prune: true
   dependsOn:
-    - name: build-policies
+    - name: runtimeclasses
