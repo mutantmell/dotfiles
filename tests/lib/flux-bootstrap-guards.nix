@@ -119,6 +119,7 @@ in
       cp ${../../docs/operations/retire-multus.yaml} workstation/docs/operations/retire-multus.yaml
       python ${../../hosts/erebonia/tests/flux-infrastructure.py} workstation ${host.k3s.manifests.flux-infrastructure.source} ${../../hosts/erebonia/tests/flux-inventory.yaml}
       python ${./flux-retirement.py} workstation/scripts/check-flux-retirement.py
+      python ${./verify-flux.py} ${../../apps} ${../../lib/common/data/flux-releases.json}
       python ${../../hosts/erebonia/tests/flux-ci.py} workstation '${builtins.toJSON ciHosts}'
       python ${../../hosts/erebonia/tests/flux-virtualization.py} workstation ${./virtualization} ${../../scripts/lib/kubevirt-current.jq} ${multusChart}
       bash ${./migrate-cert-manager.sh} "$PWD/workstation"
