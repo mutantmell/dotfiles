@@ -11,7 +11,6 @@
       type = lib.types.ints.positive;
     };
   expected = pkgs.writeText "flux-health.json" (builtins.toJSON {
-    inherit (operator) components;
     chart = {inherit (operator.chart) version hash;};
     image = "${operator.operatorImage.repository}:${operator.operatorImage.tag}";
     distribution = operator.distribution.version;
@@ -27,10 +26,10 @@ in {
       type = lib.types.bool;
       default = operator.enable;
       defaultText = lib.literalExpression "config.services.flux.operator.enable";
-      description = "Periodically report Flux reconciliation failures through systemd.";
+      description = "Check the Flux bootstrap and selected generation through systemd.";
     };
     intervalSeconds = seconds 60 "Seconds between health checks.";
-    graceSeconds = seconds 600 "Seconds to tolerate transient API, controller and reconciliation failures.";
+    graceSeconds = seconds 600 "Seconds to tolerate API errors or an unavailable Operator Deployment.";
     convergenceSeconds = seconds 900 "Seconds to allow the selected bootstrap and source revision to converge.";
   };
 
@@ -45,7 +44,7 @@ in {
     };
     # Only the timer starts this check. Never make host activation depend on Flux.
     systemd.services.flux-health = {
-      description = "Check Flux reconciliation";
+      description = "Check Flux bootstrap and generation convergence";
       path = [pkgs.kubectl];
       environment.KUBECONFIG = "/etc/rancher/k3s/k3s.yaml";
       serviceConfig = {

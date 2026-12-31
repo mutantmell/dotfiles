@@ -38,21 +38,19 @@ def check(target, objects):
         return failure
     grace = target["graceSeconds"]
     deadline = target["convergenceSeconds"]
-    required = ["HelmChart", "Job", "Deployment", "FluxInstance", "FluxReport"]
+    required = ["HelmChart", "Job", "Deployment", "FluxInstance"]
     if target["source"]:
         required.extend(["OCIRepository", "Kustomization"])
     for kind in required:
         obj = objects.get(kind)
         if not obj or obj["metadata"].get("deletionTimestamp"):
             return deadline, f"waiting for {kind}"
-        if kind in ("FluxInstance", "FluxReport", "OCIRepository", "Kustomization"):
+        if kind in ("FluxInstance", "OCIRepository", "Kustomization"):
             ready = condition(obj, "Ready")
             if obj["spec"].get("suspend") or not ready:
                 return deadline, f"{kind} not Ready"
-            # The report is output. Publishing its own spec advances generation
-            # after the Operator computed the Ready condition for this sample.
             observed = ready.get("observedGeneration", obj["status"].get("observedGeneration"))
-            if kind != "FluxReport" and observed != obj["metadata"]["generation"]:
+            if observed != obj["metadata"]["generation"]:
                 return deadline, f"{kind} has not observed its current generation"
 
     chart = json.loads(objects["HelmChart"]["spec"]["valuesContent"])
@@ -73,16 +71,6 @@ def check(target, objects):
     version = objects["FluxInstance"]["status"].get("lastAppliedRevision", "").split("@")[0]
     if version.removeprefix("v") != target["distribution"]:
         return deadline, f"waiting for Flux {target['distribution']}"
-    report = objects["FluxReport"]["spec"]
-    ready = {c["name"] for c in report.get("components", []) if c["ready"]}
-    missing = sorted(set(target["components"]) - ready)
-    if missing:
-        return grace, f"controllers unavailable: {', '.join(missing)}"
-    for reconciler in report.get("reconcilers", []):
-        failing = reconciler.get("stats", {}).get("failing", 0)
-        if failing:
-            return grace, f"{reconciler['kind']}: {failing} failing"
-
     if target["source"]:
         expected = json.loads(Path(target["source"]).read_text())["spec"]
         source = objects["OCIRepository"]
@@ -99,32 +87,35 @@ def check(target, objects):
 def result(issue, marker, now):
     if issue is None:
         marker.unlink(missing_ok=True)
-        print("Flux healthy")
+        print("Flux bootstrap healthy")
         return 0
     delay, reason = issue
     # Never reset the deadline because a different symptom appeared.
     due = min(now + delay, float(marker.read_text())) if marker.exists() else now + delay
     marker.write_text(str(due))
     if now >= due:
-        print(f"Flux unhealthy: {reason}")
+        print(f"Flux bootstrap unhealthy: {reason}")
         return 1
-    print(f"Flux converging: {reason} ({int(due - now)}s remaining)")
+    print(f"Flux bootstrap converging: {reason} ({int(due - now)}s remaining)")
     return 0
 
 
-if __name__ == "__main__":
-    path = Path(sys.argv[1])
-    target = json.loads(path.read_text())
-    resources = ["deployment/flux-operator", "fluxinstance/flux", "fluxreport/flux"]
+def sample(target):
+    resources = ["deployment/flux-operator", "fluxinstance/flux"]
     if target["source"]:
         resources += ["ocirepository/nixos", "kustomization.kustomize.toolkit.fluxcd.io/infrastructure"]
     objects = {}
     try:
         objects = get("kube-system", ["helmchart.helm.cattle.io/flux-operator", "job/helm-install-flux-operator"])
         objects.update(get("flux-system", resources))
-        issue = check(target, objects)
+        return check(target, objects)
     except (subprocess.SubprocessError, KeyError, ValueError, TypeError) as error:
         # A failed Helm install can leave the Flux APIs unavailable.
-        issue = terminal(objects) or (target["graceSeconds"], f"cannot read Flux state: {error}")
+        return terminal(objects) or (target["graceSeconds"], f"cannot read Flux state: {error}")
+
+
+if __name__ == "__main__":
+    path = Path(sys.argv[1])
+    issue = sample(json.loads(path.read_text()))
     marker = Path(os.environ["RUNTIME_DIRECTORY"]) / path.name
     sys.exit(result(issue, marker, time.monotonic()))

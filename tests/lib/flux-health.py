@@ -4,6 +4,7 @@ import runpy
 import sys
 from copy import deepcopy
 from pathlib import Path
+from unittest.mock import patch
 
 probe = runpy.run_path(sys.argv[1])
 check = probe["check"]
@@ -14,7 +15,7 @@ Path("source.json").write_text(json.dumps({"spec": source}))
 target = {
     "graceSeconds": 30, "convergenceSeconds": 90, "source": "source.json",
     "distribution": "2.0.0", "chart": {"version": "1.0.0", "hash": "test"},
-    "image": "example.invalid/operator:v1", "components": ["source-controller"],
+    "image": "example.invalid/operator:v1",
 }
 ready = [{"type": "Ready", "status": "True", "observedGeneration": 2}]
 
@@ -32,22 +33,35 @@ objects = {item["kind"]: item for item in [
     resource("Job", {}, conditions=[{"type": "Complete", "status": "True"}]),
     deployment,
     resource("FluxInstance", {}, lastAppliedRevision="v2.0.0@" + digest),
-    resource("FluxReport", {
-        "components": [{"name": "source-controller", "ready": True}],
-        "reconcilers": [{"kind": "HelmRelease", "stats": {"failing": 0, "suspended": 1}}],
-    }),
     resource("OCIRepository", source, artifact={"revision": digest}),
     resource("Kustomization", {"sourceRef": {"kind": "OCIRepository", "name": "nixos"}}, lastAppliedRevision=digest),
 ]}
-objects["FluxReport"]["metadata"]["generation"] = 3
-assert check(target, objects) is None
+# A check reads only the bootstrap objects, even if workloads are failing.
+# Standalone installations also omit the trusted OCI source and root.
+for use_oci in (False, True):
+    names = ["deployment/flux-operator", "fluxinstance/flux"]
+    kinds = ["Deployment", "FluxInstance"]
+    if use_oci:
+        names.extend(["ocirepository/nixos", "kustomization.kustomize.toolkit.fluxcd.io/infrastructure"])
+        kinds.extend(["OCIRepository", "Kustomization"])
+    responses = [
+        json.dumps({"items": [objects["HelmChart"], objects["Job"]]}),
+        json.dumps({"items": [objects[kind] for kind in kinds]}),
+    ]
+    with patch("subprocess.check_output", side_effect=responses) as query:
+        assert probe["sample"](target if use_oci else {**target, "source": None}) is None
+        commands = [call.args[0] for call in query.call_args_list]
+        assert [cmd[cmd.index("-n") + 1:cmd.index("--ignore-not-found")] for cmd in commands] == [
+            ["kube-system", "get", "helmchart.helm.cattle.io/flux-operator", "job/helm-install-flux-operator"],
+            ["flux-system", "get", *names],
+        ]
+
 for delay, *keys, value in [
     (0, "Job", "status", "conditions", [{"type": "Failed", "status": "True"}]),
     (0, "HelmChart", "status", "conditions", [{"type": "Failed", "status": "True"}]),
     (0, "FluxInstance", "status", "conditions", [{"type": "Stalled", "status": "True"}]),
     (30, "Deployment", "status", "availableReplicas", 0),
-    (30, "FluxReport", "spec", "components", []),
-    (30, "FluxReport", "spec", "reconcilers", 0, "stats", "failing", 1),
+    (90, "FluxInstance", "metadata", "generation", 3),
     (90, "Deployment", "metadata", "labels", "helm.sh/chart", "flux-operator-0.0.1"),
     (90, "Job", "status", "conditions", []),
     (90, "FluxInstance", "status", "lastAppliedRevision", "v1.0.0"),

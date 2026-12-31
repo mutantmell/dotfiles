@@ -127,11 +127,8 @@ in
 
           with subtest("Health timer detects an unavailable API and clears failure"):
               machine.succeed("systemctl is-active flux-health.timer")
-              # Ask for a new report now the controllers are available. The
-              # first cold-start report may precede the FluxInstance.
-              machine.succeed(flux + "annotate fluxreport flux reconcile.fluxcd.io/requestedAt=$(date +%s) --overwrite")
               machine.wait_until_succeeds(
-                  "journalctl -u flux-health -o cat | grep -q 'Flux healthy'",
+                  "journalctl -u flux-health -o cat | grep -q 'Flux bootstrap healthy'",
                   timeout=timeout,
               )
               # Break only the monitor's client. Let the timer do both transitions.
@@ -159,7 +156,7 @@ in
           assert healthy() == uid
           assert machine.succeed(get_uid) != previous
       finally:
-          print(machine.execute("journalctl -u flux-health --no-pager | tail -25; k3s kubectl -n flux-system get fluxreport/flux -o json"))
+          print(machine.execute("journalctl -u flux-health --no-pager | tail -25"))
           print(machine.execute("k3s kubectl get pods -A -o wide; k3s kubectl get events -A | tail -40; k3s crictl images --digests"))
     '';
   }
