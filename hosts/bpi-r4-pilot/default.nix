@@ -5,13 +5,13 @@
 }: let
   kernelSource = pkgs.fetchgit {
     url = "https://github.com/K900/linux";
-    rev = "ead67735cb4c2049752b6b018582836f533bd27a";
-    hash = "sha256-q6yJp4M5mIu2P9sstDUkqmHDlJTdHCuDZR/wKsE6OXM=";
+    rev = "06ba162384dac5ff7ff08f2cd62457eb32178304";
+    hash = "sha256-VpgRghv8gA4jRxaetpRPz5ZcdYNdeGD8wR/gW6HN7RI=";
   };
   kernel = pkgs.buildLinux {
     pname = "linux-bpi-r4";
-    version = "7.4-rc7";
-    modDirVersion = "7.4.0-rc7";
+    version = "7.4.0";
+    modDirVersion = "7.4.0";
     src = kernelSource;
     structuredExtraConfig = with lib.kernel; {
       BATMAN_ADV = module;
