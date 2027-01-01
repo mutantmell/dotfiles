@@ -103,7 +103,7 @@
       pkgs,
     }:
       import ./tests.nix {
-        inherit system pkgs;
+        inherit system pkgs impermanence;
         inherit (nixpkgs) lib;
         inherit (self) nixosConfigurations homeConfigurations;
         formatting = treefmtEval.${system}.config.build.check self;

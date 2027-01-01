@@ -45,6 +45,7 @@
   dataDir = "/persist/k3s";
 in {
   imports = [
+    ../../../modules/common/k3s/persistence.nix
     ./runtimes.nix
     # Flake-owned control-plane CAs (adopted from erebonia's initialized cluster;
     # seeded into server/tls if absent so a rebuild reproduces the same trust).

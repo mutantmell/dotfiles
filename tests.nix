@@ -1,6 +1,7 @@
 {
   system,
   pkgs,
+  impermanence,
   lib,
   nixosConfigurations,
   homeConfigurations,
@@ -45,6 +46,7 @@ in {
         erebonia = nixosConfigurations.erebonia.config.services.k3s;
       };
       flux-bootstrap = (import ./tests/lib/cluster-dependencies.nix {inherit pkgs;}).bootstrapTest;
+      k3s-node-persistence = import ./tests/modules/k3s-node-persistence.nix {inherit pkgs impermanence;};
       flux-upgrade = import ./tests/modules/flux-upgrade.nix {inherit pkgs;};
       update-flux = import ./tests/lib/update-flux.nix {inherit pkgs;};
       dev-machine-credentials =

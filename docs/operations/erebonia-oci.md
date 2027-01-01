@@ -177,6 +177,27 @@ A NixOS rollback cannot reverse database migrations. Follow the
 [CRD migration procedure](../design/cluster-ownership.md#changing-flux-versions-across-a-removed-api) for changes that
 need a specific SQLite checkpoint and matching token.
 
+### Preserve node registration on the first switch
+
+Apply the node persistence change with a live switch while the original
+`/etc/rancher/node/password` is still available. The seed service copies it
+into `/persist/etc/rancher/node` before the bind mount starts. An existing
+persistent password takes precedence. Before switching, stop and investigate
+if the original is missing or the two files already exist and differ.
+Do not combine first adoption with a root reset.
+
+After the switch, verify the mount and registration without displaying credentials.
+
+```bash
+findmnt --mountpoint /etc/rancher/node
+test /etc/rancher/node/password -ef /persist/etc/rancher/node/password
+k3s kubectl get node erebonia
+k3s kubectl get events -A --field-selector reason=NodePasswordValidationFailed
+```
+
+Repeat after the next planned boot. Check for a Ready node and investigate
+any new password validation failures even if the node is Ready.
+
 ### Verify retirement of the old timer
 
 After the normal switch, run on Erebonia as root.
