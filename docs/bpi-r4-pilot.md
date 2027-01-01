@@ -1,7 +1,8 @@
 # BPI-R4 pilot
 
 The BE14 provides three WPA3-SAE test SSIDs (`r4-pilot-2g`, `r4-pilot-5g`,
-and `r4-pilot-6g`) and optional 5 GHz SAE 802.11s backhaul. Track pilot
+and `r4-pilot-6g`). Use the AsiaRF AW7915-NP1 for dedicated 5 GHz SAE
+802.11s backhaul or share the BE14 radio for a single-card test. Track pilot
 acceptance in [issue #309](https://forgejo.internal/mutantmell-net/dotfiles/issues/309).
 
 ## Image and recovery
@@ -128,29 +129,69 @@ credential compromise and rotate the affected wireless passphrases.
 
 ## Wireless settings and secrets
 
-Save the wireless settings outside the checkout as `/path/to/wireless.nix`.
-Use the installation country and match the primary channel and mesh ID to
-the peer for live transit.
+### Identify the radios on the wired image
+
+Boot with both cards installed and all antennas connected. Use the Delock
+64103 in CN18 (Key M) for the AW7915-NP1. Check the driver and PCI address
+for each physical radio, then repeat after a cold boot:
+
+```bash
+lspci -Dnnk
+for phy in /sys/class/ieee80211/*; do
+  echo "$phy"
+  readlink -f "$phy/device"
+  readlink -f "$phy/device/driver"
+done
+iw phy
+cat /sys/module/mt7915e/parameters/wed_enable
+```
+
+Expect `r4-be14` (`mt7996e`) and `r4-asiarf` (`mt7915e`). Check for all
+three AP bands on the BE14 and 5 GHz mesh point support on the AsiaRF.
+The AsiaRF driver should report `N` for WED. Leave the BE14 setting enabled.
+If the card is missing from PCI enumeration, check seating and power with
+the board disconnected. If it enumerates without a PHY, inspect kernel
+logs for driver or firmware errors. Keep recovery on `lan3`.
+
+### Select a test mode
+
+Save the following settings outside the checkout as `/path/to/wireless.nix`.
+This example uses separate HE80 channels for a US bench. Use the actual
+installation country and verify permitted frequencies with `iw reg get`
+and `iw phy`. Match the mesh ID, channel and SAE passphrase to the peer.
 
 ```nix
 {
-  countryCode = "GB";
+  countryCode = "US";
+  secretsFile = ./wireless.sops.yaml;
+  enableAP = true;
+  apChannel = 149;
+  meshRadio = "asiarf";
   meshId = "bench-mesh";
   meshChannel = 36;
-  secretsFile = ./wireless.sops.yaml;
 }
 ```
 
-Omit `meshId` for AP-only testing. Choose a permitted 5 GHz primary channel
-from 36, 40, 44, or 48. The AP and mesh share that HE80 channel.
+Test in this order, keeping both cards installed. Start each row from the
+example above.
 
-On the base image, use `iw phy` to check that the BE14 is `phy0` and lists
-2.4, 5, and 6 GHz. Set `wiphyIndex` in `wireless.nix` if the index differs.
+| Mode                 | Changes                          | Expected interfaces            |
+| -------------------- | -------------------------------- | ------------------------------ |
+| BE14 APs only        | Omit `meshId` and `meshRadio`    | `r4-ap2`, `r4-ap5`, `r4-ap6`   |
+| AsiaRF mesh only     | Set `enableAP = false`           | `r4-mesh`                      |
+| Both cards           | Use the example unchanged        | Three BE14 APs and AsiaRF mesh |
+| Shared BE14 fallback | Omit `meshRadio` and `apChannel` | All four on the BE14           |
 
-The SOPS-encrypted YAML needs `bpi-r4-client-password` for the three test
-SSIDs and `bpi-r4-mesh-password` when mesh is configured. Both values are
-single-line passphrases. Use the existing peer's SAE passphrase for
-interoperability.
+Choose mesh primary 36, 40, 44 or 48. The 5 GHz AP can also use 149, 153,
+157 or 161 where permitted. The shared setup uses one channel for both roles.
+Remove any old `wiphyIndex` override when adding the AsiaRF. The numeric
+override is supported for legacy BE14 setups only and can follow the wrong
+card if probe order changes. The dedicated mode selects the AsiaRF explicitly. If it is absent, check the
+APs independently and investigate the missing mesh before connecting transit.
+
+The SOPS-encrypted YAML needs `bpi-r4-client-password` when APs are enabled
+and `bpi-r4-mesh-password` when `meshId` is set. Use single-line passphrases.
+The wired-only image omits the radio module entirely.
 
 From the repository root, build with the wireless configuration:
 
@@ -176,18 +217,23 @@ ARM builder. Omit the radio module to cross-build the wired-only base image.
 
 For an existing SD card, replace `pilot.config.system.build.sdImage` with
 `pilot.config.system.build.toplevel` in that command. Then copy the closure
-and activate it from the connected recovery laptop:
+and stage it for the next boot from the connected recovery laptop:
 
 ```bash
 system_path=$(readlink -f result)
 nix copy --to ssh-ng://root@192.168.77.1 "$system_path"
 ssh root@192.168.77.1 \
   "nix-env --profile /nix/var/nix/profiles/system --set '$system_path' &&
-   '$system_path/bin/switch-to-configuration' switch"
+   '$system_path/bin/switch-to-configuration' boot"
 ```
 
-After activating the wireless generation, check
-`systemctl status sops-install-secrets.service` on the R4.
+After a clean shutdown, cold-boot the new generation and check
+`systemctl status sops-install-secrets.service` and `iw dev`. Confirm each
+interface belongs to the expected PHY and uses the requested channel.
+For the US example, expect 5745 MHz (center 5775 MHz) on `r4-ap5` and
+5180 MHz (center 5210 MHz) on `r4-mesh`. Check `hostapd.service` for APs
+and `bpi-r4-mesh.service` for mesh. Repeat the checks before testing
+concurrent client and backup traffic.
 
 ## BATMAN validation
 

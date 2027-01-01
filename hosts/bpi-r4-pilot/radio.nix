@@ -1,9 +1,12 @@
 {
   countryCode,
   secretsFile,
+  enableAP ? true,
   meshId ? null,
+  meshRadio ? "be14",
   meshChannel ? 36,
-  wiphyIndex ? 0,
+  apChannel ? meshChannel,
+  wiphyIndex ? null,
 }: {
   config,
   lib,
@@ -14,18 +17,29 @@
   apPassword = config.sops.secrets.bpi-r4-client-password.path;
   meshPassword = config.sops.secrets.bpi-r4-mesh-password.path;
   meshEnabled = meshId != null;
-  ht40Plus = builtins.elem meshChannel [36 44];
+  dedicated = meshRadio == "asiarf";
+  be14 =
+    if wiphyIndex == null
+    then "r4-be14"
+    else wiphyIndex;
+  lowChannels = [36 40 44 48];
+  highChannels = [149 153 157 161];
+  apCenter =
+    if builtins.elem apChannel highChannels
+    then 155
+    else 42;
+  ht40Plus = channel: builtins.elem channel [36 44 149 157];
   netDeviceUnit = name: "sys-subsystem-net-devices-${utils.escapeSystemdPath name}.device";
   clientBridge = "br-${toString pkgs.mmell.lib.data.network.networks.untrusted.vlanId}";
   bridgeDevice = netDeviceUnit clientBridge;
   meshDevice = netDeviceUnit "r4-mesh";
-  wlanNetdev = name: type: {
+  wlanNetdev = name: type: phy: {
     netdevConfig = {
       Name = name;
       Kind = "wlan";
     };
     wlanConfig = {
-      PhysicalDevice = wiphyIndex;
+      PhysicalDevice = phy;
       Type = type;
     };
   };
@@ -47,15 +61,15 @@
       };
     };
   };
-  apRadios = {
+  apRadios = lib.optionalAttrs enableAP {
     r4-ap2 = radio "2g" 1 "2";
     r4-ap5 =
-      radio "5g" meshChannel "5"
+      radio "5g" apChannel "5"
       // {
         wifi4 = {
           capabilities = [
             (
-              if ht40Plus
+              if ht40Plus apChannel
               then "HT40+"
               else "HT40-"
             )
@@ -67,8 +81,8 @@
           operatingChannelWidth = "80";
         };
         settings = {
-          vht_oper_centr_freq_seg0_idx = 42;
-          he_oper_centr_freq_seg0_idx = 42;
+          vht_oper_centr_freq_seg0_idx = apCenter;
+          he_oper_centr_freq_seg0_idx = apCenter;
         };
       };
     r4-ap6 =
@@ -93,7 +107,27 @@ in {
       message = "Set the BPI-R4 installation country as a two-letter code.";
     }
     {
-      assertion = builtins.elem meshChannel [36 40 44 48];
+      assertion = enableAP || meshEnabled;
+      message = "Set meshId for mesh-only operation or omit the radio module for a wired boot.";
+    }
+    {
+      assertion = builtins.elem meshRadio ["be14" "asiarf"];
+      message = "Set meshRadio to be14 or asiarf.";
+    }
+    {
+      assertion = !dedicated || wiphyIndex == null;
+      message = "Omit wiphyIndex when using the dedicated AsiaRF radio.";
+    }
+    {
+      assertion = !enableAP || !meshEnabled || dedicated || apChannel == meshChannel;
+      message = "The AP and mesh must share a 5 GHz channel on the BE14.";
+    }
+    {
+      assertion = builtins.elem apChannel (lowChannels ++ highChannels);
+      message = "Select a 5 GHz AP primary channel in the HE80 block centered on 42 or 155.";
+    }
+    {
+      assertion = builtins.elem meshChannel lowChannels;
       message = "Select a BPI-R4 primary channel within the HE80 block centered on channel 42.";
     }
     {
@@ -106,23 +140,31 @@ in {
     defaultSopsFile = secretsFile;
     age.keyFile = "/persist/var/lib/sops-nix/key.txt";
     secrets =
-      {bpi-r4-client-password.restartUnits = ["hostapd.service"];}
+      lib.optionalAttrs enableAP {
+        bpi-r4-client-password.restartUnits = ["hostapd.service"];
+      }
       // lib.optionalAttrs meshEnabled {
         bpi-r4-mesh-password.restartUnits = ["bpi-r4-mesh.service"];
       };
   };
 
-  services.hostapd = {
+  services.hostapd = lib.mkIf enableAP {
     enable = true;
     radios = apRadios;
   };
 
   systemd.network.netdevs =
-    lib.mapAttrs' (name: _: lib.nameValuePair "20-${name}" (wlanNetdev name "ap")) apRadios
-    // {"20-r4-mesh" = lib.mkIf meshEnabled (wlanNetdev "r4-mesh" "mesh-point");};
+    lib.mapAttrs' (name: _: lib.nameValuePair "20-${name}" (wlanNetdev name "ap" be14)) apRadios
+    // lib.optionalAttrs meshEnabled {
+      "20-r4-mesh" = wlanNetdev "r4-mesh" "mesh-point" (
+        if dedicated
+        then "r4-asiarf"
+        else be14
+      );
+    };
 
   systemd.services = {
-    hostapd = {
+    hostapd = lib.mkIf enableAP {
       after = [bridgeDevice] ++ secretUnits;
       requires = [bridgeDevice];
       unitConfig.ConditionFileNotEmpty = apPassword;
@@ -130,8 +172,9 @@ in {
 
     bpi-r4-mesh = lib.mkIf meshEnabled {
       description = "SAE 802.11s transport for bat0";
-      wantedBy = ["multi-user.target" meshDevice];
-      after = [meshDevice "hostapd.service"] ++ secretUnits;
+      # Do not hold up boot waiting for an absent mesh card.
+      wantedBy = [meshDevice];
+      after = [meshDevice] ++ lib.optional (enableAP && !dedicated) "hostapd.service" ++ secretUnits;
       bindsTo = [meshDevice];
       path = [pkgs.wpa_supplicant pkgs.xxd];
       unitConfig.ConditionFileNotEmpty = meshPassword;
@@ -165,7 +208,7 @@ in {
           sae_password=$password_hex
           frequency=${toString (5000 + meshChannel * 5)}
           ht40=${
-          if ht40Plus
+          if ht40Plus meshChannel
           then "1"
           else "-1"
         }
