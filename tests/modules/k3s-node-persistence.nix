@@ -17,10 +17,23 @@ pkgs.testers.runNixOSTest {
         ../../modules/common/impermanence.nix
         ../../modules/common/k3s/persistence.nix
       ];
+      # Give the datastore a distinct mount so both path dependencies are observable.
+      systemd.mounts = [
+        {
+          where = "/persist/k3s";
+          what = "tmpfs";
+          type = "tmpfs";
+        }
+      ];
       systemd.services.k3s = {
         wantedBy = ["multi-user.target"];
         serviceConfig.Type = "oneshot";
-        script = "test -s /etc/rancher/node/password";
+        path = [pkgs.util-linux];
+        script = ''
+          mountpoint -q /persist/k3s
+          mountpoint -q /etc/rancher/node
+          test -s /etc/rancher/node/password
+        '';
       };
     };
   };
@@ -32,7 +45,7 @@ pkgs.testers.runNixOSTest {
     machine.succeed("mountpoint /etc/rancher/node && grep -qx original /persist/etc/rancher/node/password")
     machine.succeed("test $(stat -c %a /etc/rancher/node/password) = 600")
     machine.succeed("echo newer > /etc/rancher/node/password")
-    machine.succeed("systemctl stop etc-rancher-node.mount && systemctl start k3s")
+    machine.succeed("systemctl stop /etc/rancher/node /persist/k3s && systemctl start k3s")
     machine.succeed("grep -qx newer /etc/rancher/node/password")
   '';
 }
