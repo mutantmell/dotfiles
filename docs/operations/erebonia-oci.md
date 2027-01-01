@@ -179,12 +179,25 @@ need a specific SQLite checkpoint and matching token.
 
 ### Preserve node registration on the first switch
 
-Apply the node persistence change with a live switch while the original
-`/etc/rancher/node/password` is still available. The seed service copies it
-into `/persist/etc/rancher/node` before the bind mount starts. An existing
-persistent password takes precedence. Before switching, stop and investigate
-if the original is missing or the two files already exist and differ.
-Do not combine first adoption with a root reset.
+Before the first live switch on Erebonia, copy the existing password as
+root. The bind mount will hide the original. Leave it in place so the
+current generation can still restart k3s before the switch or on rollback.
+
+```bash
+src=/etc/rancher/node/password
+dest=/persist/etc/rancher/node
+mountpoint -q /persist &&
+  test -s "$src" &&
+  install -d -m 0700 "$dest" &&
+  test ! -e "$dest/password" &&
+  install -m 0600 "$src" "$dest/password" &&
+  cmp -s "$src" "$dest/password" && echo 'Password copy verified'
+```
+
+Proceed only after verification. If the destination already exists, check
+that it is root-owned, mode 0600, and matches the nonempty original with
+`cmp -s`. Investigate any mismatch before switching. Keep the first switch
+separate from a root reset. A fresh cluster needs no manual copy.
 
 After the switch, verify the mount and registration without displaying credentials.
 

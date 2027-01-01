@@ -27,6 +27,7 @@ pkgs.testers.runNixOSTest {
   testScript = ''
     machine.wait_for_unit("multi-user.target")
     machine.succeed("mkdir -p /etc/rancher/node; echo original > /etc/rancher/node/password")
+    machine.succeed("install -d -m 0700 /persist/etc/rancher/node && install -m 0600 /etc/rancher/node/password /persist/etc/rancher/node/password")
     machine.succeed("/run/current-system/specialisation/persist/bin/switch-to-configuration test")
     machine.succeed("mountpoint /etc/rancher/node && grep -qx original /persist/etc/rancher/node/password")
     machine.succeed("test $(stat -c %a /etc/rancher/node/password) = 600")
