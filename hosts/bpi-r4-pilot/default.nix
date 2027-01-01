@@ -20,8 +20,20 @@
       MAC80211_MESH = yes;
       MMC_MTK = module;
       MT7996E = module;
+      # Experimental workaround for reported MT7996 lockups.
+      NL80211_TESTMODE = yes;
     };
   };
+  mt76Source = pkgs.fetchFromGitHub {
+    owner = "mediatek";
+    repo = "softmac_mt76";
+    rev = "00bdb343c495d65b57e287e8fc1bc565aaaa55a7";
+    hash = "sha256-MEijJNlpWrO6mFFg5YHmuivWoAdjN5kxylDzMzYDHZc=";
+  };
+  mt7996Firmware = pkgs.runCommand "mt7996-firmware" {} ''
+    mkdir -p "$out/lib/firmware/mediatek"
+    cp -r "${mt76Source}/firmware/mt7996" "$out/lib/firmware/mediatek/"
+  '';
   dtbName = "mt7988a-bananapi-bpi-r4-sd";
 in {
   imports = [./network.nix ./sd-image.nix];
@@ -34,9 +46,24 @@ in {
   system.tools.nixos-generate-config.enable = false;
   boot = {
     kernelPackages = pkgs.linuxPackagesFor kernel;
-    kernelParams = ["console=ttyS0,115200n8" "clk_ignore_unused"];
+    consoleLogLevel = 7;
+    kernelParams = [
+      "console=ttyS0,115200n8"
+      "clk_ignore_unused"
+      "cma=256M"
+      "mt7996e.wed_enable=1"
+    ];
     kernelModules = ["batman-adv" "mt7996e"];
-    initrd.availableKernelModules = ["mtk-sd"];
+    initrd = {
+      availableKernelModules = ["mtk-sd"];
+      kernelModules = ["mmc_block" "pcie-mediatek-gen3" "nvme"];
+    };
+    # Bring up the Ethernet driver before SFP probing and WED attachment.
+    extraModprobeConfig = ''
+      softdep sfp pre: pcs_mtk_usxgmii pcs_mtk_lynxi mtk_eth
+      softdep mt7996e pre: mtk_eth
+    '';
+
     loader.grub.enable = false;
     loader.timeout = 5;
     loader.generic-extlinux-compatible = {
@@ -45,7 +72,15 @@ in {
     };
   };
 
+  # Load the board's reserved RAM crash log before systemd checks pstore.
+  systemd.services.systemd-pstore = {
+    after = ["modprobe@ramoops.service"];
+    wants = ["modprobe@ramoops.service"];
+  };
+
   hardware.enableRedistributableFirmware = true;
+  hardware.firmware = [(lib.hiPrio mt7996Firmware)];
+  hardware.wirelessRegulatoryDatabase = true;
   hardware.deviceTree = {
     enable = true;
     name = "mediatek/${dtbName}.dtb";

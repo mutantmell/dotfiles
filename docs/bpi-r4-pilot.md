@@ -42,6 +42,50 @@ use the guest VLAN. For a wired bench uplink, add `"untrusted"` to
 `transitVlans` in `hosts/bpi-r4-pilot/network.nix` and allow the guest VLAN
 on the switch port. Provide DHCP and RA on the client VLAN upstream.
 
+## Kernel and BE14 checks
+
+The pilot pins the MT7996 firmware, keeps unused clocks enabled and reserves
+256 MiB of contiguous memory (CMA). It enables verbose console logging,
+loads MMC, PCIe and NVMe drivers early and loads the Ethernet driver before
+SFP probing. The board boots from microSD. NVMe is optional. The kernel enables
+`NL80211_TESTMODE` as an experimental workaround for reported radio lockups.
+Keep the serial log during boot and collect these checks as root:
+
+```bash
+cat /proc/cmdline
+grep '^Cma' /proc/meminfo
+lspci -nnk
+iw phy
+iw reg get
+modprobe --show-depends sfp
+modprobe --show-depends mt7996e
+cat /sys/module/mt7996e/parameters/wed_enable
+journalctl -b -k | grep -Ei 'mt7996|mtk.*wed|firmware|ramoops|pcie|mmc|cma'
+journalctl -b -u systemd-pstore
+```
+
+Expect `clk_ignore_unused cma=256M mt7996e.wed_enable=1` on the command
+line and `Y` in the module parameter. This confirms the request for Wireless
+Ethernet Dispatch (WED). The driver can continue if attachment fails. Check
+for MTK WED WO firmware messages and inspect the rings with debugfs mounted:
+
+```bash
+for ring in /sys/kernel/debug/wed*/{txinfo,rxinfo}; do
+  [ -r "$ring" ] || continue
+  echo "$ring"
+  cat "$ring"
+done
+```
+
+On this kernel an unattached WED engine can return empty output. After
+enabling the test SSIDs, compare nonempty ring data before and during a
+bidirectional client transfer. Record any stalls, firmware resets and
+throughput alongside the serial logs. A wired-only boot cannot establish
+Wi-Fi throughput or BATMAN acceleration. For a controlled comparison,
+change only `mt7996e.wed_enable=1` to `mt7996e.wed_enable=0` in the pilot
+configuration and boot the rebuilt generation. Keep the same firmware,
+channels and client positions.
+
 ## Provision the SOPS identity
 
 After flashing the base image, mount its ext4 partition labeled
