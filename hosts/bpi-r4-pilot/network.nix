@@ -4,6 +4,8 @@
   ...
 }: let
   inherit (pkgs.mmell.lib.data.network) networks;
+  # Use the SD device tree's native port names. Leave lan2 unconfigured.
+  batmanPort = "wan";
   trunkPort = "lan1";
   recoveryPort = "lan3";
   transitVlans = map (name: networks.${name}.vlanId) [
@@ -37,6 +39,11 @@
       linkConfig.RequiredForOnline = "no";
     }
     settings;
+  mkBatmanLink = name:
+    mkL2Network name {
+      networkConfig.BatmanAdvanced = "bat0";
+      linkConfig.MTUBytes = 1536;
+    };
   mkPort = name: id:
     lib.nameValuePair "40-${name}" (mkL2Network name {
       networkConfig.Bridge = bridgeName id;
@@ -90,10 +97,8 @@ in {
         "20-bat0" = mkL2Network "bat0" {
           vlan = map (vlanName "bat0") bridgeVlans;
         };
-        "20-mesh" = mkL2Network "r4-mesh" {
-          networkConfig.BatmanAdvanced = "bat0";
-          linkConfig.MTUBytes = 1536;
-        };
+        "20-wired-mesh" = mkBatmanLink batmanPort;
+        "20-mesh" = mkBatmanLink "r4-mesh";
       }
       // lib.listToAttrs (map (id:
           lib.nameValuePair ("30-" + bridgeName id) (mkL2Network (bridgeName id) {}))
